@@ -1,3 +1,7 @@
+{{/* head and foot wrap every page. Signed in, the page sits in the app
+     shell: the sidebar (databases, or the open database's sections, then
+     the tools), the app bar with the user menu, and the main column.
+     Signed out (the sign-in page), it sits on the plain blue backdrop. */}}
 {{define "head"}}<!doctype html>
 <html lang="{{.Lang}}">
 <head>
@@ -5,39 +9,64 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="htmx-config" content='{"includeIndicatorStyles":false,"allowEval":false,"allowScriptTags":false}'>
 <title>{{T .Title}} · {{T "app.name"}}</title>
+<link rel="icon" href="/static/logo.svg" type="image/svg+xml">
+<script src="/static/theme.js"></script>
+<link rel="preload" href="/static/fonts/InterVariable.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/static/style.css">
 <script src="/static/htmx.min.js" defer></script>
 <script src="/static/app.js" defer></script>
 </head>
-<body{{if .CSRF}} hx-headers='{"X-CSRF-Token":"{{.CSRF}}"}'{{end}}>
-<header class="top">
-  <a class="brand" href="/">{{T "app.name"}}</a>
-  {{if .DB}}
-  <span class="dbname"{{if ne .DB.Label .DB.Name}} title="{{.DB.Name}}"{{end}}>{{.DB.Label}}</span>
-  <nav class="tabs">
-    {{$cur := .Tab}}{{$db := .DB.Name}}
-    {{range tabs}}<a href="/db/{{$db}}/{{.}}"{{if eq . $cur}} class="active" aria-current="page"{{end}}>{{T (print "tab." .)}}</a>{{end}}
-    <a href="/db/{{$db}}/options"{{if eq $cur "options"}} class="active" aria-current="page"{{end}}>{{T "tab.options"}}</a>
-    <a href="/db/{{$db}}/trash"{{if eq $cur "trash"}} class="active" aria-current="page"{{end}}>{{T "tab.trash"}}</a>
-    <a href="/db/{{$db}}/audit"{{if eq $cur "audit"}} class="active" aria-current="page"{{end}}>{{T "tab.audit"}}</a>
+{{if .CSRF}}
+<body class="app" hx-headers='{"X-CSRF-Token":"{{.CSRF}}"}'>
+<a class="skip-link" href="#main">{{T "nav.skip"}}</a>
+<aside class="sidebar" id="sidebar">
+  <a class="sidebar-head" href="/" title="{{T "app.name"}}">
+    <img class="brand-logo" src="/static/logo.svg" alt="" width="32" height="32">
+    <span class="brand">{{T "app.brand.a"}}<span class="accent">{{T "app.brand.b"}}</span></span>
+  </a>
+  {{if .DB}}{{template "nav_db" .}}{{else}}{{template "nav_databases" .}}{{end}}
+  <nav class="nav-tools" aria-label="{{T "nav.tools"}}">
+    <div class="nav-section"><span>{{T "nav.tools"}}</span></div>
+    <a href="/oid"{{if eq .Title "oid.title"}} aria-current="page"{{end}}>{{template "icon" "search"}}<span class="nav-label">{{T "oid.title"}}</span></a>
+    <a href="/dh"{{if eq .Title "dh.title"}} aria-current="page"{{end}}>{{template "icon" "dh"}}<span class="nav-label">{{T "dh.title"}}</span></a>
   </nav>
-  <a class="button newbutton" href="/db/{{$db}}/new">{{T "purpose.button"}}</a>
-  <form method="post" action="/db/{{.DB.Name}}/logout" class="inline">
-    <input type="hidden" name="csrf" value="{{.CSRF}}">
-    <button type="submit" class="link">{{T "db.close"}}</button>
-  </form>
-  {{end}}
-  {{if .CSRF}}
-  <a href="/oid" class="right">{{T "oid.title"}}</a>
-  <a href="/dh">{{T "dh.title"}}</a>
-  <a href="/passkeys">{{T "passkeys.title"}}</a>
-  <form method="post" action="/logout" class="inline">
-    <input type="hidden" name="csrf" value="{{.CSRF}}">
-    <button type="submit" class="link">{{T "nav.logout"}}</button>
-  </form>
-  {{end}}
-</header>
+  <div class="sidebar-foot">
+    <button type="button" class="sidebar-collapse" data-sidebar-collapse aria-controls="sidebar" aria-expanded="true" aria-label="{{T "nav.collapse"}}" data-label-collapse="{{T "nav.collapse"}}" data-label-expand="{{T "nav.expand"}}">{{template "icon" "sidebar"}}</button>
+  </div>
+</aside>
+<div class="sidebar-backdrop" data-sidebar-close></div>
+<div class="main-col">
+  <header class="appbar">
+    <button type="button" class="icon-button sidebar-toggle" data-sidebar-open aria-controls="sidebar" aria-expanded="false" aria-label="{{T "nav.menu"}}">{{template "icon" "menu"}}</button>
+    <span class="appbar-section">{{T .Title}}</span>
+    <details class="menu user-menu">
+      <summary class="user-chip" aria-label="{{T "user.menu"}}">
+        <span class="avatar" aria-hidden="true">{{template "icon" "account"}}</span>
+        <span class="user-name">{{T "user.admin"}}</span>
+        {{template "icon" "chevron"}}
+      </summary>
+      <div class="menu-panel user-panel">
+        <div class="user-panel-head">
+          <span class="avatar" aria-hidden="true">{{template "icon" "account"}}</span>
+          <span><strong>{{T "user.admin"}}</strong><span class="muted small">{{T "user.signedin"}}</span></span>
+        </div>
+        <a class="menu-item" href="/passkeys"{{if eq .Title "passkeys.title"}} aria-current="page"{{end}}>{{template "icon" "passkey"}}{{T "user.passkeys"}}</a>
+        <div class="menu-label">{{T "theme.label"}}</div>
+        {{template "theme_switch" false}}
+        <hr class="menu-sep">
+        <form method="post" action="/logout">
+          <input type="hidden" name="csrf" value="{{.CSRF}}">
+          <button class="menu-item" type="submit">{{template "icon" "logout"}}{{T "nav.logout"}}</button>
+        </form>
+      </div>
+    </details>
+  </header>
+  <main id="main">
+{{else}}
+<body class="public">
+<div class="public-toolbar">{{template "theme_switch" true}}</div>
 <main>
+{{end}}
 {{if .DB}}{{if .DB.NoBackup}}<p class="warn small nobackup" role="note">{{T "methods.nobackup"}} <a href="/db/{{.DB.Name}}/methods">{{T "methods.nobackup.link"}}</a></p>{{end}}{{end}}
 {{if .Error}}<p class="error" role="alert">{{if .ErrorArg}}{{T .Error .ErrorArg}}{{else}}{{T .Error}}{{end}}</p>{{end}}
 {{if .Notice}}<p class="notice" role="status">{{if .NoticeArg}}{{T .Notice .NoticeArg}}{{else}}{{T .Notice}}{{end}}</p>{{end}}
@@ -45,6 +74,94 @@
 
 {{define "foot"}}
 </main>
+{{if .CSRF}}</div>
+{{with .Side}}{{range .Databases}}{{if and .Status.Openable (not (index $.Side.Open .Name))}}{{template "dbopen" (dict "DB" . "Side" $.Side "CSRF" $.CSRF)}}{{end}}{{end}}{{end}}
+{{end}}
 </body>
 </html>
+{{end}}
+
+{{/* nav_databases: the sidebar's upper section while no database is
+     shown: every database. One that is open in this browser leads to it;
+     one that can be opened opens its password dialog ("dbopen"); the
+     others are listed, dimmed, with the reason as a tooltip. */}}
+{{define "nav_databases"}}
+<nav class="nav-main" aria-label="{{T "nav.databases"}}">
+  <div class="nav-section"><span>{{T "nav.databases"}}</span><a class="nav-add" href="/#create" title="{{T "create.heading"}}" aria-label="{{T "create.heading"}}">{{template "icon" "plus"}}</a></div>
+  {{with .Side}}{{$open := .Open}}
+  {{range .Databases}}
+    {{if index $open .Name}}
+    <a href="/db/{{.Name}}/" title="{{.Label}}">{{template "icon" "database"}}<span class="nav-label">{{.Label}}</span><span class="nav-open-dot" title="{{T "nav.isopen"}}"></span></a>
+    {{else if .Status.Openable}}
+    <a href="/?db={{.Name}}" data-open-dialog="open-{{.Name}}" title="{{.Label}}">{{template "icon" "database"}}<span class="nav-label">{{.Label}}</span></a>
+    {{else}}
+    <a href="/?db={{.Name}}" class="nav-disabled" aria-disabled="true" title="{{.Label}}: {{T (print "dbstatus." .Status)}}. {{T (print "dbstatus.help." .Status)}}">{{template "icon" "database"}}<span class="nav-label">{{.Label}}</span></a>
+    {{end}}
+  {{else}}
+    <p class="nav-empty">{{T "databases.empty"}}</p>
+  {{end}}
+  {{end}}
+</nav>
+{{end}}
+
+{{/* nav_db: the sidebar's upper section inside a database. */}}
+{{define "nav_db"}}{{$cur := .Tab}}{{$db := .DB.Name}}
+<nav class="nav-main" aria-label="{{.DB.Label}}">
+  <div class="dbhead">
+    <a class="nav-back" href="/" title="{{T "nav.back"}}" aria-label="{{T "nav.back"}}">{{template "icon" "back"}}</a>
+    <span class="dbtitle"{{if ne .DB.Label .DB.Name}} title="{{.DB.Name}}"{{end}}><strong>{{.DB.Label}}</strong>{{if ne .DB.Label .DB.Name}}<span>{{.DB.Name}}</span>{{end}}</span>
+  </div>
+  <a class="nav-new" href="/db/{{$db}}/new" title="{{T "purpose.button"}}">{{template "icon" "plus"}}<span class="nav-label">{{T "purpose.button"}}</span></a>
+  {{range tabs}}<a href="/db/{{$db}}/{{.}}"{{if eq . $cur}} aria-current="page"{{end}} title="{{T (print "tab." .)}}">{{template "icon" .}}<span class="nav-label">{{T (print "tab." .)}}</span></a>{{end}}
+  {{range dbtabs}}<a href="/db/{{$db}}/{{.}}"{{if eq . $cur}} aria-current="page"{{end}} title="{{T (print "tab." .)}}">{{template "icon" .}}<span class="nav-label">{{T (print "tab." .)}}</span></a>{{end}}
+  <form method="post" action="/db/{{$db}}/logout">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <button type="submit" class="nav-item nav-close" title="{{T "db.close"}}">{{template "icon" "lock"}}<span class="nav-label">{{T "db.close"}}</span></button>
+  </form>
+</nav>
+{{end}}
+
+{{/* dbopen: the dialog that opens a database: its password, else a
+     security key or passkey, else the backup code. It opens on load for
+     the database named in ?db= (after a failed attempt, or a link to a
+     page of a closed database); without JavaScript it is shown inline. */}}
+{{define "dbopen"}}{{$d := .DB}}{{$sel := eq .Side.Selected $d.Name}}{{$csrf := .CSRF}}
+<dialog class="dialog" id="open-{{$d.Name}}" aria-labelledby="open-{{$d.Name}}-h"{{if $sel}} open data-autoopen{{end}}>
+  <div class="dialog-box">
+    <span class="dialog-icon" aria-hidden="true">{{template "icon" "lock"}}</span>
+    <div class="dialog-body">
+      <h2 id="open-{{$d.Name}}-h">{{T "databases.dialog.title" $d.Label}}</h2>
+      <p>{{if ne $d.Label $d.Name}}<span class="mono">{{$d.Name}}</span> · {{end}}{{size $d.Size}} · {{time $d.ModTime}}</p>
+    </div>
+    <form method="dialog" class="dialog-close"><button type="submit" class="icon-button" aria-label="{{T "dialog.close"}}" title="{{T "dialog.close"}}">{{template "icon" "close"}}</button></form>
+    <div class="dialog-content">
+      {{if $d.Background}}<p class="notice small"><span class="badge badge-background">{{T "databases.background"}}</span> {{T "databases.background.help"}}</p>{{end}}
+      {{if eq $d.Status "upgradable"}}<p class="notice small">{{T "dbstatus.help.upgradable"}}</p>{{end}}
+      {{if and $sel .Side.DialogError}}<p class="error" role="alert">{{T .Side.DialogError}}</p>{{end}}
+      <form method="post" action="/db/{{$d.Name}}/login">
+        <input type="hidden" name="csrf" value="{{$csrf}}">
+        <label for="pw-{{$d.Name}}">{{T "databases.password"}}</label>
+        <input type="password" id="pw-{{$d.Name}}" name="password" autocomplete="off" autofocus>
+        <div class="dialog-actions">
+          {{if and .Side.WebAuthn $d.HasWebAuthn}}<button type="button" class="secondary" data-webauthn="login" data-db="{{$d.Name}}" data-csrf="{{$csrf}}" hidden>{{T "databases.key"}}</button>{{end}}
+          <button type="submit">{{T "databases.open"}}</button>
+        </div>
+      </form>
+      {{if $d.HasBackupCode}}
+      <details class="small backupcode-login">
+        <summary>{{T "databases.backupcode"}}</summary>
+        <form method="post" action="/db/{{$d.Name}}/login">
+          <input type="hidden" name="csrf" value="{{$csrf}}">
+          <input type="hidden" name="method" value="backup_code">
+          <label class="sr-only" for="code-{{$d.Name}}">{{T "databases.backupcode.label"}}</label>
+          <input type="text" id="code-{{$d.Name}}" name="code" placeholder="{{T "databases.backupcode.placeholder"}}" autocomplete="off" spellcheck="false" required>
+          <p class="muted small">{{T "databases.backupcode.help"}}</p>
+          <div class="dialog-actions"><button type="submit" class="secondary">{{T "databases.open"}}</button></div>
+        </form>
+      </details>
+      {{end}}
+      <p class="error small" role="alert" data-webauthn-error data-cancelled="{{T "methods.error.cancelled"}}" data-failed="{{T "methods.error.webauthn"}}" hidden></p>
+    </div>
+  </div>
+</dialog>
 {{end}}

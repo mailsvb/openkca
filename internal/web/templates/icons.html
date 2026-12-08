@@ -1,0 +1,44 @@
+{{/* icon: a 20px line icon by name; it takes the text colour. The names
+     of the database tabs (keys, requests, certs, templates, crls,
+     connectors, options, trash, audit) are icon names too. */}}
+{{define "icon"}}<svg class="icon" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+{{- if eq . "home"}}<rect x="3" y="3" width="7.5" height="9" rx="1.8"/><rect x="13.5" y="3" width="7.5" height="5.5" rx="1.8"/><rect x="13.5" y="11.5" width="7.5" height="9.5" rx="1.8"/><rect x="3" y="15" width="7.5" height="6" rx="1.8"/>
+{{- else if eq . "database"}}<ellipse cx="12" cy="5.5" rx="8" ry="2.8"/><path d="M4 5.5v13c0 1.5 3.6 2.8 8 2.8s8-1.3 8-2.8v-13"/><path d="M4 12c0 1.5 3.6 2.8 8 2.8s8-1.3 8-2.8"/>
+{{- else if eq . "plus"}}<path d="M12 5v14M5 12h14"/>
+{{- else if eq . "back"}}<path d="M19 12H5M11 6l-6 6 6 6"/>
+{{- else if eq . "keys"}}<circle cx="8" cy="15" r="4.5"/><path d="m11.2 11.8 8.3-8.3M16.5 6.5l2.5 2.5M14 9l2 2"/>
+{{- else if eq . "requests"}}<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M12 18v-6M9.5 14.5 12 12l2.5 2.5"/>
+{{- else if eq . "certs"}}<rect x="3" y="4" width="18" height="13" rx="2"/><path d="M7 8.5h10M7 12h5"/><circle cx="16.5" cy="14.5" r="2.5"/><path d="m15 16.7-.8 4.3 2.3-1.2 2.3 1.2-.8-4.3"/>
+{{- else if eq . "templates"}}<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 7.5h8M8 11.5h8M8 15.5h4"/>
+{{- else if eq . "crls"}}<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9.5 12.5l5 5M14.5 12.5l-5 5"/>
+{{- else if eq . "connectors"}}<path d="M9 7V3M15 7V3M7 7h10v4a5 5 0 0 1-10 0z"/><path d="M12 16v5"/>
+{{- else if eq . "options"}}<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>
+{{- else if eq . "trash"}}<path d="M4 7h16M10 11v6M14 11v6M5.5 7l1 12a2 2 0 0 0 2 1.8h7a2 2 0 0 0 2-1.8l1-12M9 7V4.5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1V7"/>
+{{- else if eq . "audit"}}<path d="M8 6h12M8 12h12M8 18h12"/><path d="M4 6h.01M4 12h.01M4 18h.01"/>
+{{- else if eq . "lock"}}<rect x="4.5" y="10.5" width="15" height="10.5" rx="2"/><path d="M8 10.5V7a4 4 0 0 1 8 0v3.5"/>
+{{- else if eq . "unlock"}}<rect x="4.5" y="10.5" width="15" height="10.5" rx="2"/><path d="M8 10.5V7a4 4 0 0 1 7.7-1.5"/>
+{{- else if eq . "search"}}<circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/>
+{{- else if eq . "dh"}}<path d="M17 5H7l6 7-6 7h10"/>
+{{- else if eq . "passkey"}}<circle cx="9" cy="8" r="4"/><path d="M2.5 20a6.5 6.5 0 0 1 10-5.5"/><circle cx="17.5" cy="13.5" r="2.5"/><path d="M17.5 16v5l1.5-1.2M17.5 18.5H19"/>
+{{- else if eq . "account"}}<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>
+{{- else if eq . "logout"}}<path d="M9 21H5.5A2.5 2.5 0 0 1 3 18.5v-13A2.5 2.5 0 0 1 5.5 3H9"/><path d="m16 17 5-5-5-5M21 12H9"/>
+{{- else if eq . "chevron"}}<path d="m6 9 6 6 6-6"/>
+{{- else if eq . "menu"}}<path d="M4 6.5h16M4 12h16M4 17.5h16"/>
+{{- else if eq . "sidebar"}}<rect x="3" y="3.5" width="18" height="17" rx="2.5"/><path d="M9.5 3.5v17M5.8 8h1M5.8 11h1"/>
+{{- else if eq . "close"}}<path d="M18 6 6 18M6 6l12 12"/>
+{{- else if eq . "alert"}}<path d="M10.3 4 2.2 18a2 2 0 0 0 1.7 3h16.2a2 2 0 0 0 1.7-3L13.7 4a2 2 0 0 0-3.4 0z"/><path d="M12 9.5v4M12 17h.01"/>
+{{- else if eq . "sun"}}<circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M4.6 4.6 6 6M18 18l1.4 1.4M2.5 12h2M19.5 12h2M4.6 19.4 6 18M18 6l1.4-1.4"/>
+{{- else if eq . "moon"}}<path d="M20.5 13.2A8.5 8.5 0 1 1 10.8 3.5a6.6 6.6 0 0 0 9.7 9.7z"/>
+{{- else if eq . "monitor"}}<rect x="2.5" y="3.5" width="19" height="13" rx="2"/><path d="M8 20.5h8M12 16.5v4"/>
+{{- end}}</svg>{{end}}
+
+{{/* theme_switch: System / Light / Dark as a radio group (app.js stores
+     the choice, theme.js applies it). Takes a bool: true for the compact,
+     icons-only version of the sign-in page. */}}
+{{define "theme_switch"}}
+<div class="theme-switch{{if .}} compact{{end}}" role="radiogroup" aria-label="{{T "theme.label"}}">
+  <button type="button" role="radio" aria-checked="false" data-theme-set="system"{{if .}} aria-label="{{T "theme.system"}}" title="{{T "theme.system"}}"{{end}}>{{template "icon" "monitor"}}{{if not .}}<span>{{T "theme.system"}}</span>{{end}}</button>
+  <button type="button" role="radio" aria-checked="false" data-theme-set="light"{{if .}} aria-label="{{T "theme.light"}}" title="{{T "theme.light"}}"{{end}}>{{template "icon" "sun"}}{{if not .}}<span>{{T "theme.light"}}</span>{{end}}</button>
+  <button type="button" role="radio" aria-checked="false" data-theme-set="dark"{{if .}} aria-label="{{T "theme.dark"}}" title="{{T "theme.dark"}}"{{end}}>{{template "icon" "moon"}}{{if not .}}<span>{{T "theme.dark"}}</span>{{end}}</button>
+</div>
+{{end}}

@@ -593,19 +593,15 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) databases(w http.ResponseWriter, r *http.Request) {
-	infos, err := s.store.Scan(r.Context())
-	if err != nil {
-		s.fail(w, r, err)
-		return
-	}
-	open := s.dbs.OpenDatabases(serverSession(r).ID)
-	p := &page{Title: "databases.title", Data: map[string]any{
-		"Databases": infos, "Open": open, "Selected": r.URL.Query().Get("db"),
-		"MaxUploadMB": s.cfg.MaxUpload >> 20, "MinLen": store.MinPasswordLen, "WebAuthn": s.webauthn != nil,
+	side := s.sideNav(r)
+	p := &page{Title: "databases.title", Side: side, Data: map[string]any{
+		"Count": len(side.Databases), "OpenCount": len(side.Open),
+		"MaxUploadMB": s.cfg.MaxUpload >> 20, "MinLen": store.MinPasswordLen,
 		"CRLAlerts": s.crlAlerts(),
 	}}
 	q := r.URL.Query()
-	if e := q.Get("error"); strings.HasPrefix(e, "dblogin.error.") || strings.HasPrefix(e, "create.error.") || strings.HasPrefix(e, "import.error.") {
+	if e := q.Get("error"); strings.HasPrefix(e, "create.error.") || strings.HasPrefix(e, "import.error.") ||
+		(strings.HasPrefix(e, "dblogin.error.") && side.DialogError == "") {
 		p.Error = e
 	}
 	if n := q.Get("notice"); n == "created" || n == "imported" {

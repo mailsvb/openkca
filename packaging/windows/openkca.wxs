@@ -81,6 +81,9 @@
       <Component>
         <File Source="$(RepoDir)\internal\web\static\htmx.LICENSE" />
       </Component>
+      <Component>
+        <File Source="$(RepoDir)\internal\web\static\fonts\Inter.LICENSE" />
+      </Component>
       <Component Directory="DOCSFOLDER">
         <File Source="$(RepoDir)\docs\CONFIGURATION.md" />
       </Component>

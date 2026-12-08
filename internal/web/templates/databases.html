@@ -1,57 +1,36 @@
 {{template "head" .}}
-<h1>{{T "databases.heading"}}</h1>
+<div class="page-head">
+  <div>
+    <h1>{{T "home.heading"}}</h1>
+    <p class="muted">{{T "home.intro"}}</p>
+  </div>
+</div>
+<div class="stats">
+  <div class="stat">
+    <span class="stat-icon" aria-hidden="true">{{template "icon" "database"}}</span>
+    <span class="num">{{.Data.Count}}</span>
+    <span class="label">{{T "home.stat.databases"}}</span>
+  </div>
+  <div class="stat">
+    <span class="stat-icon" aria-hidden="true">{{template "icon" "unlock"}}</span>
+    <span class="num">{{.Data.OpenCount}}</span>
+    <span class="label">{{T "home.stat.open"}}</span>
+  </div>
+  <div class="stat{{if .Data.CRLAlerts}} alert{{end}}">
+    <span class="stat-icon" aria-hidden="true">{{template "icon" "crls"}}</span>
+    <span class="num">{{len .Data.CRLAlerts}}</span>
+    <span class="label">{{T "home.stat.crlalerts"}}</span>
+  </div>
+</div>
 {{range .Data.CRLAlerts}}
 <p class="{{if .Expired}}error{{else}}warn{{end}}">{{if .Expired}}{{T "crlalert.expired" .Issuer .DBLabel (time .NextUpdate)}}{{else}}{{T "crlalert.expiring" .Issuer .DBLabel (time .NextUpdate)}}{{end}}</p>
 {{end}}
-{{$open := .Data.Open}}{{$sel := .Data.Selected}}{{$csrf := .CSRF}}{{$wa := .Data.WebAuthn}}
-{{if not .Data.Databases}}<p class="muted">{{T "databases.empty"}}</p>{{end}}
-<ul class="dblist">
-{{range .Data.Databases}}
-  <li class="db status-{{.Status}}{{if eq .Name $sel}} selected{{end}}" id="db-{{.Name}}">
-    <div class="dbmeta">
-      <strong>{{.Label}}</strong>
-      {{if ne .Label .Name}}<span class="muted mono small">{{.Name}}</span>{{end}}
-      {{if .Background}}<span class="badge badge-background" title="{{T "databases.background.help"}}">{{T "databases.background"}}</span>{{end}}
-      <span class="muted">{{size .Size}} · {{time .ModTime}}</span>
-      <span class="badge badge-{{.Status}}">{{T (print "dbstatus." .Status)}}</span>
-      {{if .XCA}}{{if .Schema}}<span class="muted">{{T "databases.xca" .Schema}}</span>{{end}}{{else if .Schema}}<span class="muted">{{T "databases.okca" .Schema}}</span>{{end}}
-    </div>
-    {{if index $open .Name}}
-      <a class="button" href="/db/{{.Name}}/">{{T "databases.continue"}}</a>
-    {{else if .Status.Openable}}
-      <form method="post" action="/db/{{.Name}}/login" class="dblogin">
-        <input type="hidden" name="csrf" value="{{$csrf}}">
-        <label class="sr-only" for="pw-{{.Name}}">{{T "databases.password"}}</label>
-        <input type="password" id="pw-{{.Name}}" name="password" placeholder="{{T "databases.password"}}" autocomplete="off"{{if eq .Name $sel}} autofocus{{end}}>
-        <button type="submit">{{T "databases.open"}}</button>
-        {{if and $wa .HasWebAuthn}}<button type="button" class="secondary" data-webauthn="login" data-db="{{.Name}}" data-csrf="{{$csrf}}" hidden>{{T "databases.key"}}</button>{{end}}
-      </form>
-      {{if .HasBackupCode}}
-      <details class="fullrow small backupcode-login">
-        <summary>{{T "databases.backupcode"}}</summary>
-        <form method="post" action="/db/{{.Name}}/login" class="dblogin">
-          <input type="hidden" name="csrf" value="{{$csrf}}">
-          <input type="hidden" name="method" value="backup_code">
-          <label class="sr-only" for="code-{{.Name}}">{{T "databases.backupcode.label"}}</label>
-          <input type="text" id="code-{{.Name}}" name="code" placeholder="{{T "databases.backupcode.placeholder"}}" autocomplete="off" spellcheck="false" required>
-          <button type="submit" class="secondary">{{T "databases.open"}}</button>
-        </form>
-        <p class="muted small">{{T "databases.backupcode.help"}}</p>
-      </details>
-      {{end}}
-      <p class="error small fullrow" role="alert" data-webauthn-error data-cancelled="{{T "methods.error.cancelled"}}" data-failed="{{T "methods.error.webauthn"}}" hidden></p>
-    {{else}}
-      <p class="muted">{{T (print "dbstatus.help." .Status)}}</p>
-    {{end}}
-    {{if eq .Status "upgradable"}}<p class="muted small fullrow">{{T "dbstatus.help.upgradable"}}</p>{{end}}
-  </li>
-{{end}}
-</ul>
+{{if not .Data.Count}}<p class="notice">{{T "databases.empty"}}</p>{{end}}
 <div class="grid2">
-<section class="card">
-  <h2>{{T "create.heading"}}</h2>
+<section class="panel" id="create" aria-labelledby="create-h">
+  <h2 id="create-h">{{T "create.heading"}}</h2>
   <form method="post" action="/" class="stack">
-    <input type="hidden" name="csrf" value="{{$csrf}}">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
     <label for="new-name">{{T "create.name"}}</label>
     <input type="text" id="new-name" name="name" required maxlength="64" pattern="[A-Za-z0-9_\-][A-Za-z0-9._\-]*" autocomplete="off">
     <span class="muted small">{{T "create.namehelp"}}</span>
@@ -62,8 +41,8 @@
     <button type="submit">{{T "create.submit"}}</button>
   </form>
 </section>
-<section class="card">
-  <h2>{{T "import.heading"}}</h2>
+<section class="panel" aria-labelledby="import-h">
+  <h2 id="import-h">{{T "import.heading"}}</h2>
   <form class="stack" hx-post="/import" hx-encoding="multipart/form-data">
     <label for="import-file">{{T "import.file"}}</label>
     <input type="file" id="import-file" name="file" accept=".xdb,.okca" required>

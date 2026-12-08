@@ -66,7 +66,7 @@ func TestConfiguredDatabases(t *testing.T) {
 		t.Fatalf("login: %s", loc)
 	}
 	r, _ = c.Get(ts.URL + "/db/lab/certs")
-	if p := body(t, r); !strings.Contains(p, `class="dbname" title="lab">Home Lab CA<`) {
+	if p := body(t, r); !strings.Contains(p, `class="dbtitle" title="lab"><strong>Home Lab CA</strong>`) {
 		t.Fatal("the header does not show the configured name")
 	}
 	r, _ = c.Get(ts.URL + "/db/lab/options")

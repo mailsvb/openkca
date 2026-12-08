@@ -125,6 +125,8 @@ and OpenPGP formats.
 
 Third-party code: [htmx](https://htmx.org) 2.0.11 (BSD Zero Clause License,
 `internal/web/static/htmx.LICENSE`);
+the [Inter](https://github.com/rsms/inter) 4.1 font (SIL Open Font License 1.1,
+`internal/web/static/fonts/Inter.LICENSE`);
 [ProtonMail/go-crypto](https://github.com/ProtonMail/go-crypto) for
 OpenPGP and [cloudflare/circl](https://github.com/cloudflare/circl), which
 it uses (both BSD 3-Clause License);

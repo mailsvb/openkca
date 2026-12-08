@@ -224,7 +224,7 @@
       });
   }
   function errorBox(el) {
-    var scope = el.closest("li, section, .card") || document;
+    var scope = el.closest("li, section, .card, dialog") || document;
     return scope.querySelector("[data-webauthn-error]");
   }
   function showError(el, err) {
@@ -393,5 +393,124 @@
   document.addEventListener("DOMContentLoaded", function () {
     if (location.protocol === "https:") { return; }
     document.querySelectorAll("[data-insecure-note]").forEach(function (el) { el.hidden = false; });
+  });
+})();
+
+// Theme switch (System / Light / Dark): stores the choice; theme.js applies
+// it before the first paint and follows the system setting.
+(function () {
+  "use strict";
+  var root = document.documentElement;
+  function sync() {
+    var pref = root.getAttribute("data-theme-pref") || "system";
+    document.querySelectorAll("[data-theme-set]").forEach(function (b) {
+      b.setAttribute("aria-checked", b.getAttribute("data-theme-set") === pref ? "true" : "false");
+    });
+  }
+  document.addEventListener("click", function (ev) {
+    var b = ev.target.closest ? ev.target.closest("[data-theme-set]") : null;
+    if (!b) { return; }
+    var pref = b.getAttribute("data-theme-set");
+    var stored = true;
+    try {
+      if (pref === "system") { localStorage.removeItem("openkca-theme"); } else { localStorage.setItem("openkca-theme", pref); }
+    } catch (e) { stored = false; }
+    if (stored && window.openkcaApplyTheme) {
+      window.openkcaApplyTheme();
+    } else { // storage unavailable: this page only
+      root.setAttribute("data-theme-pref", pref);
+      if (pref !== "system") { root.setAttribute("data-theme", pref); }
+    }
+    sync();
+  });
+  document.addEventListener("DOMContentLoaded", sync);
+})();
+
+// Sidebar: the collapse button narrows it to icons (remembered); below
+// 900px the menu button slides it in over the page.
+(function () {
+  "use strict";
+  var root = document.documentElement;
+  function syncCollapse() {
+    var collapsed = root.classList.contains("sidebar-collapsed");
+    document.querySelectorAll("[data-sidebar-collapse]").forEach(function (b) {
+      var label = b.getAttribute(collapsed ? "data-label-expand" : "data-label-collapse") || "";
+      b.setAttribute("aria-expanded", collapsed ? "false" : "true");
+      b.setAttribute("aria-label", label);
+      b.title = label;
+    });
+  }
+  function setOpen(open) {
+    root.classList.toggle("sidebar-open", open);
+    document.querySelectorAll("[data-sidebar-open]").forEach(function (b) {
+      b.setAttribute("aria-expanded", open ? "true" : "false");
+    });
+  }
+  document.addEventListener("click", function (ev) {
+    var t = ev.target.closest ? ev.target : null;
+    if (!t) { return; }
+    if (t.closest("[data-sidebar-collapse]")) {
+      var collapsed = root.classList.toggle("sidebar-collapsed");
+      try { localStorage.setItem("openkca-sidebar", collapsed ? "collapsed" : "open"); } catch (e) { /* not stored */ }
+      syncCollapse();
+    } else if (t.closest("[data-sidebar-open]")) {
+      setOpen(!root.classList.contains("sidebar-open"));
+    } else if (t.closest("[data-sidebar-close]") || (root.classList.contains("sidebar-open") && t.closest(".sidebar nav a"))) {
+      setOpen(false);
+    }
+  });
+  document.addEventListener("keydown", function (ev) {
+    if (ev.key === "Escape" && root.classList.contains("sidebar-open")) { setOpen(false); }
+  });
+  document.addEventListener("DOMContentLoaded", syncCollapse);
+})();
+
+// Menus (details.menu): a click outside or Escape closes an open one.
+(function () {
+  "use strict";
+  document.addEventListener("click", function (ev) {
+    document.querySelectorAll("details.menu[open]").forEach(function (d) {
+      if (!d.contains(ev.target)) { d.open = false; }
+    });
+  });
+  document.addEventListener("keydown", function (ev) {
+    if (ev.key !== "Escape") { return; }
+    document.querySelectorAll("details.menu[open]").forEach(function (d) {
+      d.open = false;
+      var s = d.querySelector("summary");
+      if (s) { s.focus(); }
+    });
+  });
+})();
+
+// Opening a database: a sidebar entry with data-open-dialog shows that
+// database's password dialog. The server renders the dialog of ?db= open
+// (data-autoopen), so it works without JavaScript; here it becomes modal.
+(function () {
+  "use strict";
+  function show(dlg) {
+    if (!dlg || typeof dlg.showModal !== "function") { return false; }
+    if (dlg.open) { dlg.close(); }
+    dlg.showModal();
+    var pw = dlg.querySelector("input[type=password]");
+    if (pw) { pw.focus(); }
+    return true;
+  }
+  document.addEventListener("click", function (ev) {
+    var a = ev.target.closest ? ev.target.closest("a[data-open-dialog], a.nav-disabled") : null;
+    if (!a) {
+      // A click on the backdrop (outside the box) closes the dialog.
+      if (ev.target.tagName === "DIALOG" && ev.target.classList.contains("dialog")) { ev.target.close(); }
+      return;
+    }
+    if (a.classList.contains("nav-disabled")) { ev.preventDefault(); return; }
+    if (show(document.getElementById(a.getAttribute("data-open-dialog")))) {
+      ev.preventDefault();
+      document.documentElement.classList.remove("sidebar-open");
+    }
+  });
+  document.addEventListener("DOMContentLoaded", function () {
+    var dlg = document.querySelector("dialog[data-autoopen]");
+    if (dlg) { show(dlg); }
   });
 })();
