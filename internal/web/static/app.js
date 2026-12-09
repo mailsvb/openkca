@@ -562,3 +562,15 @@
     }
   });
 })();
+
+// View settings menu: the gear is marked while an option in it (such as
+// "Hide unusable") narrows the list; only the rows are swapped on change.
+(function () {
+  document.addEventListener("change", function (e) {
+    if (!e.target.matches || !e.target.matches(".listopts input")) { return; }
+    var menu = e.target.closest("details.settings");
+    if (!menu) { return; }
+    var on = menu.querySelector(".listopts input:checked") !== null;
+    menu.querySelector("summary").classList.toggle("active", on);
+  });
+})();

@@ -4,9 +4,9 @@
 <p class="muted">{{T "connector.intro"}}</p>
 {{if not .Data.Served}}<p class="warn" role="note">{{T "connector.notbackground"}}</p>{{end}}
 {{if not .Data.CAs}}<p class="warn small" role="note">{{T "connector.nocas"}}</p>{{end}}
-<div class="toolbar">
+<div class="toolbar listbar">
   <div class="newbuttons">
-    <a class="button" href="/db/{{$db}}/connectors/new/est">{{T "connector.new.est"}}</a>
+    <a class="button" href="/db/{{$db}}/connectors/new/est" aria-label="{{T "connector.new.est"}}" title="{{T "connector.new.est"}}">{{template "icon" "plus"}}<span class="btn-label">{{T "list.create"}}</span></a>
   </div>
 </div>
 <div class="tablewrap">

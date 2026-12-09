@@ -139,7 +139,6 @@
     <a class="nav-back" href="/" title="{{T "nav.back"}}" aria-label="{{T "nav.back"}}">{{template "icon" "back"}}</a>
     <span class="dbtitle"{{if ne .DB.Label .DB.Name}} title="{{.DB.Name}}"{{end}}><strong>{{.DB.Label}}</strong>{{if ne .DB.Label .DB.Name}}<span>{{.DB.Name}}</span>{{end}}</span>
   </div>
-  <a class="nav-new" href="/db/{{$db}}/new" title="{{T "purpose.button"}}">{{template "icon" "plus"}}<span class="nav-label">{{T "purpose.button"}}</span></a>
   {{range tabs}}<a href="/db/{{$db}}/{{.}}"{{if eq . $cur}} aria-current="page"{{end}} title="{{T (print "tab." .)}}">{{template "icon" .}}<span class="nav-label">{{T (print "tab." .)}}</span></a>{{end}}
   {{range dbtabs}}<a href="/db/{{$db}}/{{.}}"{{if eq . $cur}} aria-current="page"{{end}} title="{{T (print "tab." .)}}">{{template "icon" .}}<span class="nav-label">{{T (print "tab." .)}}</span></a>{{end}}
   <form method="post" action="/db/{{$db}}/logout">

@@ -331,13 +331,6 @@ body.app {
 .dbtitle { display: flex; flex-direction: column; min-width: 0; line-height: 1.25; }
 .dbtitle strong { color: var(--sidebar-fg-strong); font-size: 1.02rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dbtitle span { color: var(--sidebar-muted); font-size: .76rem; font-family: var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.sidebar nav a.nav-new {
-  justify-content: center; margin: .25rem 0 .6rem; height: 38px;
-  background: var(--btn-primary); color: #fff; font-weight: 650;
-  box-shadow: 0 1px 2px rgb(0 0 0 / .3), inset 0 1px 0 rgb(255 255 255 / .14);
-}
-.sidebar nav a.nav-new:hover { background: var(--btn-primary-hover); }
-.sidebar nav a.nav-new .nav-label { flex: none; }
 .sidebar-foot {
   display: flex; align-items: center; justify-content: flex-end; gap: .5rem;
   padding: .75rem .9rem; border-top: 1px solid rgb(255 255 255 / .08); flex: none;
@@ -704,8 +697,8 @@ dialog.dialog .dialog-content { max-height: calc(100vh - 12rem); overflow: auto;
 .fullrow { flex-basis: 100%; margin: 0; }
 .toolbar { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; justify-content: space-between; margin-bottom: 12px; }
 .filters { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; }
-details.columns > summary.icon-only { display: inline-flex; align-items: center; justify-content: center; padding-left: 0; padding-right: 0; aspect-ratio: 1; cursor: pointer; }
-details.columns[open] > summary.icon-only { border-color: var(--accent); color: var(--accent); }
+details.settings > summary.icon-only { display: inline-flex; align-items: center; justify-content: center; padding-left: 0; padding-right: 0; aspect-ratio: 1; cursor: pointer; }
+details.settings[open] > summary.icon-only { border-color: var(--accent); color: var(--accent); }
 .colmenu { width: max-content; min-width: 12rem; max-width: calc(100vw - 2rem); }
 .colmenu label.menu-item { gap: .55rem; cursor: pointer; }
 table { border-collapse: collapse; width: 100%; }
@@ -767,6 +760,32 @@ input[type=number] { width: 7em; }
 details.card > summary, .card details > summary { cursor: pointer; color: var(--accent); margin: 8px 0; }
 .inline-h { display: inline; }
 .newbuttons { margin-left: auto; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+
+/* List toolbar: search, then the buttons, then Columns, on one row. When
+   the row is narrow the buttons show their icons only; when even those do
+   not fit, the buttons scroll sideways (Columns stays outside, so that its
+   menu is not clipped). */
+.listbar { flex-wrap: nowrap; gap: 8px 12px; container-type: inline-size; }
+.listbar .filters { flex: 1 100 14rem; min-width: min-content; gap: 6px 14px; } /* shrinks before the buttons do */
+.listbar .filters input[type=search] { flex: 1 1 7rem; width: 7rem; min-width: 7rem; max-width: 22rem; }
+.listbar .filters label { white-space: nowrap; }
+.listbar .newbuttons {
+  flex: 0 1 auto; min-width: 0; flex-wrap: nowrap; overflow-x: auto; overscroll-behavior-x: contain;
+  padding: 3px; margin: -3px -3px -3px auto; scrollbar-width: thin;
+}
+.listbar .newbuttons > :is(.button, button) { flex: none; white-space: nowrap; }
+.listbar .newbuttons svg.icon { width: 18px; height: 18px; flex: none; }
+.listbar > details.settings { flex: none; }
+/* An option in the settings menu narrows the list: mark the gear. */
+details.settings > summary.active { position: relative; border-color: var(--accent); color: var(--accent); }
+details.settings > summary.active::after {
+  content: ""; position: absolute; top: -3px; right: -3px; width: 9px; height: 9px;
+  border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 2px var(--bg);
+}
+@container (max-width: 640px) {
+  .listbar .btn-label { display: none; }
+  .listbar .newbuttons > :is(.button, button) { padding-left: 0; padding-right: 0; aspect-ratio: 1; }
+}
 @media (max-width: 640px) { .grid-form { grid-template-columns: 1fr; } }
 .tablewrap + .card, .tablewrap + section { margin-top: 16px; }
 .stack.wide { max-width: 760px; }

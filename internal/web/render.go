@@ -78,10 +78,10 @@ func (h *dbHeader) Level() string {
 	return lv
 }
 
-var tabs = []string{"keys", "requests", "certs", "templates", "crls", "connectors"}
+var tabs = []string{"certs", "keys", "requests", "crls", "templates", "connectors"}
 
 // dbTabs are the database's own pages, listed after the item tabs.
-var dbTabs = []string{"options", "trash", "audit"}
+var dbTabs = []string{"trash", "audit", "options"}
 
 func (s *Server) parseTemplates() error {
 	s.templates = map[string]*template.Template{}

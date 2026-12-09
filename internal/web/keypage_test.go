@@ -44,11 +44,41 @@ func TestKeyPageAndStatus(t *testing.T) {
 	if strings.Contains(keys, `class="warn small nobackup"`) {
 		t.Error("the backup code banner is still shown")
 	}
-	if !strings.Contains(keys, `class="button secondary icon-only"`) {
-		t.Error("the columns control is not an icon button")
+	if !strings.Contains(keys, `<details class="menu settings">`) || !strings.Contains(keys, `aria-label="View settings"`) {
+		t.Error("the list has no view settings menu")
+	}
+	if strings.Contains(keys, `name="unusable"`) {
+		t.Error("the keys list offers certificate options")
 	}
 	if !strings.Contains(keys, `data-needs-selection`) || strings.Contains(keys, `href="/db/kp/new/sshkey"`) {
 		t.Error("the keys toolbar lacks the selection-bound export button or still has separate new key buttons")
+	}
+	for _, want := range []string{`<span class="btn-label">Export</span>`, `<span class="btn-label">Import</span>`,
+		`<span class="btn-label">Create</span>`} {
+		if !strings.Contains(keys, want) {
+			t.Errorf("keys toolbar lacks %s", want)
+		}
+	}
+	if strings.Contains(keys, `class="nav-new"`) {
+		t.Error("the sidebar still has the New button")
+	}
+	if c, k := strings.Index(keys, `href="/db/kp/certs"`), strings.Index(keys, `href="/db/kp/keys"`); c < 0 || k < 0 || c > k {
+		t.Error("the sidebar does not list Certificates before Keys")
+	}
+	certs := get("/db/kp/certs")
+	if menu := strings.Index(certs, `<details class="menu settings">`); menu < 0 ||
+		strings.Index(certs, `form="listfilters" name="unusable"`) < menu || strings.Index(certs, `form="listfilters" name="view"`) < menu {
+		t.Error("the certificate options are not in the view settings menu")
+	}
+	if strings.Contains(certs, `icon-only active"`) {
+		t.Error("the settings button is marked active without an option on")
+	}
+	hidden := get("/db/kp/certs?f=1&unusable=hide")
+	if !strings.Contains(hidden, `value="hide" checked`) || !strings.Contains(hidden, `icon-only active"`) {
+		t.Error("hide unusable is not shown as on")
+	}
+	if strings.Contains(certs, `href="/db/kp/new/cert"`) || !strings.Contains(certs, `href="/db/kp/new" aria-label`) {
+		t.Error("the certificates toolbar still has the full editor button, or lacks Create")
 	}
 
 	cert := url.Values{"name": {"Root"}, "dn.CN": {"Root CN"}, "keymode": {"new"}, "newkey": {"EC:P-256"},
