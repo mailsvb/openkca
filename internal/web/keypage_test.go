@@ -53,11 +53,14 @@ func TestKeyPageAndStatus(t *testing.T) {
 	if !strings.Contains(keys, `data-needs-selection`) || strings.Contains(keys, `href="/db/kp/new/sshkey"`) {
 		t.Error("the keys toolbar lacks the selection-bound export button or still has separate new key buttons")
 	}
-	for _, want := range []string{`<span class="btn-label">Export</span>`, `<span class="btn-label">Import</span>`,
-		`<span class="btn-label">Create</span>`} {
+	for _, want := range []string{`<span class="btn-label">Export</span>`, `<span class="btn-label">Create</span>`,
+		`href="?dialog=import" data-open-dialog="dbdlg-import"`} {
 		if !strings.Contains(keys, want) {
-			t.Errorf("keys toolbar lacks %s", want)
+			t.Errorf("keys page lacks %s", want)
 		}
+	}
+	if strings.Contains(keys, `<span class="btn-label">Import</span>`) {
+		t.Error("the keys toolbar still has an Import button; it is in the database menu")
 	}
 	if strings.Contains(keys, `href="/db/kp/crls"`) {
 		t.Error("the menu still lists revocation lists")

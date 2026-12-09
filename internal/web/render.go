@@ -56,12 +56,14 @@ type dbHeader struct {
 	Alerts     []dbAlert
 
 	// The database menu's dialogs and the authentication dialog.
-	Keys        bool   // security keys or passkeys can confirm (WebAuthn on and some added)
-	Here        string // this page's address, where the dialogs return to
-	Reauth      bool   // open the authentication dialog on load
-	ReauthError string // its error, a message key
-	Dialog      string // the database menu dialog open on load: "dump" or "rekey"
-	DialogError string // its error, a message key
+	Keys        bool          // security keys or passkeys can confirm (WebAuthn on and some added)
+	Here        string        // this page's address, where the dialogs return to
+	Reauth      bool          // open the authentication dialog on load
+	ReauthError string        // its error, a message key
+	Dialog      string        // the database menu dialog open on load: "dump", "rekey", "import" or "import-review"
+	DialogError string        // its error, a message key
+	MaxUploadMB int64         // the import size limit
+	Review      *importReview // the checked import, while one is pending
 }
 
 // dbAlert is one entry of the database status menu in the app bar.
@@ -267,10 +269,18 @@ func (s *Server) header(r *http.Request, ds *session.Session) *dbHeader {
 			h.ReauthError = e
 		}
 	}
-	if d := q.Get("dialog"); d == "dump" || d == "rekey" {
+	h.MaxUploadMB = s.cfg.MaxUpload >> 20
+	if d := q.Get("dialog"); d == "dump" || d == "rekey" || d == "import" || d == "import-review" {
 		h.Dialog = d
+		if d == "import-review" {
+			if pi, ok := ds.Pending().(*pendingImport); ok {
+				h.Review = s.reviewOf(r, pi)
+			} else {
+				h.Dialog = "import"
+			}
+		}
 		switch e := q.Get("error"); {
-		case e == "dump.error.password":
+		case e == "dump.error.password", importErrors[e]:
 			h.DialogError = e
 		case methodErrorKey(e) != "":
 			h.DialogError = methodErrorKey(e)
@@ -286,7 +296,7 @@ func (s *Server) dbAlerts(ctx context.Context, ds *session.Session, noBackup boo
 	base := dbPath(ds.DBName)
 	var out []dbAlert
 	if noBackup {
-		out = append(out, dbAlert{ID: "nobackup", Level: "warn", Msg: "methods.nobackup", Link: base + "methods", LinkT: "methods.nobackup.link"})
+		out = append(out, dbAlert{ID: "nobackup", Level: "warn", Msg: "methods.nobackup", Link: base + "methods?dialog=newmethod-backup-code", LinkT: "methods.nobackup.link"})
 	}
 	snap, err := ds.Handle.Snapshot(ctx)
 	if err != nil {

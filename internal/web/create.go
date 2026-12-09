@@ -385,8 +385,10 @@ func durationText(t func(string, ...any) string, from, to time.Time) string {
 	return validityText(t, validity{days, "d"})
 }
 
-func describeKey(spki []byte) string {
-	info := pki.DescribePublicKey(spki)
+func describeKey(spki []byte) string { return keyInfoText(pki.DescribePublicKey(spki)) }
+
+// keyInfoText names a public key briefly, e.g. "ECDSA P-256" or "RSA 3072".
+func keyInfoText(info pki.PublicKeyInfo) string {
 	switch info.Algorithm {
 	case "EC":
 		curve := info.Curve // e.g. "prime256v1 (P-256)"

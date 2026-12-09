@@ -1,7 +1,7 @@
 {{template "head" .}}
 {{$db := .DB.Name}}{{$csrf := .CSRF}}{{$min := .Data.MinLen}}{{$maxl := .Data.MaxLabel}}{{$dlg := .Data.Dialog}}{{$derr := .Data.DialogError}}{{$pws := .Data.Passwords}}
 <div class="toolbar listbar">
-  <div class="newbuttons"><a class="button" href="/db/{{$db}}/methods/new" aria-label="{{T "methods.create"}}" title="{{T "methods.create"}}">{{template "icon" "plus"}}<span class="btn-label">{{T "list.create"}}</span></a></div>
+  <div class="newbuttons"><a class="button" href="?dialog=newmethod" data-open-dialog="dlg-newmethod" aria-label="{{T "methods.create"}}" title="{{T "methods.create"}}">{{template "icon" "plus"}}<span class="btn-label">{{T "list.create"}}</span></a></div>
 </div>
 
 {{if .Data.NewCode}}
@@ -34,7 +34,6 @@
   </tbody>
 </table>
 </div>
-{{if not .Data.Backup}}<p class="warn small">{{T "methods.backup.none"}} <a href="/db/{{$db}}/methods/new">{{T "methods.nobackup.link"}}</a></p>{{end}}
 <p class="muted small">{{T "methods.remove.help"}}</p>
 
 {{range .Data.Methods}}{{$id := print "method-" .UUID}}{{$open := eq $dlg $id}}
@@ -93,4 +92,91 @@
       {{if and $last (not .Configured)}}<p class="muted small">{{T "methods.error.last"}}</p>{{end}}
 {{template "dialogfoot"}}
 {{end}}
+{{template "newmethod" .}}
 {{template "foot" .}}
+
+{{/* newmethod: the Create overlay. One dialog in steps: the choice of the
+     kind, then the form of that kind in place (a back arrow returns to the
+     choice). ?dialog=newmethod opens the choice, newmethod-<kind> a kind's
+     step; without JavaScript the links load the page with that step. */}}
+{{define "newmethod"}}{{$db := .DB.Name}}{{$csrf := .CSRF}}{{$maxl := .Data.MaxLabel}}{{$min := .Data.MinLen}}
+{{$step := .Data.NewStep}}{{$off := .Data.NewOff}}{{$derr := .Data.DialogError}}{{$back := print "/db/" $db "/methods"}}
+<dialog class="dialog dialog-wide stepdialog" id="dlg-newmethod" data-steps aria-labelledby="newmethod-{{or $step "choose"}}-h"{{if $step}} open data-autoopen{{end}}>
+  <div class="dialog-box" data-step="choose"{{if and $step (ne $step "choose")}} hidden{{end}}>
+    <span class="dialog-icon" aria-hidden="true">{{template "icon" "unlock"}}</span>
+    <div class="dialog-body">
+      <h2 id="newmethod-choose-h">{{T "methods.new.title"}}</h2>
+      <p>{{T "methods.new.intro"}}</p>
+    </div>
+    {{template "dlgclosebutton"}}
+    <div class="dialog-content">
+      <div class="purposegrid methodgrid">
+      {{range .Data.NewCards}}
+        {{if .Off}}
+        <div class="purpose purpose-off" aria-disabled="true" data-kind="{{.ID}}">
+          <span class="picon methodicon">{{template "icon" (methodIcon .ID)}}</span>
+          <span><strong>{{T .Title}}</strong><span class="muted small">{{T .Help}}</span><span class="warn small">{{.Off}}</span></span>
+        </div>
+        {{else}}
+        <a class="purpose" href="{{.Href}}" data-step-to="{{.ID}}" data-kind="{{.ID}}">
+          <span class="picon methodicon">{{template "icon" (methodIcon .ID)}}</span>
+          <span><strong>{{T .Title}}</strong><span class="muted small">{{T .Help}}</span></span>
+          <span class="purpose-go" aria-hidden="true">{{template "icon" "chevron"}}</span>
+        </a>
+        {{end}}
+      {{end}}
+      </div>
+    </div>
+  </div>
+
+  {{range $kind := .Data.NewKinds}}
+  <div class="dialog-box" data-step="{{$kind}}"{{if ne $step $kind}} hidden{{end}}>
+    <a class="icon-button dialog-back" href="?dialog=newmethod" data-step-to="choose" aria-label="{{T "methods.new.back"}}" title="{{T "methods.new.back"}}">{{template "icon" "back"}}</a>
+    <div class="dialog-body">
+      <h2 id="newmethod-{{$kind}}-h">{{T (print "methods.new." $kind)}}</h2>
+      <p>{{T (print "methods.new." $kind ".help")}}</p>
+    </div>
+    {{template "dlgclosebutton"}}
+    <section class="dialog-content">
+      {{if and (eq $step $kind) $derr}}<p class="error" role="alert">{{T $derr}}</p>{{end}}
+      {{$o := index $off $kind}}{{if $o}}
+      <p class="warn">{{$o}}</p>
+      {{else if eq $kind "password"}}
+      <form method="post" action="/db/{{$db}}/methods/password" data-auth>
+        <input type="hidden" name="csrf" value="{{$csrf}}">
+        <input type="hidden" name="back" value="{{$back}}">
+        <input type="hidden" name="dialog" value="newmethod-password">
+        <label for="addpw-label">{{T "methods.add.label"}}</label>
+        <input type="text" id="addpw-label" name="label" required maxlength="{{$maxl}}" autocomplete="off">
+        <label for="addpw-pw">{{T "methods.addpw.password"}}</label>
+        <input type="password" id="addpw-pw" name="password" autocomplete="new-password" required minlength="{{$min}}">
+        <label for="addpw-pw2">{{T "methods.addpw.password2"}}</label>
+        <input type="password" id="addpw-pw2" name="password2" autocomplete="new-password" required minlength="{{$min}}">
+        <p class="muted small">{{T "methods.addpw.help" $min}}</p>
+        <div class="dialog-actions"><button type="submit">{{T "methods.addpw.submit"}}</button><button type="submit" class="secondary dialog-cancel" formmethod="dialog" formnovalidate>{{T "dialog.cancel"}}</button></div>
+      </form>
+      {{else if eq $kind "backup-code"}}
+      <form method="post" action="/db/{{$db}}/methods/backup-code" data-auth>
+        <input type="hidden" name="csrf" value="{{$csrf}}">
+        <input type="hidden" name="back" value="{{$back}}">
+        <input type="hidden" name="dialog" value="newmethod-backup-code">
+        <p class="muted small">{{T "methods.backup.help"}}</p>
+        <div class="dialog-actions"><button type="submit">{{T "methods.backup.generate"}}</button><button type="submit" class="secondary dialog-cancel" formmethod="dialog" formnovalidate>{{T "dialog.cancel"}}</button></div>
+      </form>
+      {{else}}
+      <p class="muted small">{{T "methods.addkey.help"}}</p>
+      <form data-webauthn="register" data-auth data-db="{{$db}}" data-csrf="{{$csrf}}">
+        <input type="hidden" name="type" value="{{if eq $kind "passkey"}}passkey{{else}}security_key{{end}}">
+        <label for="addkey-label-{{$kind}}">{{T "methods.add.label"}}</label>
+        <input type="text" id="addkey-label-{{$kind}}" name="label" required maxlength="{{$maxl}}" autocomplete="off">
+        <p class="muted small" data-webauthn-status hidden>{{T "methods.addkey.touch"}}</p>
+        <p class="muted small" data-webauthn-unsupported hidden>{{T "methods.webauthn.browser"}}</p>
+        <div class="dialog-actions"><button type="submit">{{T "methods.addkey.submit"}}</button><button type="button" class="secondary dialog-cancel" data-close-dialog>{{T "dialog.cancel"}}</button></div>
+      </form>
+      <p class="error" role="alert" data-webauthn-error data-cancelled="{{T "methods.error.cancelled"}}" data-failed="{{T "methods.error.webauthn"}}" hidden></p>
+      {{end}}
+    </section>
+  </div>
+  {{end}}
+</dialog>
+{{end}}

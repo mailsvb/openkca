@@ -143,6 +143,7 @@
       <summary class="icon-button dbmenu-button" title="{{T "dbmenu.label"}}" aria-label="{{T "dbmenu.label"}}">{{template "icon" "more"}}</summary>
       <div class="menu-panel dbmenu-panel">
         <a class="menu-item" href="/db/{{$db}}/methods"{{if eq $cur "methods"}} aria-current="page"{{end}}>{{template "icon" "unlock"}}{{T "methods.title"}}</a>
+        <a class="menu-item" href="?dialog=import" data-open-dialog="dbdlg-import">{{template "icon" "upload"}}{{T "list.import"}}</a>
         <a class="menu-item" href="?dialog=dump" data-open-dialog="dbdlg-dump">{{template "icon" "download"}}{{T "dbmenu.dump"}}</a>
         {{if not .DB.Background}}<a class="menu-item menu-danger" href="?dialog=rekey" data-open-dialog="dbdlg-rekey">{{template "icon" "refresh"}}{{T "methods.rekey.submit"}}</a>{{end}}
         <hr class="menu-sep">
@@ -169,10 +170,13 @@
       <h2 id="{{.ID}}-h">{{if .H}}{{.H}}{{else}}{{T .Title}}{{end}}</h2>
       {{if .Sub}}<p>{{.Sub}}</p>{{end}}
     </div>
-    <form method="dialog" class="dialog-close"><button type="submit" class="icon-button" aria-label="{{T "dialog.close"}}" title="{{T "dialog.close"}}">{{template "icon" "close"}}</button></form>
+    {{template "dlgclosebutton"}}
     <div class="dialog-content">
       {{if and .Open .Error}}<p class="error" role="alert">{{T .Error}}</p>{{end}}
 {{end}}
+
+{{/* dlgclosebutton: the close button in a dialog's top right corner. */}}
+{{define "dlgclosebutton"}}<form method="dialog" class="dialog-close"><button type="submit" class="icon-button" aria-label="{{T "dialog.close"}}" title="{{T "dialog.close"}}">{{template "icon" "close"}}</button></form>{{end}}
 
 {{/* dbdialogs: the database menu's dialogs and the authentication
      dialog that changes to the options and unlock methods ask for. */}}
@@ -204,6 +208,29 @@
         <div class="dialog-actions"><button type="submit" class="secondary" formmethod="dialog" formnovalidate>{{T "dialog.cancel"}}</button><button type="submit">{{T "dump.button"}}</button></div>
       </form>
 {{template "dialogfoot"}}
+{{template "dlg" (dict "ID" "dbdlg-import" "Open" (eq $h.Dialog "import") "Error" $h.DialogError "Icon" "upload" "Title" "importitems.heading" "Sub" (T "importitems.sub") "Wide" true)}}
+      <form class="importform" hx-post="/db/{{$db}}/import" hx-encoding="multipart/form-data" data-import-form data-max="{{$h.MaxUploadMB}}" data-toolarge="{{T "importitems.error.toolarge"}}">
+        <input type="hidden" name="back" value="{{$h.Here}}">
+        <p class="error" role="alert" data-import-error hidden></p>
+        <label class="dropzone" data-dropzone>
+          <input type="file" name="file" multiple class="dropzone-input" data-dropinput>
+          <span class="dropzone-icon" aria-hidden="true">{{template "icon" "upload"}}</span>
+          <strong class="dropzone-title">{{T "importitems.drop"}}</strong>
+          <span class="dropzone-cta">{{T "importitems.choose"}}</span>
+          <span class="muted small">{{T "importitems.formats"}}</span>
+          <span class="muted small">{{T "importitems.limit" $h.MaxUploadMB}}</span>
+        </label>
+        <ul class="dropfiles" data-dropfiles data-remove="{{T "importitems.remove"}}" hidden></ul>
+        <details class="pastebox" data-pastebox>
+          <summary>{{T "importitems.pastetext"}}</summary>
+          <textarea name="pem" rows="6" class="mono small" aria-label="{{T "importitems.pastetext"}}" placeholder="{{T "importitems.paste.placeholder"}}"></textarea>
+        </details>
+        <label for="im-pw">{{T "importitems.password"}}</label>
+        <input type="password" id="im-pw" name="password" autocomplete="off">
+        <div class="dialog-actions"><button type="submit" data-import-check>{{T "importitems.check"}}</button><button type="button" class="secondary dialog-cancel" data-close-dialog>{{T "dialog.cancel"}}</button></div>
+      </form>
+{{template "dialogfoot"}}
+{{if $h.Review}}{{template "importreview" .}}{{end}}
 {{if not $h.Background}}
 {{template "dlg" (dict "ID" "dbdlg-rekey" "Open" (eq $h.Dialog "rekey") "Error" $h.DialogError "Icon" "refresh" "Title" "methods.rekey.heading" "Sub" $h.Label "Danger" true)}}
       <p class="small">{{T "methods.rekey.help"}}</p>

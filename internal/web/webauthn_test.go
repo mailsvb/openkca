@@ -382,7 +382,7 @@ func TestWebAuthnOff(t *testing.T) {
 	csrf := login(t, ts, c)
 	c.PostForm(ts.URL+"/", url.Values{"name": {"plain"}, "password": {"password1"}, "password2": {"password1"}, "csrf": {csrf}})
 	c.PostForm(ts.URL+"/db/plain/login", url.Values{"password": {"password1"}, "csrf": {csrf}})
-	r, _ := c.Get(ts.URL + "/db/plain/methods/new/passkey")
+	r, _ := c.Get(ts.URL + "/db/plain/methods?dialog=newmethod-passkey")
 	if p := body(t, r); strings.Contains(p, `data-webauthn="register"`) || !strings.Contains(p, "general.webauthn.rp_id") {
 		t.Fatal("keys offered without rp_id")
 	}

@@ -417,7 +417,7 @@
   document.addEventListener("DOMContentLoaded", function () {
     if (window.PublicKeyCredential && navigator.credentials) { return; }
     document.querySelectorAll("form[data-webauthn=register], form[data-passkey-register]").forEach(function (form) {
-      form.querySelectorAll("button").forEach(function (b) { b.disabled = true; });
+      form.querySelectorAll("button:not([data-close-dialog])").forEach(function (b) { b.disabled = true; });
       var note = form.querySelector("[data-webauthn-unsupported]");
       if (note) { note.hidden = false; }
     });
@@ -554,8 +554,8 @@
     // (unlike close()) fires no close event.
     if (dlg.open) { dlg.removeAttribute("open"); }
     dlg.showModal();
-    var first = dlg.querySelector(".dialog-content input[type=radio]:checked") ||
-      dlg.querySelector(".dialog-content input:not([type=hidden]):not([type=radio]), .dialog-content textarea");
+    var first = dlg.querySelector(".dialog-box:not([hidden]) .dialog-content input[type=radio]:checked") ||
+      dlg.querySelector(".dialog-box:not([hidden]) .dialog-content input:not([type=hidden]):not([type=radio]), .dialog-box:not([hidden]) .dialog-content textarea");
     if (first) { first.focus(); }
     return true;
   }
@@ -620,6 +620,175 @@
     if (ev.submitter && ev.submitter.value === "download") {
       setTimeout(function () { dlg.close(); }, 300);
     }
+  });
+})();
+
+// Dialogs in steps (data-steps), such as the Create overlay of unlock
+// methods: a link with data-step-to shows that step in place (without
+// JavaScript it loads the page with the step open); closing the dialog
+// clears its forms and returns to the first step.
+(function () {
+  "use strict";
+  function go(dlg, name, focus) {
+    var box = null;
+    dlg.querySelectorAll(".dialog-box[data-step]").forEach(function (b) {
+      var on = b.getAttribute("data-step") === name;
+      b.hidden = !on;
+      if (on) { box = b; }
+    });
+    if (!box) { return; }
+    var h = box.querySelector("h2[id]");
+    if (h) { dlg.setAttribute("aria-labelledby", h.id); }
+    if (!focus) { return; }
+    var first = box.querySelector(".dialog-content input:not([type=hidden]), .dialog-content a[data-step-to], .dialog-content button");
+    if (first) { first.focus(); }
+  }
+  document.addEventListener("click", function (ev) {
+    var a = ev.target.closest ? ev.target.closest("dialog [data-step-to], dialog [data-close-dialog]") : null;
+    if (!a) { return; }
+    var dlg = a.closest("dialog");
+    ev.preventDefault();
+    if (a.hasAttribute("data-close-dialog")) { dlg.close(); return; }
+    go(dlg, a.getAttribute("data-step-to"), true);
+  });
+  document.addEventListener("close", function (ev) {
+    var dlg = ev.target;
+    if (!dlg || !dlg.matches || !dlg.matches("dialog[data-steps]")) { return; }
+    dlg.querySelectorAll("form:not([method=dialog])").forEach(function (f) { f.reset(); });
+    dlg.querySelectorAll(".dialog-content > p.error").forEach(function (p) {
+      if (p.hasAttribute("data-webauthn-error")) { p.hidden = true; p.textContent = ""; } else { p.remove(); }
+    });
+    var first = dlg.querySelector(".dialog-box[data-step]");
+    if (first) { go(dlg, first.getAttribute("data-step"), false); }
+  }, true);
+})();
+
+// Import: the upload overlay collects files from the file dialog, drag
+// and drop and the clipboard into its file field, which htmx sends; pasted
+// text goes into the text field. The review counts the items switched on.
+(function () {
+  "use strict";
+  function sizeText(n) {
+    if (n < 1024) { return n + " B"; }
+    if (n < 1048576) { return (n / 1024).toFixed(1) + " KB"; }
+    return (n / 1048576).toFixed(1) + " MB";
+  }
+  function setup(form) {
+    var list = [];
+    var input = form.querySelector("[data-dropinput]");
+    var zone = form.querySelector("[data-dropzone]");
+    var ul = form.querySelector("[data-dropfiles]");
+    var check = form.querySelector("[data-import-check]");
+    var err = form.querySelector("[data-import-error]");
+    var pem = form.elements.pem;
+    function update() {
+      check.disabled = list.length === 0 && pem.value.trim() === "";
+      err.hidden = true;
+    }
+    function sync() {
+      try {
+        var dt = new DataTransfer();
+        list.forEach(function (f) { dt.items.add(f); });
+        input.files = dt.files;
+      } catch (e) { /* the browser keeps what the file dialog chose */ }
+      ul.textContent = "";
+      list.forEach(function (f, i) {
+        var li = document.createElement("li");
+        var name = document.createElement("span");
+        name.className = "fname";
+        name.textContent = f.name;
+        name.title = f.name;
+        var size = document.createElement("span");
+        size.className = "fsize";
+        size.textContent = sizeText(f.size);
+        var rm = document.createElement("button");
+        rm.type = "button";
+        rm.className = "icon-button";
+        rm.textContent = "\u00d7";
+        rm.setAttribute("aria-label", ul.getAttribute("data-remove") + ": " + f.name);
+        rm.addEventListener("click", function () { list.splice(i, 1); sync(); });
+        li.append(name, size, rm);
+        ul.appendChild(li);
+      });
+      ul.hidden = list.length === 0;
+      update();
+    }
+    function add(files) {
+      Array.prototype.forEach.call(files, function (f) {
+        if (!list.some(function (g) { return g.name === f.name && g.size === f.size && g.lastModified === f.lastModified; })) {
+          list.push(f);
+        }
+      });
+      sync();
+    }
+    function addText(t) {
+      form.querySelector("[data-pastebox]").open = true;
+      pem.value = pem.value ? pem.value.replace(/\s*$/, "\n") + t : t;
+      update();
+    }
+    input.addEventListener("change", function () { add(Array.prototype.slice.call(input.files)); });
+    pem.addEventListener("input", update);
+    var depth = 0;
+    zone.addEventListener("dragenter", function (ev) { ev.preventDefault(); depth++; zone.classList.add("is-over"); });
+    zone.addEventListener("dragover", function (ev) { ev.preventDefault(); ev.dataTransfer.dropEffect = "copy"; });
+    zone.addEventListener("dragleave", function () {
+      if (--depth <= 0) { depth = 0; zone.classList.remove("is-over"); }
+    });
+    zone.addEventListener("drop", function (ev) {
+      ev.preventDefault();
+      depth = 0;
+      zone.classList.remove("is-over");
+      if (ev.dataTransfer.files && ev.dataTransfer.files.length) { add(ev.dataTransfer.files); return; }
+      var t = ev.dataTransfer.getData("text/plain");
+      if (t) { addText(t); }
+    });
+    var dlg = form.closest("dialog");
+    // Paste anywhere in the overlay: files become chips, text goes into
+    // the text field (a text field of its own takes a paste as usual).
+    dlg.addEventListener("paste", function (ev) {
+      var cd = ev.clipboardData;
+      if (!cd) { return; }
+      if (cd.files && cd.files.length) { ev.preventDefault(); add(cd.files); return; }
+      var tag = ev.target.tagName, type = ev.target.type;
+      if (tag === "TEXTAREA" || (tag === "INPUT" && type !== "file")) { return; }
+      var t = cd.getData("text/plain");
+      if (!t) { return; }
+      ev.preventDefault();
+      addText(t);
+    });
+    form.addEventListener("htmx:beforeRequest", function (ev) {
+      var total = list.reduce(function (n, f) { return n + f.size; }, 0) + pem.value.length;
+      if (total > Number(form.getAttribute("data-max")) * 1048576) {
+        ev.preventDefault();
+        err.textContent = form.getAttribute("data-toolarge");
+        err.hidden = false;
+        return;
+      }
+      check.disabled = true;
+      check.setAttribute("aria-busy", "true");
+    });
+    form.addEventListener("htmx:afterRequest", function () { check.removeAttribute("aria-busy"); update(); });
+    dlg.addEventListener("close", function () {
+      list = [];
+      form.reset();
+      form.querySelector("[data-pastebox]").open = false;
+      sync();
+    });
+    update();
+  }
+  function count(dlg) {
+    var c = dlg.querySelector("[data-import-count]");
+    if (!c) { return; }
+    var n = dlg.querySelectorAll(".ii-toggle input:checked").length;
+    c.textContent = n;
+    c.closest("button").disabled = n === 0;
+  }
+  document.addEventListener("change", function (ev) {
+    var dlg = ev.target.closest ? ev.target.closest("dialog[data-import-review]") : null;
+    if (dlg) { count(dlg); }
+  });
+  document.addEventListener("DOMContentLoaded", function () {
+    document.querySelectorAll("form[data-import-form]").forEach(setup);
   });
 })();
 

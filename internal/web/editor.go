@@ -28,7 +28,7 @@ type editorForm struct {
 	Name       string
 	Comment    string
 	Subject    []pki.DNAttr // subject rows, in order
-	KeyMode    string       // "new" or "existing"
+	KeyMode    string       // "new", "existing" or "request"
 	KeyID      int64
 	NewKey     string
 	Signer     string // "self" or CA item id
@@ -120,6 +120,18 @@ func bitsFromForm(r *http.Request, prefix string, n int) int {
 	return v
 }
 
+// KeyTab is the key tab the editor shows: "request" (a certificate for a
+// request), "existing" or "new".
+func (f *editorForm) KeyTab() string {
+	switch {
+	case f.Kind == "cert" && (f.FromReq != 0 || f.KeyMode == "request"):
+		return "request"
+	case f.KeyMode == "existing":
+		return "existing"
+	}
+	return "new"
+}
+
 // parseEditor reads the editor's form fields.
 func parseEditor(r *http.Request, kind string, snap *db.Snapshot) *editorForm {
 	f := defaultEditor(kind, snap)
@@ -130,7 +142,10 @@ func parseEditor(r *http.Request, kind string, snap *db.Snapshot) *editorForm {
 	f.KeyMode, f.NewKey = g("keymode"), g("newkey")
 	f.KeyID, _ = strconv.ParseInt(g("keyid"), 10, 64)
 	f.Signer = g("signer")
-	f.FromReq, _ = strconv.ParseInt(g("fromreq"), 10, 64)
+	// The key tab decides: a request chosen under another tab is ignored.
+	if f.KeyMode == "request" && kind == "cert" {
+		f.FromReq, _ = strconv.ParseInt(g("fromreq"), 10, 64)
+	}
 	f.ReqSubject, f.CopyReqExt = on("reqsubject"), on("copyreqext")
 	f.Hash = g("hash")
 	f.NotBefore, f.NotAfter = g("notbefore"), g("notafter")
@@ -222,6 +237,9 @@ func (f *editorForm) params() (store.IssueParams, error) {
 		Hash: f.Hash, Ext: f.Ext, Source: f.Source, FromReqID: f.FromReq, ReqSubject: f.ReqSubject, CopyReqExt: f.CopyReqExt}
 	if p.Request {
 		p.FromReqID = 0
+	}
+	if f.KeyMode == "request" && !p.Request && p.FromReqID == 0 {
+		return p, errors.New("no request chosen")
 	}
 	if f.KeyMode == "existing" {
 		p.KeyID = f.KeyID

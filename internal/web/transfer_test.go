@@ -76,6 +76,7 @@ func TestTransferPages(t *testing.T) {
 			fw, _ := mw.CreateFormFile("file", name)
 			fw.Write(data)
 		}
+		mw.WriteField("back", "/db/tx/certs")
 		for k, v := range fields {
 			mw.WriteField(k, v)
 		}
@@ -95,19 +96,37 @@ func TestTransferPages(t *testing.T) {
 	tpl := &x509.Certificate{SerialNumber: big.NewInt(7), Subject: pkix.Name{CommonName: "Foreign"}, NotBefore: time.Now(), NotAfter: time.Now().Add(time.Hour)}
 	der, _ := x509.CreateCertificate(rand.Reader, tpl, tpl, k.Public(), k)
 	foreign := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
-	if r := upload(map[string][]byte{"root.p12": p12}, map[string]string{"pem": string(foreign)}); r.Header.Get("HX-Redirect") != "/db/tx/import" {
+	// The import overlay is in the database menu; nothing to check is an
+	// error in it.
+	if r := upload(nil, nil); r.Header.Get("HX-Redirect") != "/db/tx/certs?dialog=import&error=importitems.error.nofile" {
+		t.Fatalf("empty upload: %s", r.Header.Get("HX-Redirect"))
+	}
+	r, _ = c.Get(ts.URL + "/db/tx/certs?dialog=import&error=importitems.error.nofile")
+	if b := body(t, r); !strings.Contains(b, `id="dbdlg-import" aria-labelledby="dbdlg-import-h" open`) ||
+		!strings.Contains(b, "Choose a file or paste PEM text.") || !strings.Contains(b, `data-dropzone`) {
+		t.Fatalf("upload overlay:\n%s", b)
+	}
+	if r := upload(map[string][]byte{"root.p12": p12}, map[string]string{"pem": string(foreign)}); r.Header.Get("HX-Redirect") != "/db/tx/certs?dialog=import-review" {
 		t.Fatalf("upload: %d %s", r.StatusCode, r.Header.Get("HX-Redirect"))
 	}
-	r, _ = c.Get(ts.URL + "/db/tx/import")
-	b := body(t, r)
-	if !strings.Contains(b, "password required") || !strings.Contains(b, `value="Foreign"`) {
-		t.Fatalf("review page:\n%s", b)
+	// The old page leads to the review.
+	if r, _ := c.Get(ts.URL + "/db/tx/import"); r.Header.Get("Location") != "/db/tx/certs?dialog=import-review" {
+		t.Fatalf("old import page: %s", r.Header.Get("Location"))
 	}
-	post("/db/tx/import/password", url.Values{"password": {"x"}})
-	r, _ = c.Get(ts.URL + "/db/tx/import")
+	r, _ = c.Get(ts.URL + "/db/tx/certs?dialog=import-review")
+	b := body(t, r)
+	if !strings.Contains(b, `id="dbdlg-import-review"`) || !strings.Contains(b, "password required") || !strings.Contains(b, `value="Foreign"`) ||
+		!strings.Contains(b, `class="import-item kind-cert"`) || !strings.Contains(b, "band-soon") {
+		t.Fatalf("review:\n%s", b)
+	}
+	post("/db/tx/import/password", url.Values{"password": {"x"}, "back": {"/db/tx/certs"}})
+	r, _ = c.Get(ts.URL + "/db/tx/certs?dialog=import-review")
 	b = body(t, r)
-	if !strings.Contains(b, "Already in the database as &#39;Root&#39;") {
+	if !strings.Contains(b, "Already in the database as &#39;Root&#39;") || !strings.Contains(b, "import-item kind-key") {
 		t.Fatalf("review after password:\n%s", b)
+	}
+	if r := post("/db/tx/import/commit", url.Values{"back": {"/db/tx/certs"}}); r.Header.Get("Location") != "/db/tx/certs?dialog=import-review&error=importitems.error.noselection" {
+		t.Fatalf("commit without selection: %s", r.Header.Get("Location"))
 	}
 	r = post("/db/tx/import/commit", url.Values{"sel": {"0", "1", "2"}, "name.2": {"Foreign renamed"}})
 	if loc := r.Header.Get("Location"); loc != "/db/tx/certs?notice=imported&n=1" {
@@ -168,7 +187,7 @@ func TestImportDuplicateInBatch(t *testing.T) {
 	req.Header.Set("Content-Type", mw.FormDataContentType())
 	req.Header.Set("X-CSRF-Token", csrf)
 	c.Do(req)
-	r, _ := c.Get(ts.URL + "/db/dup/import")
+	r, _ := c.Get(ts.URL + "/db/dup/certs?dialog=import-review")
 	if b := body(t, r); r.StatusCode != 200 || !strings.Contains(b, "Found more than once") {
 		t.Fatalf("review: %d\n%s", r.StatusCode, b)
 	}

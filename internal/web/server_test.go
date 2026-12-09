@@ -378,8 +378,22 @@ func TestEditorFlow(t *testing.T) {
 	csr := url.Values{"subj.0.key": {"CN"}, "subj.0.val": {"svc.example.org"}, "keymode": {"new"}, "newkey": {"RSA:2048"}, "hash": {"sha256"},
 		"san": {"DNS:copycn"}, "ku.0": {"1"}, "eku.serverAuth": {"1"}}
 	reqID := itemFrom(post("/db/ed/new/request", csr))
-	leaf := url.Values{"fromreq": {reqID}, "reqsubject": {"1"}, "copyreqext": {"1"}, "signer": {rootID}, "hash": {"sha256"},
+	leaf := url.Values{"keymode": {"request"}, "fromreq": {reqID}, "reqsubject": {"1"}, "copyreqext": {"1"}, "signer": {rootID}, "hash": {"sha256"},
 		"notbefore": {"2026-06-01T12:00"}, "validn": {"90"}, "validunit": {"d"}, "ca": {"2"}, "subkey": {"1"}, "authkey": {"1"}}
+	// The key tab decides: a request chosen under another tab is not used.
+	other := url.Values{}
+	for k, v := range leaf {
+		other[k] = v
+	}
+	other.Set("keymode", "new")
+	if r := post("/db/ed/new/cert", other); r.StatusCode != http.StatusUnprocessableEntity {
+		t.Fatalf("request used under the new-key tab: %d", r.StatusCode)
+	}
+	other.Set("keymode", "request")
+	other.Set("fromreq", "0")
+	if r := post("/db/ed/new/cert", other); r.StatusCode != http.StatusUnprocessableEntity {
+		t.Fatalf("request tab without a request: %d", r.StatusCode)
+	}
 	leafID := itemFrom(post("/db/ed/new/cert", leaf))
 	r, _ = c.Get(ts.URL + "/db/ed/item/" + leafID)
 	if b := body(t, r); !strings.Contains(b, "DNS:svc.example.org") || !strings.Contains(b, "Web Root") {
@@ -490,17 +504,35 @@ func TestEditorFlow(t *testing.T) {
 	if b := page("/db/ed/options"); !strings.Contains(b, `<option value="64" selected>`) {
 		t.Fatal("key derivation memory not shown")
 	}
-	if b := page("/db/ed/methods"); !strings.Contains(b, "No backup code yet.") {
-		t.Fatal("no backup code: not said")
+	// No backup code: the status menu leads to the Create overlay's backup
+	// code step; the table says nothing more.
+	if b := page("/db/ed/methods"); strings.Contains(b, "No backup code yet.") ||
+		!strings.Contains(b, `href="/db/ed/methods?dialog=newmethod-backup-code"`) {
+		t.Fatal("no backup code: status link")
 	}
-	// Create: the chooser and its forms.
-	if b := page("/db/ed/methods/new"); !strings.Contains(b, `href="/db/ed/methods/new/password"`) ||
-		!strings.Contains(b, `action="/db/ed/methods/backup-code"`) {
-		t.Fatal("unlock method chooser")
+	if b := page("/db/ed/methods?dialog=newmethod-backup-code"); !strings.Contains(b, `id="dlg-newmethod"`) ||
+		!strings.Contains(b, `data-step="backup-code">`) || !strings.Contains(b, `data-step="choose" hidden`) {
+		t.Fatal("backup code step not open")
+	}
+	// Create: the overlay's choice and its forms; the old pages lead to it.
+	if b := page("/db/ed/methods"); !strings.Contains(b, `href="?dialog=newmethod-password" data-step-to="password"`) ||
+		!strings.Contains(b, `action="/db/ed/methods/backup-code"`) || strings.Contains(b, `id="dlg-newmethod" data-steps aria-labelledby="newmethod-choose-h" open`) {
+		t.Fatal("unlock method overlay")
+	}
+	for path, want := range map[string]string{"/db/ed/methods/new": "/db/ed/methods?dialog=newmethod",
+		"/db/ed/methods/new/password": "/db/ed/methods?dialog=newmethod-password"} {
+		r, _ := c.Get(ts.URL + path)
+		if loc := r.Header.Get("Location"); loc != want {
+			t.Fatalf("%s: %s", path, loc)
+		}
 	}
 	if loc := post("/db/ed/methods/password", url.Values{"label": {"x"}, "password": {"short"}, "password2": {"short"},
-		"back": {"/db/ed/methods/new/password"}}).Header.Get("Location"); loc != "/db/ed/methods/new/password?error=short" {
-		t.Fatalf("short password from the create page: %s", loc)
+		"back": {"/db/ed/methods"}, "dialog": {"newmethod-password"}}).Header.Get("Location"); loc != "/db/ed/methods?dialog=newmethod-password&error=short" {
+		t.Fatalf("short password from the overlay: %s", loc)
+	}
+	if b := page("/db/ed/methods?dialog=newmethod-password&error=short"); !strings.Contains(b, `data-step="password">`) ||
+		!strings.Contains(b, `role="alert">`) {
+		t.Fatal("error does not reopen the password step")
 	}
 	if r, _ := c.Get(ts.URL + "/db/ed/methods/new/nosuch"); r.StatusCode != http.StatusNotFound {
 		t.Fatalf("unknown kind: %d", r.StatusCode)

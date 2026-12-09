@@ -1,0 +1,94 @@
+{{/* importreview: the checked import, to review before anything is
+     stored. It is built like the confirmation of a new certificate: a
+     header with the files, then one card per item, described for its kind
+     (certificate, key, request, CRL, template). Closing it discards the
+     check. */}}
+{{define "importreview"}}{{$h := .DB}}{{$rv := $h.Review}}{{$db := $h.Name}}{{$csrf := .CSRF}}
+<dialog class="dialog dialog-wide confirm importreview" id="dbdlg-import-review" aria-labelledby="ir-h" open data-autoopen data-import-review>
+  <div class="confirm-box">
+    <header class="confirm-head">
+      <span class="confirm-icon" aria-hidden="true">{{template "icon" $rv.Icon}}</span>
+      <div class="confirm-title">
+        <span class="confirm-kicker">{{if $rv.New}}{{T "importitems.kicker"}}{{else if $rv.NeedPassword}}{{T "importitems.kicker.password"}}{{else}}{{T "importitems.kicker.none"}}{{end}}</span>
+        <h2 id="ir-h">{{$rv.Title}}</h2>
+        <span class="confirm-dn">{{T "importitems.found" $rv.Found}}{{if $rv.Exists}} · {{T "importitems.summary.exists" $rv.Exists}}{{end}}</span>
+      </div>
+      <form method="post" action="/db/{{$db}}/import/cancel" class="dialog-close">
+        <input type="hidden" name="csrf" value="{{$csrf}}">
+        <input type="hidden" name="back" value="{{$h.Here}}">
+        <button type="submit" class="icon-button" aria-label="{{T "importitems.cancel"}}" title="{{T "importitems.cancel"}}">{{template "icon" "close"}}</button>
+      </form>
+    </header>
+    <div class="confirm-body">
+      {{if $h.DialogError}}<p class="error" role="alert">{{T $h.DialogError}}</p>{{end}}
+      {{range $rv.Files}}{{if or .Result.NeedPassword .Result.Unrecognized}}
+      <div class="import-note{{if .Result.PasswordWrong}} import-note-bad{{end}}">
+        {{if .Result.NeedPassword}}{{template "icon" "lock"}}{{else}}{{template "icon" "alert-circle"}}{{end}}
+        <span><strong class="mono">{{if .Name}}{{.Name}}{{else}}{{T "importitems.pasted"}}{{end}}</strong>
+          {{if .Result.PasswordWrong}}{{T "importitems.wrongpassword"}}{{else if .Result.NeedPassword}}{{T "importitems.needpassword"}}{{end}}
+          {{range .Result.Unrecognized}}<span class="muted small import-skipped">{{T "importitems.skipped" .}}</span>{{end}}</span>
+      </div>
+      {{end}}{{end}}
+      {{if $rv.NeedPassword}}
+      <form method="post" action="/db/{{$db}}/import/password" class="import-unlock">
+        <input type="hidden" name="csrf" value="{{$csrf}}">
+        <input type="hidden" name="back" value="{{$h.Here}}">
+        <label for="ir-pw" class="sr-only">{{T "importitems.password"}}</label>
+        <input type="password" id="ir-pw" name="password" autocomplete="off" required placeholder="{{T "importitems.password"}}">
+        <button type="submit" class="secondary">{{T "importitems.password.apply"}}</button>
+      </form>
+      {{end}}
+      {{if $rv.Items}}
+      <form id="import-commit" method="post" action="/db/{{$db}}/import/commit">
+        <input type="hidden" name="csrf" value="{{$csrf}}">
+        <input type="hidden" name="back" value="{{$h.Here}}">
+        <ul class="import-items">
+        {{range $rv.Items}}
+          <li class="import-item kind-{{.Kind}}{{if .Locked}} locked{{end}}">
+            <div class="ii-head">
+              <span class="ii-icon" aria-hidden="true">{{template "icon" .Icon}}</span>
+              <div class="ii-title">
+                <span class="ii-kind">{{T (print "importitems.kind." .Kind)}}</span>
+                <input class="ii-name" type="text" name="name.{{.Index}}" value="{{.Name}}" aria-label="{{T "col.name"}}"{{if .Locked}} disabled{{end}}>
+              </div>
+              <span class="ii-status ii-{{.Action}}">{{if eq .Action "exists"}}{{with .Existing}}{{T "importitems.exists" .}}{{else}}{{T "importitems.duplicate"}}{{end}}{{else if eq .Action "complete"}}{{T "importitems.complete" .Existing}}{{else if eq .Action "pgp"}}{{T "importitems.pgp" .Existing}}{{else}}{{T "importitems.new"}}{{end}}</span>
+              <label class="toggle ii-toggle" title="{{T "importitems.import"}}"><input type="checkbox" name="sel" value="{{.Index}}" aria-label="{{T "importitems.import"}}: {{.Name}}"{{if .Locked}} disabled{{else}} checked{{end}}><span class="toggle-track"></span></label>
+            </div>
+            {{if not .Locked}}
+            {{if .Subject}}<p class="ii-dn mono">{{.Subject}}</p>{{end}}
+            {{if eq .Kind "cert"}}
+            <div class="ii-chain" aria-label="{{T "confirm.issuedby"}}">
+              <span class="ii-node{{if .SelfSigned}} ii-self{{end}}"><span class="chain-label">{{T "confirm.issuedby"}}</span><strong>{{if .SelfSigned}}{{T "editor.selfsigned"}}{{else}}{{.Issuer}}{{end}}</strong></span>
+              <span class="ii-link" aria-hidden="true"></span>
+              <span class="ii-node ii-this"><span class="chain-label">{{T "importitems.kind.cert"}}</span><strong>{{.Name}}</strong></span>
+            </div>
+            {{else if .Issuer}}<p class="ii-dn"><span class="chain-label">{{T "confirm.issuedby"}}</span> <span class="mono">{{.Issuer}}</span></p>{{end}}
+            {{with .Facts}}<dl class="confirm-facts ii-facts">{{range .}}<div{{if .State}} class="fact-{{.State}}"{{end}}><dt>{{T .Label}}</dt><dd{{if .Mono}} class="mono"{{end}}{{if .Title}} title="{{.Title}}"{{end}}>{{.Value}}</dd></div>{{end}}</dl>{{end}}
+            {{with .Band}}
+            <section class="confirm-validity ii-band band-{{.State}}">
+              <div class="vend"><span class="vlabel">{{T .FromL}}</span><strong class="mono">{{.From}}</strong></div>
+              <div class="vband" aria-hidden="true"><span class="vdot"></span><span class="vline"></span><span class="vdot"></span></div>
+              <span class="vdur"><span class="band-state">{{T (print "importitems.band." .State)}}</span>{{if .Duration}} · {{.Duration}}{{end}}{{if .Note}} · {{.Note}}{{end}}</span>
+              <div class="vend vafter"><span class="vlabel">{{T .ToL}}</span><strong class="mono">{{.To}}</strong></div>
+            </section>
+            {{end}}
+            {{with .Chips}}<div class="ii-chips">{{range .}}<span class="chip mono">{{.}}</span>{{end}}</div>{{end}}
+            {{end}}
+            <p class="ii-file mono">{{.File}}</p>
+          </li>
+        {{end}}
+        </ul>
+      </form>
+      {{end}}
+    </div>
+    <div class="confirm-actions">
+      <form method="post" action="/db/{{$db}}/import/cancel">
+        <input type="hidden" name="csrf" value="{{$csrf}}">
+        <input type="hidden" name="back" value="{{$h.Here}}">
+        <button type="submit" class="secondary">{{T "importitems.cancel"}}</button>
+      </form>
+      {{if $rv.New}}<button type="submit" form="import-commit" data-import-submit autofocus>{{T "importitems.import"}} <span class="count" data-import-count>{{$rv.New}}</span></button>{{end}}
+    </div>
+  </div>
+</dialog>
+{{end}}

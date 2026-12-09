@@ -212,34 +212,34 @@ func replan(r *http.Request, h *store.Handle, p *pendingImport) error {
 	return nil
 }
 
+// importPage keeps the old address of the import page working: it opens
+// the import overlay (the review when one is pending) over a list.
 func (s *Server) importPage(w http.ResponseWriter, r *http.Request) {
 	ds := dbSession(r)
 	tab := r.URL.Query().Get("tab")
 	if !slices.Contains([]string{"keys", "requests", "certs", "templates", "crls"}, tab) {
-		tab = ""
+		tab = "certs"
 	}
-	p := &page{Title: "importitems.title", Tab: tab, Data: map[string]any{"MaxUploadMB": s.cfg.MaxUpload >> 20}}
-	if pi, ok := ds.Pending().(*pendingImport); ok {
-		pi.mu.Lock()
-		p.Data["Files"], p.Data["Plans"] = pi.files, pi.plans
-		needPW := false
-		for _, f := range pi.files {
-			needPW = needPW || f.Result.NeedPassword
-		}
-		p.Data["NeedPassword"] = needPW
-		pi.mu.Unlock()
+	dialog := "import"
+	if _, ok := ds.Pending().(*pendingImport); ok {
+		dialog = "import-review"
 	}
-	switch q := r.URL.Query(); {
-	case q.Get("error") != "" && strings.HasPrefix(q.Get("error"), "importitems.error."):
-		p.Error = q.Get("error")
-	}
-	s.render(w, r, http.StatusOK, "import", p)
+	http.Redirect(w, r, dbPath(ds.DBName)+tab+"?dialog="+dialog, http.StatusSeeOther)
 }
 
-func (s *Server) importRedirect(w http.ResponseWriter, r *http.Request, query string) {
-	target := dbPath(dbSession(r).DBName) + "import"
-	if query != "" {
-		target += "?" + query
+// importBack returns to the page the import overlay was opened on (back),
+// with that overlay (dialog: "import" or "import-review"; "" for none)
+// open again and its error.
+func (s *Server) importBack(w http.ResponseWriter, r *http.Request, back, dialog, errKey string) {
+	target := backPath(back, dbSession(r).DBName)
+	if i := strings.IndexByte(target, '?'); i >= 0 {
+		target = target[:i]
+	}
+	if dialog != "" {
+		target += "?dialog=" + dialog
+		if errKey != "" {
+			target += "&error=" + errKey
+		}
 	}
 	if isHTMX(r) {
 		w.Header().Set("HX-Redirect", target)
@@ -253,9 +253,11 @@ func (s *Server) importRedirect(w http.ResponseWriter, r *http.Request, query st
 func (s *Server) importUpload(w http.ResponseWriter, r *http.Request) {
 	ds := dbSession(r)
 	r.Body = http.MaxBytesReader(w, r.Body, s.cfg.MaxUpload+1<<20)
+	back := ""
+	fail := func(key string) { s.importBack(w, r, back, "import", key) }
 	mr, err := r.MultipartReader()
 	if err != nil {
-		s.importRedirect(w, r, "error=importitems.error.nofile")
+		fail("importitems.error.nofile")
 		return
 	}
 	pi := &pendingImport{}
@@ -271,9 +273,9 @@ func (s *Server) importUpload(w http.ResponseWriter, r *http.Request) {
 			pi.Wipe()
 			var tooBig *http.MaxBytesError
 			if errors.As(err, &tooBig) {
-				s.importRedirect(w, r, "error=importitems.error.toolarge")
+				fail("importitems.error.toolarge")
 			} else {
-				s.importRedirect(w, r, "error=importitems.error.nofile")
+				fail("importitems.error.nofile")
 			}
 			return
 		}
@@ -281,7 +283,7 @@ func (s *Server) importUpload(w http.ResponseWriter, r *http.Request) {
 		total += int64(len(data))
 		if err != nil || total > s.cfg.MaxUpload {
 			pi.Wipe()
-			s.importRedirect(w, r, "error=importitems.error.toolarge")
+			fail("importitems.error.toolarge")
 			return
 		}
 		switch part.FormName() {
@@ -295,10 +297,12 @@ func (s *Server) importUpload(w http.ResponseWriter, r *http.Request) {
 			}
 		case "password":
 			pw = data
+		case "back":
+			back = string(data)
 		}
 	}
 	if len(pi.files) == 0 {
-		s.importRedirect(w, r, "error=importitems.error.nofile")
+		fail("importitems.error.nofile")
 		return
 	}
 	opts := s.probeOptions(r, pw)
@@ -311,15 +315,16 @@ func (s *Server) importUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ds.SetPending(pi)
-	s.importRedirect(w, r, "")
+	s.importBack(w, r, back, "import-review", "")
 }
 
 // importPassword probes the files that need a password again.
 func (s *Server) importPassword(w http.ResponseWriter, r *http.Request) {
 	ds := dbSession(r)
+	back := r.PostFormValue("back")
 	pi, ok := ds.Pending().(*pendingImport)
 	if !ok {
-		s.importRedirect(w, r, "")
+		s.importBack(w, r, back, "import", "")
 		return
 	}
 	pw := []byte(r.PostFormValue("password"))
@@ -337,23 +342,23 @@ func (s *Server) importPassword(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
-	s.importRedirect(w, r, "")
+	s.importBack(w, r, back, "import-review", "")
 }
 
 func (s *Server) importCancel(w http.ResponseWriter, r *http.Request) {
 	dbSession(r).SetPending(nil)
-	s.importRedirect(w, r, "")
+	s.importBack(w, r, r.PostFormValue("back"), "", "")
 }
 
 // importCommit stores the selected objects under the names entered.
 func (s *Server) importCommit(w http.ResponseWriter, r *http.Request) {
 	ds := dbSession(r)
+	back := r.PostFormValue("back")
 	pi, ok := ds.Pending().(*pendingImport)
 	if !ok {
-		s.importRedirect(w, r, "")
+		s.importBack(w, r, back, "import", "")
 		return
 	}
-	r.ParseForm()
 	pi.mu.Lock()
 	plans := append([]store.ImportPlan(nil), pi.plans...)
 	pi.mu.Unlock()
@@ -369,14 +374,14 @@ func (s *Server) importCommit(w http.ResponseWriter, r *http.Request) {
 		sel = append(sel, i)
 	}
 	if len(sel) == 0 {
-		s.importRedirect(w, r, "error=importitems.error.noselection")
+		s.importBack(w, r, back, "import-review", "importitems.error.noselection")
 		return
 	}
 	kr := ds.Keyring()
 	res, err := ds.Handle.Import(r.Context(), plans, sel, kr, s.printer(r).T)
 	if err != nil {
 		s.log.Error("import failed", "db", ds.DBName, "err", err)
-		s.importRedirect(w, r, "error=importitems.error.failed")
+		s.importBack(w, r, back, "import-review", "importitems.error.failed")
 		return
 	}
 	ds.SetPending(nil)

@@ -42,16 +42,6 @@
       <option value="self"{{if eq $f.Signer "self"}} selected{{end}}>{{T "editor.selfsigned"}}</option>
       {{range $c.Signers}}<option value="{{.ID}}"{{if eq $f.Signer (print .ID)}} selected{{end}}>{{.Label}}{{if .Note}} · {{.Note}}{{end}}</option>{{end}}
     </select>
-    <label for="fromreq">{{T "editor.fromreq"}}</label>
-    <select id="fromreq" name="fromreq"{{if not $c.Requests}} disabled title="{{T "profile.key.noreqs"}}"{{end}}>
-      <option value="0">{{if $c.Requests}}{{T "editor.noreq"}}{{else}}{{T "profile.key.noreqs"}}{{end}}</option>
-      {{range $c.Requests}}<option value="{{.ID}}"{{if eq $f.FromReq .ID}} selected{{end}}>{{.Label}}{{if .Note}} · {{T "editor.reqsigned"}}{{end}}</option>{{end}}
-    </select>
-    <span></span>
-    <div class="checks">
-      <label><input type="checkbox" name="reqsubject" value="1"{{if $f.ReqSubject}} checked{{end}}> {{T "editor.reqsubject"}}</label>
-      <label><input type="checkbox" name="copyreqext" value="1"{{if $f.CopyReqExt}} checked{{end}}> {{T "editor.copyreqext"}}</label>
-    </div>
   </div>
 </section>
 {{end}}
@@ -73,19 +63,37 @@
 {{if ne $f.Kind "template"}}
 <details class="card fold"{{if $open}} open{{end}}>
   <summary><h2 class="inline-h">{{T "editor.key"}}</h2> <span class="foldsum">{{$sum.Key}}</span></summary>
-  <div class="grid-form">
-    <span>{{T "editor.keysource"}}</span>
-    <div class="checks">
-      <label><input type="radio" name="keymode" value="new"{{if ne $f.KeyMode "existing"}} checked{{end}}> {{T "editor.newkey"}}</label>
-      <label{{if not $c.Keys}} class="disabled" title="{{T "profile.key.nokeys"}}"{{end}}><input type="radio" name="keymode" value="existing"{{if eq $f.KeyMode "existing"}} checked{{end}}{{if not $c.Keys}} disabled{{end}}> {{T "editor.existingkey"}}</label>
+  <fieldset class="keytabs">
+    <legend class="sr-only">{{T "editor.keysource"}}</legend>
+    {{template "keytabs" (dict "Mode" $f.KeyTab "NoKeys" (not $c.Keys) "NoReqs" (not $c.Requests) "Request" (eq $f.Kind "cert"))}}
+    <div class="keypanel" data-for="new">{{template "keypicker" .Data.Picker}}</div>
+    <div class="keypanel" data-for="existing">
+      <div class="grid-form">
+        <label for="keyid">{{T "editor.existingkey"}}</label>
+        <select id="keyid" name="keyid"{{if not $c.Keys}} disabled{{end}}>
+          <option value="0">{{if not $c.Keys}}{{T "profile.key.nokeys"}}{{end}}</option>
+          {{range $c.Keys}}<option value="{{.ID}}"{{if eq $f.KeyID .ID}} selected{{end}}>{{.Label}} · {{.Note}}</option>{{end}}
+        </select>
+      </div>
     </div>
-    <span>{{T "editor.newkeytype"}}</span>
-    {{template "keypicker" .Data.Picker}}
-    <label for="keyid">{{T "editor.existingkey"}}</label>
-    <select id="keyid" name="keyid"{{if not $c.Keys}} disabled{{end}}>
-      <option value="0">{{if not $c.Keys}}{{T "profile.key.nokeys"}}{{end}}</option>
-      {{range $c.Keys}}<option value="{{.ID}}"{{if eq $f.KeyID .ID}} selected{{end}}>{{.Label}} · {{.Note}}</option>{{end}}
-    </select>
+    {{if eq $f.Kind "cert"}}
+    <div class="keypanel" data-for="request">
+      <div class="grid-form">
+        <label for="fromreq">{{T "editor.fromreq"}}</label>
+        <select id="fromreq" name="fromreq"{{if not $c.Requests}} disabled{{end}}>
+          <option value="0">{{if not $c.Requests}}{{T "profile.key.noreqs"}}{{end}}</option>
+          {{range $c.Requests}}<option value="{{.ID}}"{{if eq $f.FromReq .ID}} selected{{end}}>{{.Label}}{{if .Note}} · {{T "editor.reqsigned"}}{{end}}</option>{{end}}
+        </select>
+        <span></span>
+        <div class="checks">
+          <label><input type="checkbox" name="reqsubject" value="1"{{if $f.ReqSubject}} checked{{end}}> {{T "editor.reqsubject"}}</label>
+          <label><input type="checkbox" name="copyreqext" value="1"{{if $f.CopyReqExt}} checked{{end}}> {{T "editor.copyreqext"}}</label>
+        </div>
+      </div>
+    </div>
+    {{end}}
+  </fieldset>
+  <div class="grid-form keypass-row">
     <label for="keypass">{{T "editor.keypass"}}</label>
     <input type="password" id="keypass" name="keypass" autocomplete="off">
   </div>

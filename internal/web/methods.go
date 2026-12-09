@@ -3,6 +3,7 @@ package web
 import (
 	"errors"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 
@@ -48,12 +49,56 @@ func (s *Server) methodsData(r *http.Request) (map[string]any, error) {
 		}
 	}
 	q := r.URL.Query()
+	cards, off := s.newMethodCards(r, passwords, keys, backup != nil)
 	return map[string]any{
 		"Methods": rows, "Backup": backup, "Passwords": passwords, "Keys": keys,
 		"MaxPasswords": store.MaxPasswords, "MaxKeys": store.MaxWebAuthn, "MaxLabel": store.MaxLabelLength,
 		"WebAuthn": s.webauthn != nil, "MinLen": store.MinPasswordLen,
 		"Dialog": q.Get("dialog"), "DialogError": methodErrorKey(q.Get("error")),
+		"NewCards": cards, "NewOff": off, "NewKinds": newMethodKinds, "NewStep": newMethodStep(q.Get("dialog")),
 	}, nil
+}
+
+// newMethodKinds are the kinds of unlock method the Create overlay offers.
+var newMethodKinds = []string{"password", "passkey", "security-key", "backup-code"}
+
+// newMethodStep is the step of the Create overlay that ?dialog= opens:
+// "choose" for newmethod, the kind for newmethod-<kind>, else "" (closed).
+func newMethodStep(dialog string) string {
+	if dialog == "newmethod" {
+		return "choose"
+	}
+	if k, ok := strings.CutPrefix(dialog, "newmethod-"); ok && slices.Contains(newMethodKinds, k) {
+		return k
+	}
+	return ""
+}
+
+// newMethodCards are the choices of the Create overlay, and why a kind
+// cannot be added now (by kind; absent when it can).
+func (s *Server) newMethodCards(r *http.Request, passwords, keys int, backup bool) ([]purposeCard, map[string]string) {
+	pr := s.printer(r)
+	off := map[string]string{}
+	if passwords >= store.MaxPasswords {
+		off["password"] = pr.T("methods.limit.passwords", store.MaxPasswords)
+	}
+	for _, k := range []string{"passkey", "security-key"} {
+		switch {
+		case s.webauthn == nil:
+			off[k] = pr.T("methods.webauthn.off")
+		case keys >= store.MaxWebAuthn:
+			off[k] = pr.T("methods.limit.keys", store.MaxWebAuthn)
+		}
+	}
+	if backup {
+		off["backup-code"] = pr.T("methods.new.backup.exists")
+	}
+	var cards []purposeCard
+	for _, k := range newMethodKinds {
+		cards = append(cards, purposeCard{ID: k, Title: "methods.new." + k, Help: "methods.new." + k + ".help",
+			Href: "?dialog=newmethod-" + k, Off: off[k]})
+	}
+	return cards, off
 }
 
 var methodNotices = map[string]bool{"added": true, "removed": true, "renamed": true, "password": true,
@@ -84,53 +129,22 @@ func (s *Server) renderMethods(w http.ResponseWriter, r *http.Request, status in
 	s.render(w, r, status, "methods", p)
 }
 
-// newMethodKinds are the kinds of unlock method the Create chooser offers,
-// as path segments of /methods/new/.
-var newMethodKinds = []string{"password", "passkey", "security-key", "backup-code"}
-
-// newMethodPage is the Create chooser (no kind) or the form for one kind
-// of unlock method.
+// newMethodPage keeps the old addresses of the Create pages working: they
+// open the Create overlay of the methods page (on the kind's step).
 func (s *Server) newMethodPage(w http.ResponseWriter, r *http.Request) {
 	kind := r.PathValue("kind")
 	if kind != "" && !slices.Contains(newMethodKinds, kind) {
 		http.NotFound(w, r)
 		return
 	}
-	data, err := s.methodsData(r)
-	if err != nil {
-		s.fail(w, r, err)
-		return
-	}
-	pr := s.printer(r)
-	base := dbPath(dbSession(r).DBName) + "methods/new/"
-	passwords, keys := data["Passwords"].(int), data["Keys"].(int)
-	off := map[string]string{}
-	if passwords >= store.MaxPasswords {
-		off["password"] = pr.T("methods.limit.passwords", store.MaxPasswords)
-	}
-	for _, k := range []string{"passkey", "security-key"} {
-		switch {
-		case s.webauthn == nil:
-			off[k] = pr.T("methods.webauthn.off")
-		case keys >= store.MaxWebAuthn:
-			off[k] = pr.T("methods.limit.keys", store.MaxWebAuthn)
-		}
-	}
-	if data["Backup"].(*methodRow) != nil {
-		off["backup-code"] = pr.T("methods.new.backup.exists")
-	}
-	var cards []purposeCard
-	for _, k := range newMethodKinds {
-		cards = append(cards, purposeCard{ID: k, Title: "methods.new." + k, Help: "methods.new." + k + ".help",
-			Href: base + k, Off: off[k]})
-	}
-	data["Cards"], data["Kind"], data["Off"] = cards, kind, off[kind]
-	data["Error"] = methodErrorKey(r.URL.Query().Get("error"))
-	title := "methods.new.title"
+	q := url.Values{"dialog": {"newmethod"}}
 	if kind != "" {
-		title = "methods.new." + kind
+		q.Set("dialog", "newmethod-"+kind)
 	}
-	s.render(w, r, http.StatusOK, "newmethod", &page{Title: title, Tab: "methods", Data: data})
+	if e := r.URL.Query().Get("error"); methodErrorKey(e) != "" {
+		q.Set("error", e)
+	}
+	http.Redirect(w, r, dbPath(dbSession(r).DBName)+"methods?"+q.Encode(), http.StatusSeeOther)
 }
 
 // methodErrors are the unlock method errors a page may show.

@@ -55,27 +55,31 @@
     <label for="validity">{{T "profile.validity"}}</label>
     <select id="validity" name="validity">{{range .Data.Validities}}<option value="{{.Value}}"{{if eq .Value $q.Validity}} selected{{end}}>{{.Label}}</option>{{end}}</select>
   </div>
-  <fieldset class="keymode">
+  {{$nokeys := not $c.Keys}}{{$noreqs := not $c.Requests}}
+  <fieldset class="keytabs">
     <legend>{{T "profile.key"}}</legend>
-    <label><input type="radio" name="keymode" value="new"{{if eq $q.KeyMode "new"}} checked{{end}}> {{T "profile.key.new"}}</label>
-    <div class="presetkeys" role="radiogroup" aria-label="{{T "profile.keytype"}}">
-      {{range .Data.Keys}}
-      <label class="keycard"><input type="radio" name="newkey" value="{{.Value}}"{{if eq .Value $q.NewKey}} checked{{end}}>
-        <span><strong>{{.Label}}</strong></span></label>
-      {{end}}
+    {{template "keytabs" (dict "Mode" $q.KeyMode "NoKeys" $nokeys "NoReqs" $noreqs "Request" (not .Data.SelfOnly))}}
+    <div class="keypanel" data-for="new">
+      <div class="presetkeys" role="radiogroup" aria-label="{{T "profile.keytype"}}">
+        {{range .Data.Keys}}
+        <label class="keycard"><input type="radio" name="newkey" value="{{.Value}}"{{if eq .Value $q.NewKey}} checked{{end}}>
+          <span><strong>{{.Label}}</strong></span></label>
+        {{end}}
+      </div>
     </div>
-    {{$nokeys := not $c.Keys}}
-    <label{{if $nokeys}} class="disabled" title="{{T "profile.key.nokeys"}}"{{end}}><input type="radio" name="keymode" value="existing"{{if eq $q.KeyMode "existing"}} checked{{end}}{{if $nokeys}} disabled{{end}}> {{T "profile.key.existing"}}</label>
-    <select name="keyid" aria-label="{{T "editor.existingkey"}}"{{if $nokeys}} disabled{{end}}>
-      <option value="0">{{if $nokeys}}{{T "profile.key.nokeys"}}{{end}}</option>
-      {{range $c.Keys}}<option value="{{.ID}}"{{if eq $q.KeyID .ID}} selected{{end}}>{{.Label}} · {{.Note}}</option>{{end}}
-    </select>
-    {{if not .Data.SelfOnly}}{{$noreqs := not $c.Requests}}
-    <label{{if $noreqs}} class="disabled" title="{{T "profile.key.noreqs"}}"{{end}}><input type="radio" name="keymode" value="request"{{if eq $q.KeyMode "request"}} checked{{end}}{{if $noreqs}} disabled{{end}}> {{T "profile.key.request"}}</label>
-    <select name="fromreq" aria-label="{{T "editor.fromreq"}}"{{if $noreqs}} disabled{{end}}>
-      <option value="0">{{if $noreqs}}{{T "profile.key.noreqs"}}{{end}}</option>
-      {{range $c.Requests}}<option value="{{.ID}}"{{if eq $q.FromReq .ID}} selected{{end}}>{{.Label}}{{if .Note}} · {{T "editor.reqsigned"}}{{end}}</option>{{end}}
-    </select>
+    <div class="keypanel" data-for="existing">
+      <select name="keyid" aria-label="{{T "editor.existingkey"}}"{{if $nokeys}} disabled{{end}}>
+        <option value="0">{{if $nokeys}}{{T "profile.key.nokeys"}}{{end}}</option>
+        {{range $c.Keys}}<option value="{{.ID}}"{{if eq $q.KeyID .ID}} selected{{end}}>{{.Label}} · {{.Note}}</option>{{end}}
+      </select>
+    </div>
+    {{if not .Data.SelfOnly}}
+    <div class="keypanel" data-for="request">
+      <select name="fromreq" aria-label="{{T "editor.fromreq"}}"{{if $noreqs}} disabled{{end}}>
+        <option value="0">{{if $noreqs}}{{T "profile.key.noreqs"}}{{end}}</option>
+        {{range $c.Requests}}<option value="{{.ID}}"{{if eq $q.FromReq .ID}} selected{{end}}>{{.Label}}{{if .Note}} · {{T "editor.reqsigned"}}{{end}}</option>{{end}}
+      </select>
+    </div>
     {{end}}
   </fieldset>
   {{if $q.NeedPass}}

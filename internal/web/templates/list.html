@@ -9,7 +9,6 @@
   <div class="newbuttons">
     <form id="selform" method="get" action="/db/{{.DB.Name}}/export" class="inline"></form>
     <button type="submit" form="selform" class="secondary" data-needs-selection aria-label="{{T "list.exportselected"}}" title="{{T "list.exportselected.none"}}">{{template "icon" "download"}}<span class="btn-label">{{T "list.export"}}</span></button>
-    <a class="button secondary" href="/db/{{.DB.Name}}/import?tab={{.Tab}}" aria-label="{{T "list.import"}}" title="{{T "list.import"}}">{{template "icon" "upload"}}<span class="btn-label">{{T "list.import"}}</span></a>
     {{$create := ""}}{{$createT := ""}}
     {{if eq .Tab "keys"}}{{$create = "new/keytype"}}{{$createT = "newkey.button"}}{{end}}
     {{if eq .Tab "requests"}}{{$create = "new/request"}}{{$createT = "editor.button.request"}}{{end}}

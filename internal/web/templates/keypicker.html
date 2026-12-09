@@ -41,3 +41,17 @@
   <button type="submit" class="link">{{T "expert.on"}}</button>{{end}}
 </form>
 {{end}}
+
+{{/* keytabs: the tab bar that picks where a certificate's key comes
+     from. Its radios (name keymode) are the form's fields; the page puts a
+     div.keypanel with data-for="new|existing|request" after it for each
+     tab, and CSS shows the one of the checked tab. Takes Mode (the
+     checked tab), NoKeys and NoReqs (dim those tabs) and Request (offer
+     the third tab). */}}
+{{define "keytabs"}}
+<div class="keytabs-bar" role="radiogroup" aria-label="{{T "profile.key"}}">
+  <label class="keytab"><input type="radio" name="keymode" value="new"{{if or (eq .Mode "new") (eq .Mode "")}} checked{{end}}>{{template "icon" "sparkle"}}<span>{{T "profile.key.new"}}</span></label>
+  <label class="keytab{{if .NoKeys}} disabled{{end}}"{{if .NoKeys}} title="{{T "profile.key.nokeys"}}"{{end}}><input type="radio" name="keymode" value="existing"{{if eq .Mode "existing"}} checked{{end}}{{if .NoKeys}} disabled{{end}}>{{template "icon" "keys"}}<span>{{T "profile.key.existing"}}</span></label>
+  {{if .Request}}<label class="keytab{{if .NoReqs}} disabled{{end}}"{{if .NoReqs}} title="{{T "profile.key.noreqs"}}"{{end}}><input type="radio" name="keymode" value="request"{{if eq .Mode "request"}} checked{{end}}{{if .NoReqs}} disabled{{end}}>{{template "icon" "requests"}}<span>{{T "profile.key.request"}}</span></label>{{end}}
+</div>
+{{end}}
