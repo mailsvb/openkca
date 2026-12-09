@@ -8,6 +8,7 @@ import (
 	"html/template"
 	"net/http"
 	"path"
+	"strconv"
 	"strings"
 	"time"
 
@@ -50,6 +51,31 @@ type dbHeader struct {
 	Background bool   // OpenKCA keeps the database open on its own
 	Schema     int
 	NoBackup   bool // the database has no backup code yet
+	Alerts     []dbAlert
+}
+
+// dbAlert is one entry of the database status menu in the app bar.
+type dbAlert struct {
+	ID    string // a stable name, for tests and styling
+	Level string // "warn" or "error"
+	Msg   string // message key
+	Arg   any    // its argument, nil for none
+	Sub   string // a second message key, shown after the first
+	Link  string // where to fix it, "" for none
+	LinkT string // the link's message key
+}
+
+// Level is the overall state of the database: "error" when any alert is
+// an error, "warn" when there is any other alert, else "ok".
+func (h *dbHeader) Level() string {
+	lv := "ok"
+	for _, a := range h.Alerts {
+		if a.Level == "error" {
+			return "error"
+		}
+		lv = "warn"
+	}
+	return lv
 }
 
 var tabs = []string{"keys", "requests", "certs", "templates", "crls", "connectors"}
@@ -167,7 +193,7 @@ func (s *Server) render(w http.ResponseWriter, r *http.Request, status int, name
 		p.CSRF = ss.CSRF
 	}
 	if ds := dbSession(r); ds != nil && p.DB == nil {
-		p.DB = s.header(ds)
+		p.DB = s.header(r, ds)
 	}
 	exec := name
 	if frag, ok := p.Data["fragment"].(string); ok && isHTMX(r) {
@@ -204,13 +230,47 @@ func (s *Server) sideNav(r *http.Request) *sideNav {
 	return n
 }
 
-func (s *Server) header(ds *session.Session) *dbHeader {
+func (s *Server) header(r *http.Request, ds *session.Session) *dbHeader {
 	h := &dbHeader{Name: ds.DBName, Label: ds.DBName, Schema: db.Schema}
 	if c, ok := s.store.ConfiguredDB(ds.DBName); ok {
 		h.Label, h.Background = c.Label, c.Background
 	}
 	if ds.Handle != nil && ds.Ready() {
-		h.NoBackup = !ds.Handle.HasBackupCode(context.Background())
+		h.NoBackup = !ds.Handle.HasBackupCode(r.Context())
+		h.Alerts = s.dbAlerts(r.Context(), ds, h.NoBackup)
 	}
 	return h
+}
+
+// dbAlerts collects what the database status menu reports: a missing
+// backup code, keys still under XCA's encryption, and connectors that
+// cannot serve.
+func (s *Server) dbAlerts(ctx context.Context, ds *session.Session, noBackup bool) []dbAlert {
+	base := dbPath(ds.DBName)
+	var out []dbAlert
+	if noBackup {
+		out = append(out, dbAlert{ID: "nobackup", Level: "warn", Msg: "methods.nobackup", Link: base + "methods", LinkT: "methods.nobackup.link"})
+	}
+	snap, err := ds.Handle.Snapshot(ctx)
+	if err != nil {
+		return out
+	}
+	if n := legacyKeys(snap, "keys"); n > 0 {
+		out = append(out, dbAlert{ID: "legacy", Level: "warn", Msg: "list.legacy", Arg: n, Link: base + "keys?legacy=1", LinkT: "list.legacy.show"})
+	}
+	notBG := false
+	for _, c := range snap.Connectors {
+		switch p := s.est.Problem(ctx, ds.DBName, snap, c); p {
+		case "", "disabled":
+		case "not_background":
+			notBG = true
+		default:
+			out = append(out, dbAlert{ID: "connector", Level: "error", Msg: "status.connector", Arg: c.Name, Sub: "connector.problem." + p,
+				Link: base + "connectors/" + strconv.FormatInt(c.ID, 10), LinkT: "status.connector.link"})
+		}
+	}
+	if notBG {
+		out = append(out, dbAlert{ID: "notbackground", Level: "warn", Msg: "connector.notbackground", Link: base + "connectors", LinkT: "status.connectors.link"})
+	}
+	return out
 }

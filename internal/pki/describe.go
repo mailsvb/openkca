@@ -40,6 +40,7 @@ type PublicKeyInfo struct {
 	Composite string // "ML-DSA" or "ML-KEM" for composite keys
 	Parts     string // composite keys: the components
 	SHA256    string // fingerprint of the SPKI DER
+	SHA1      string // the same with SHA-1
 }
 
 var curveOIDs = map[string]string{
@@ -72,8 +73,8 @@ func compositeParts(pq, trad string, bits int, curve string) string {
 // (other curves, explicit parameters) are described from their ASN.1
 // structure.
 func DescribePublicKey(der []byte) PublicKeyInfo {
-	sum := sha256.Sum256(der)
-	info := PublicKeyInfo{SHA256: hexDump(sum[:])}
+	sum, sum1 := sha256.Sum256(der), sha1.Sum(der)
+	info := PublicKeyInfo{SHA256: hexDump(sum[:]), SHA1: hexDump(sum1[:])}
 	if pub, err := ParsePublicKey(der); err == nil {
 		switch k := pub.(type) {
 		case *rsa.PublicKey:

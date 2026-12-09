@@ -1,17 +1,22 @@
 {{template "head" .}}
-<h1>{{T "newpgpkey.heading"}}</h1>
+{{template "backhead" (dict "Back" (print "/db/" .DB.Name "/new/keytype") "BackT" "nav.backto.keytype" "Title" (T "newpgpkey.heading"))}}
 <section class="card">
-  <form method="post" action="/db/{{.DB.Name}}/new/pgpkey" class="stack">
+  <form method="post" action="/db/{{.DB.Name}}/new/pgpkey" class="stack wide newkeyform">
     <input type="hidden" name="csrf" value="{{.CSRF}}">
-    <label for="uids">{{T "pgpkey.uids"}}</label>
-    <textarea id="uids" name="uids" rows="3" required autofocus placeholder="{{T "pgpkey.uids.placeholder"}}">{{.Data.UIDs}}</textarea>
-    <span class="muted small">{{T "pgpkey.uids.help"}}</span>
     <label for="name">{{T "col.name"}}</label>
-    <input type="text" id="name" name="name" value="{{.Data.Name}}" placeholder="{{T "newpgpkey.name.placeholder"}}">
-    <label for="type">{{T "col.keytype"}}</label>
-    <select id="type" name="type">{{$t := .Data.Type}}{{range .Data.KeyChoices}}<option value="{{.Value}}"{{if eq .Value $t}} selected{{end}}>{{.Label}}</option>{{end}}</select>
+    <input type="text" id="name" name="name" value="{{.Data.Name}}" placeholder="{{T "newpgpkey.name.placeholder"}}" autofocus>
+    <span>{{T "col.keytype"}}</span>
+    {{template "keypicker" .Data.Picker}}
     <label><input type="checkbox" name="subkey" value="1"{{if .Data.Subkey}} checked{{end}}> {{T "newpgpkey.subkey"}}</label>
-    {{template "pgpparams" .Data}}
+    <label for="uids">{{T "pgpkey.uids"}}</label>
+    <textarea id="uids" name="uids" rows="3" required placeholder="{{T "pgpkey.uids.placeholder"}}">{{.Data.UIDs}}</textarea>
+    <span class="muted small">{{T "pgpkey.uids.help"}}</span>
+    <label for="expiry">{{T "pgpkey.expiry"}}</label>
+    <select id="expiry" name="expiry">{{$e := .Data.Expiry}}{{range .Data.Expiries}}<option value="{{.}}"{{if eq . $e}} selected{{end}}>{{T (print "pgpkey.expiry." .)}}</option>{{end}}</select>
+    {{if .Data.Expert}}
+    <label for="version">{{T "pgpkey.version"}}</label>
+    <select id="version" name="version">{{$v := .Data.Version}}{{range .Data.Versions}}<option value="{{.}}"{{if eq . $v}} selected{{end}}>{{T (print "pgpkey.version." .)}}</option>{{end}}</select>
+    {{else}}<input type="hidden" name="version" value="{{index .Data.Versions 0}}">{{end}}
     <span class="muted small">{{T "newpgpkey.help"}}</span>
     <button type="submit">{{T "newkey.submit"}}</button>
   </form>

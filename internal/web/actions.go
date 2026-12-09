@@ -51,7 +51,7 @@ func (s *Server) renameItem(w http.ResponseWriter, r *http.Request) {
 	name := strings.TrimSpace(r.PostFormValue("name"))
 	comment := strings.ReplaceAll(r.PostFormValue("comment"), "\r\n", "\n")
 	if name == "" {
-		s.toItem(w, r, id, "error=item.error.noname")
+		s.toItem(w, r, id, "error=item.error.noname&dialog=rename")
 		return
 	}
 	if err := ds.Handle.Rename(r.Context(), id, name, comment); err != nil {
@@ -149,14 +149,14 @@ func (s *Server) keyPassword(w http.ResponseWriter, r *http.Request) {
 	} else {
 		n1, n2 := r.PostFormValue("new"), r.PostFormValue("new2")
 		if n1 == "" || n1 != n2 {
-			s.toItem(w, r, id, "error=keypw.error.mismatch")
+			s.toItem(w, r, id, "error=keypw.error.mismatch&dialog=password")
 			return
 		}
 		err = ds.Handle.SetKeyPassword(r.Context(), id, kr, kp, []byte(n1))
 	}
 	switch {
 	case errors.Is(err, store.ErrNeedKeyPassword), errors.Is(err, pki.ErrWrongPassword):
-		s.toItem(w, r, id, "error=keypw.error.current")
+		s.toItem(w, r, id, "error=keypw.error.current&dialog=password")
 	case err != nil:
 		s.fail(w, r, err)
 	default:

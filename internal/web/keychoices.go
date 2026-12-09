@@ -132,13 +132,53 @@ var expertGroups = map[string]bool{"newkey.group.rsapss": true, "newkey.group.ml
 
 var draftGroups = map[string]bool{"newkey.group.composite": true, "newkey.group.compositekem": true}
 
-func newKeyPicker(name, value, db string, expert bool) keyPicker {
-	kp := keyPicker{Name: name, Value: value, DB: db, Expert: expert, Recommended: recommendedKeys}
-	recommended := func(v string) bool {
-		return slices.ContainsFunc(recommendedKeys, func(r recommendedKey) bool { return r.Value == v })
+// pickerSpec is what a key picker offers: the recommended key types first,
+// then families of further types; Expert and Draft mark families by label.
+type pickerSpec struct {
+	Recommended   []recommendedKey
+	Groups        []keyGroup
+	Expert, Draft map[string]bool
+}
+
+// certKeys are the key types for certificates and requests.
+var certKeys = pickerSpec{recommendedKeys, keyGroups, expertGroups, draftGroups}
+
+// offers reports whether v is one of the spec's key types.
+func (ps pickerSpec) offers(v string) bool {
+	if slices.ContainsFunc(ps.Recommended, func(r recommendedKey) bool { return r.Value == v }) {
+		return true
 	}
-	for _, g := range keyGroups {
-		pg := pickerGroup{Label: g.Label, Expert: expertGroups[g.Label], Draft: draftGroups[g.Label]}
+	for _, g := range ps.Groups {
+		if slices.ContainsFunc(g.Choices, func(c keyChoice) bool { return c.Value == v }) {
+			return true
+		}
+	}
+	return false
+}
+
+// hasExpert reports whether expert fields change what the picker shows.
+func (ps pickerSpec) hasExpert() bool {
+	for _, g := range ps.Groups {
+		if ps.Expert[g.Label] {
+			return true
+		}
+	}
+	return false
+}
+
+func newKeyPicker(name, value, db string, expert bool) keyPicker {
+	return newPicker(certKeys, name, value, db, expert)
+}
+
+// newPicker builds the picker of a spec. Families for experts are left out
+// unless expert fields are on or they hold the selected type.
+func newPicker(ps pickerSpec, name, value, db string, expert bool) keyPicker {
+	kp := keyPicker{Name: name, Value: value, DB: db, Expert: expert, Recommended: ps.Recommended}
+	recommended := func(v string) bool {
+		return slices.ContainsFunc(ps.Recommended, func(r recommendedKey) bool { return r.Value == v })
+	}
+	for _, g := range ps.Groups {
+		pg := pickerGroup{Label: g.Label, Expert: ps.Expert[g.Label], Draft: ps.Draft[g.Label]}
 		var labels []string
 		for _, c := range g.Choices {
 			if recommended(c.Value) {
@@ -165,23 +205,40 @@ func newKeyPicker(name, value, db string, expert bool) keyPicker {
 	return kp
 }
 
-// trimCommonWord drops a first word all labels share ("ECDSA P-384",
-// "ECDSA P-521" → "P-384", "P-521").
+// trimCommonWord drops the first words all labels share ("ECDSA P-384",
+// "ECDSA P-521" → "P-384", "P-521"; "ECDSA / ECDH P-384", "ECDSA / ECDH
+// P-521" → "P-384", "P-521"), keeping at least one word of each.
 func trimCommonWord(labels []string) []string {
 	if len(labels) < 2 {
 		return labels
 	}
-	first, _, ok := strings.Cut(labels[0], " ")
-	if !ok {
+	words := make([][]string, len(labels))
+	for i, l := range labels {
+		words[i] = strings.Fields(l)
+	}
+	n := 0
+	for {
+		if n >= len(words[0])-1 {
+			break
+		}
+		same := true
+		for _, w := range words[1:] {
+			if n >= len(w)-1 || w[n] != words[0][n] {
+				same = false
+				break
+			}
+		}
+		if !same {
+			break
+		}
+		n++
+	}
+	if n == 0 {
 		return labels
 	}
 	out := make([]string, len(labels))
-	for i, l := range labels {
-		rest, found := strings.CutPrefix(l, first+" ")
-		if !found {
-			return labels
-		}
-		out[i] = rest
+	for i, w := range words {
+		out[i] = strings.Join(w[n:], " ")
 	}
 	return out
 }

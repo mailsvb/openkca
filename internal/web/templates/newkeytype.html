@@ -1,0 +1,7 @@
+{{template "head" .}}
+{{template "backhead" (dict "Back" (print "/db/" .DB.Name "/keys") "BackT" "nav.backto.keys" "Title" (T "newkeytype.heading"))}}
+<p class="muted">{{T "newkeytype.intro"}}</p>
+<section class="purposes">
+  <div class="purposegrid">{{range .Data.Cards}}{{template "purposecard" .}}{{end}}</div>
+</section>
+{{template "foot" .}}

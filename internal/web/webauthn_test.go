@@ -309,7 +309,7 @@ func TestWebAuthnAndBackupCode(t *testing.T) {
 		t.Fatal("no backup code shown")
 	}
 	r, _ = c.Get(ts.URL + "/db/wa/certs")
-	if strings.Contains(body(t, r), `class="warn small nobackup"`) {
+	if strings.Contains(body(t, r), `data-alert="nobackup"`) {
 		t.Fatal("the notice stays with a backup code")
 	}
 	logout()

@@ -1,7 +1,7 @@
 {{template "head" .}}
 {{$f := .Data.F}}{{$db := .DB.Name}}
-<p class="crumbs">{{if eq (len $f.Items) 1}}{{with index $f.Items 0}}<a href="/db/{{$db}}/item/{{.ID}}">{{.Name}}</a>{{end}}{{else}}<a href="/db/{{$db}}/{{.Tab}}">{{T (print "tab." .Tab)}}</a>{{end}}</p>
-<h1>{{T "export.heading"}}</h1>
+{{if eq (len $f.Items) 1}}{{with index $f.Items 0}}{{template "backhead" (dict "Back" (print "/db/" $db "/item/" .ID) "BackT" "nav.backtoitem" "Title" (T "export.heading"))}}{{end}}
+{{else}}{{template "backhead" (dict "Back" (print "/db/" $db "/" .Tab) "BackT" (print "nav.backto." .Tab) "Title" (T "export.heading"))}}{{end}}
 {{if $f.Text}}
 <section class="card">
   <h2>{{$f.Filename}}</h2>
@@ -11,8 +11,15 @@
 {{end}}
 <section class="card">
   <p class="muted">{{T "export.items" (len $f.Items)}}: {{range $i, $it := $f.Items}}{{if $i}}, {{end}}{{$it.Name}}{{end}}</p>
-  <form method="post" action="/db/{{$db}}/export" class="stack wide">
-    <input type="hidden" name="csrf" value="{{.CSRF}}">
+  {{template "exportform" (dict "F" $f "DB" $db "CSRF" .CSRF "P" "")}}
+</section>
+{{template "foot" .}}
+
+{{/* exportform: the export form, on the export page and in a key's export
+     dialog. Takes F (the exportForm), DB, CSRF and P (an id prefix). */}}
+{{define "exportform"}}{{$f := .F}}{{$db := .DB}}
+  <form method="post" action="/db/{{$db}}/export" class="stack wide" data-export-form>
+    <input type="hidden" name="csrf" value="{{$.CSRF}}">
     {{range $f.IDs}}<input type="hidden" name="id" value="{{.}}">{{end}}
     <fieldset class="formats">
       <legend>{{T "export.format"}}</legend>
@@ -24,18 +31,17 @@
     </fieldset>
     <label><input type="checkbox" name="comment" value="1"{{if $f.Comment}} checked{{end}}> {{T "export.comment"}}</label>
     {{if $f.Crypt}}
-    <label for="ex-pw">{{T "export.password"}}</label>
-    <input type="password" id="ex-pw" name="password" autocomplete="new-password">
-    <label for="ex-pw2">{{T "export.password2"}}</label>
-    <input type="password" id="ex-pw2" name="password2" autocomplete="new-password">
+    <label for="{{$.P}}ex-pw">{{T "export.password"}}</label>
+    <input type="password" id="{{$.P}}ex-pw" name="password" autocomplete="new-password">
+    <label for="{{$.P}}ex-pw2">{{T "export.password2"}}</label>
+    <input type="password" id="{{$.P}}ex-pw2" name="password2" autocomplete="new-password">
     <span class="muted small">{{T "export.password.help"}}</span>
     {{end}}
-    {{if $f.OwnPass}}<label for="ex-kp">{{T "editor.keypass"}}</label><input type="password" id="ex-kp" name="keypass" autocomplete="off">{{end}}
+    {{if $f.OwnPass}}<label for="{{$.P}}ex-kp">{{T "editor.keypass"}}</label><input type="password" id="{{$.P}}ex-kp" name="keypass" autocomplete="off">{{end}}
     <div class="actionbar">
       <button type="submit" name="action" value="download">{{T "export.download"}}</button>
       <button type="submit" name="action" value="show" class="secondary">{{T "export.show"}}</button>
     </div>
     <span class="muted small">{{T "export.show.help"}}</span>
   </form>
-</section>
-{{template "foot" .}}
+{{end}}

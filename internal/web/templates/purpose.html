@@ -53,6 +53,7 @@
 {{- else if eq . "smime"}}<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/>
 {{- else if eq . "code-signing"}}<path d="M8 8l-4 4 4 4"/><path d="M16 8l4 4-4 4"/><path d="M13.5 5l-3 14"/>
 {{- else if eq . "ssh"}}<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9l3 3-3 3"/><path d="M12 15h5"/>
+{{- else if eq . "key"}}<rect x="3" y="4" width="18" height="13" rx="2"/><circle cx="8.5" cy="10.5" r="2.5"/><path d="M11 10.5h6.5M15.5 10.5v2.2M17.5 10.5v1.6"/><path d="M8 20.5h8"/>
 {{- else if eq . "openpgp"}}<circle cx="8" cy="15" r="4"/><path d="M11 12l9-9"/><path d="M17 6l3 3"/>
 {{- else}}<path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6"/>
 {{- end}}</svg>{{end}}

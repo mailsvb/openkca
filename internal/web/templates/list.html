@@ -1,6 +1,5 @@
 {{template "head" .}}
 {{$tab := .Tab}}
-{{if .Data.Legacy}}<p class="warn">{{T "list.legacy" .Data.Legacy}} <a href="/db/{{.DB.Name}}/keys?legacy=1">{{T "list.legacy.show"}}</a></p>{{end}}
 <div class="toolbar">
   <form class="filters" method="get" action="/db/{{.DB.Name}}/{{.Tab}}" hx-get="/db/{{.DB.Name}}/{{.Tab}}" hx-target="#rows" hx-push-url="true" hx-trigger="input changed delay:250ms from:input[type=search], change, submit">
     <input type="hidden" name="f" value="1">
@@ -13,19 +12,20 @@
   </form>
   <div class="newbuttons">
     <form id="selform" method="get" action="/db/{{.DB.Name}}/export" class="inline"></form>
-    <button type="submit" form="selform" class="secondary">{{T "list.exportselected"}}</button>
+    <button type="submit" form="selform" class="secondary" data-needs-selection title="{{T "list.exportselected.none"}}">{{T "list.exportselected"}}</button>
     <a class="button secondary" href="/db/{{.DB.Name}}/import?tab={{.Tab}}">{{T "list.import"}}</a>
-    {{if eq .Tab "keys"}}<a class="button" href="/db/{{.DB.Name}}/new/key">{{T "newkey.button"}}</a> <a class="button secondary" href="/db/{{.DB.Name}}/new/sshkey">{{T "newsshkey.button"}}</a> <a class="button secondary" href="/db/{{.DB.Name}}/new/pgpkey">{{T "newpgpkey.button"}}</a>{{end}}
+    {{if eq .Tab "keys"}}<a class="button" href="/db/{{.DB.Name}}/new/keytype">{{T "newkey.button"}}</a>{{end}}
     {{if eq .Tab "requests"}}<a class="button" href="/db/{{.DB.Name}}/new/request">{{T "editor.button.request"}}</a>{{end}}
     {{if eq .Tab "certs"}}<a class="button" href="/db/{{.DB.Name}}/new">{{T "editor.button.cert"}}</a> <a class="button secondary" href="/db/{{.DB.Name}}/new/cert">{{T "purpose.editor"}}</a>{{end}}
     {{if eq .Tab "templates"}}<a class="button" href="/db/{{.DB.Name}}/new/template">{{T "editor.button.template"}}</a>{{end}}
+    <details class="menu columns">
+      <summary class="button secondary icon-only" title="{{T "list.columns"}}" aria-label="{{T "list.columns"}}">{{template "icon" "columns"}}</summary>
+      <div class="menu-panel colmenu" data-table="tbl-{{.Tab}}">
+        <div class="menu-label">{{T "list.columns"}}</div>
+        {{range .Data.Columns}}{{if ne .Key "name"}}<label class="menu-item"><input type="checkbox" data-col="{{.Key}}" checked> {{T .Label}}</label>{{end}}{{end}}
+      </div>
+    </details>
   </div>
-  <details class="columns">
-    <summary>{{T "list.columns"}}</summary>
-    <div class="colmenu" data-table="tbl-{{.Tab}}">
-    {{range .Data.Columns}}{{if ne .Key "name"}}<label><input type="checkbox" data-col="{{.Key}}" checked> {{T .Label}}</label>{{end}}{{end}}
-    </div>
-  </details>
 </div>
 <div class="tablewrap">
 <table class="list" id="tbl-{{.Tab}}">

@@ -40,6 +40,7 @@
   <header class="appbar">
     <button type="button" class="icon-button sidebar-toggle" data-sidebar-open aria-controls="sidebar" aria-expanded="false" aria-label="{{T "nav.menu"}}">{{template "icon" "menu"}}</button>
     <span class="appbar-section">{{T .Title}}</span>
+    {{with .DB}}{{template "dbstatus_menu" .}}{{end}}
     <details class="menu user-menu">
       <summary class="user-chip" aria-label="{{T "user.menu"}}">
         <span class="avatar" aria-hidden="true">{{template "icon" "account"}}</span>
@@ -68,7 +69,6 @@
 <div class="public-toolbar">{{template "theme_switch" true}}</div>
 <main>
 {{end}}
-{{if .DB}}{{if .DB.NoBackup}}<p class="warn small nobackup" role="note">{{T "methods.nobackup"}} <a href="/db/{{.DB.Name}}/methods">{{T "methods.nobackup.link"}}</a></p>{{end}}{{end}}
 {{if .Error}}<p class="error" role="alert">{{if .ErrorArg}}{{T .Error .ErrorArg}}{{else}}{{T .Error}}{{end}}</p>{{end}}
 {{if .Notice}}<p class="notice" role="status">{{if .NoticeArg}}{{T .Notice .NoticeArg}}{{else}}{{T .Notice}}{{end}}</p>{{end}}
 {{end}}
@@ -80,6 +80,33 @@
 {{end}}
 </body>
 </html>
+{{end}}
+
+{{/* dbstatus_menu: the open database's state in the app bar: a green
+     check, a yellow or a red exclamation mark; a click lists the details. */}}
+{{define "dbstatus_menu"}}{{$lv := .Level}}
+<details class="menu status-menu status-{{$lv}}" data-status="{{$lv}}">
+  <summary class="icon-button status-button" aria-label="{{T "status.menu"}}: {{T (print "status." $lv)}}" title="{{T "status.menu"}}: {{T (print "status." $lv)}}">{{if eq $lv "ok"}}{{template "icon" "check-circle"}}{{else}}{{template "icon" "alert-circle"}}{{end}}</summary>
+  <div class="menu-panel status-panel">
+    <div class="status-head">{{if eq $lv "ok"}}{{template "icon" "check-circle"}}{{else}}{{template "icon" "alert-circle"}}{{end}}<span><strong>{{T "status.menu"}}</strong><span class="muted small">{{T (print "status." $lv)}}</span></span></div>
+    {{range .Alerts}}
+    <div class="status-alert status-{{.Level}}" data-alert="{{.ID}}">{{template "icon" "alert-circle"}}
+      <span>{{if .Arg}}{{T .Msg .Arg}}{{else}}{{T .Msg}}{{end}}{{if .Sub}}: {{T .Sub}}{{end}}{{if .Link}} <a href="{{.Link}}">{{T .LinkT}}</a>{{end}}</span></div>
+    {{else}}
+    <p class="muted small status-none">{{T "status.none"}}</p>
+    {{end}}
+  </div>
+</details>
+{{end}}
+
+{{/* backhead: a page's title row with a back arrow, as on the item pages.
+     Takes Back (the URL), Title (the text) and BackT (the arrow's label,
+     a message key; "nav.backto" when empty). */}}
+{{define "backhead"}}
+<div class="page-head page-head-back">
+  <a class="back-button" href="{{.Back}}" aria-label="{{T (or .BackT "nav.backto")}}" title="{{T (or .BackT "nav.backto")}}">{{template "icon" "back"}}</a>
+  <h1>{{.Title}}</h1>
+</div>
 {{end}}
 
 {{/* nav_databases: the sidebar's upper section while no database is

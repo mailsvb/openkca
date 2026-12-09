@@ -79,6 +79,29 @@
   document.addEventListener("htmx:afterSwap", sync);
 })();
 
+// Export selected: a button with data-needs-selection stays disabled until
+// a row of its form is checked. Without JavaScript it is always enabled.
+(function () {
+  "use strict";
+  function sync() {
+    document.querySelectorAll("button[data-needs-selection]").forEach(function (btn) {
+      var form = btn.getAttribute("form");
+      var any = form && document.querySelector('input[type=checkbox][form="' + form + '"]:checked');
+      btn.disabled = !any;
+      if (any) { btn.removeAttribute("title"); } else if (btn.dataset.titleNone) { btn.title = btn.dataset.titleNone; }
+    });
+  }
+  document.addEventListener("DOMContentLoaded", function () {
+    document.querySelectorAll("button[data-needs-selection]").forEach(function (btn) {
+      btn.dataset.titleNone = btn.title;
+    });
+    sync();
+  });
+  document.addEventListener("change", sync);
+  document.addEventListener("click", sync); // after the tree folds rows, which unchecks them
+  document.addEventListener("htmx:afterSwap", sync);
+})();
+
 // Copy buttons: data-copy names the element whose text is copied.
 (function () {
   "use strict";
@@ -490,10 +513,13 @@
   "use strict";
   function show(dlg) {
     if (!dlg || typeof dlg.showModal !== "function") { return false; }
-    if (dlg.open) { dlg.close(); }
+    // A dialog rendered open is shown again as modal; removing the attribute
+    // (unlike close()) fires no close event.
+    if (dlg.open) { dlg.removeAttribute("open"); }
     dlg.showModal();
-    var pw = dlg.querySelector("input[type=password]");
-    if (pw) { pw.focus(); }
+    var first = dlg.querySelector(".dialog-content input[type=radio]:checked") ||
+      dlg.querySelector(".dialog-content input:not([type=hidden]):not([type=radio]), .dialog-content textarea");
+    if (first) { first.focus(); }
     return true;
   }
   document.addEventListener("click", function (ev) {
@@ -512,5 +538,27 @@
   document.addEventListener("DOMContentLoaded", function () {
     var dlg = document.querySelector("dialog[data-autoopen]");
     if (dlg) { show(dlg); }
+  });
+  // An item dialog opened by ?dialog= drops the parameter when it closes,
+  // so that a reload does not open it again.
+  document.addEventListener("close", function (ev) {
+    var dlg = ev.target;
+    if (!dlg || dlg.tagName !== "DIALOG" || !dlg.id || dlg.id.indexOf("dlg-") !== 0) { return; }
+    var url = new URL(location.href);
+    if (url.searchParams.has("dialog")) {
+      ["dialog", "error"].forEach(function (k) { url.searchParams.delete(k); });
+      history.replaceState(null, "", url.pathname + url.search + url.hash);
+      var err = dlg.querySelector(".dialog-content > .error");
+      if (err) { err.remove(); }
+    }
+  }, true);
+  // An export download leaves the page as it is: close its dialog.
+  document.addEventListener("submit", function (ev) {
+    var form = ev.target;
+    var dlg = form.closest ? form.closest("dialog") : null;
+    if (!dlg || !form.hasAttribute("data-export-form")) { return; }
+    if (ev.submitter && ev.submitter.value === "download") {
+      setTimeout(function () { dlg.close(); }, 300);
+    }
   });
 })();

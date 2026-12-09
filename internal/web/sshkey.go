@@ -17,20 +17,27 @@ import (
 	"github.com/mailsvb/openkca/internal/store"
 )
 
-// sshKeyChoices are the key types offered for new SSH keys, the usual one
-// first.
-var sshKeyChoices = []keyChoice{
-	{"Ed25519", "Ed25519"},
-	{"EC:P-256", "ECDSA P-256"}, {"EC:P-384", "ECDSA P-384"}, {"EC:P-521", "ECDSA P-521"},
-	{"RSA:3072", "RSA 3072"}, {"RSA:4096", "RSA 4096"},
+// sshKeys are the key types offered for new SSH keys: the key types
+// OpenSSH and PuTTY both use, the usual ones first.
+var sshKeys = pickerSpec{
+	Recommended: []recommendedKey{
+		{"Ed25519", "Ed25519", "keypick.note.ssh.ed25519", "keypick.works.ssh.ed25519"},
+		{"EC:P-256", "ECDSA P-256", "keypick.note.ssh.p256", "keypick.works.ssh.p256"},
+		{"RSA:3072", "RSA 3072", "keypick.note.ssh.rsa3072", "keypick.works.rsa3072"},
+	},
+	Groups: []keyGroup{
+		{"newkey.group.ec", []keyChoice{{"EC:P-384", "ECDSA P-384"}, {"EC:P-521", "ECDSA P-521"}}},
+		{"newkey.group.rsa", []keyChoice{{"RSA:4096", "RSA 4096"}}},
+	},
 }
 
 // sshFlavors are the key pair downloads of store.SSHPair.
 var sshFlavors = []string{"openssh", "putty", "putty2"}
 
 func (s *Server) newSSHKeyPage(w http.ResponseWriter, r *http.Request) {
+	ds := dbSession(r)
 	s.render(w, r, http.StatusOK, "newsshkey", &page{Title: "newsshkey.title", Tab: "keys",
-		Data: map[string]any{"KeyChoices": sshKeyChoices, "Type": sshKeyChoices[0].Value}})
+		Data: map[string]any{"Picker": newPicker(sshKeys, "type", sshKeys.Recommended[0].Value, ds.DBName, false)}})
 }
 
 func (s *Server) newSSHKey(w http.ResponseWriter, r *http.Request) {
@@ -38,10 +45,9 @@ func (s *Server) newSSHKey(w http.ResponseWriter, r *http.Request) {
 	name := strings.TrimSpace(r.PostFormValue("name"))
 	comment := codec.SSHComment(r.PostFormValue("comment"))
 	typ := r.PostFormValue("type")
-	data := map[string]any{"KeyChoices": sshKeyChoices, "Type": typ, "Name": name, "Comment": comment}
+	data := map[string]any{"Picker": newPicker(sshKeys, "type", typ, ds.DBName, false), "Name": name, "Comment": comment}
 	spec, err := parseKeyChoice(typ)
-	offered := slices.ContainsFunc(sshKeyChoices, func(c keyChoice) bool { return c.Value == typ })
-	if err != nil || !offered || name == "" {
+	if err != nil || !sshKeys.offers(typ) || name == "" {
 		s.render(w, r, http.StatusUnprocessableEntity, "newsshkey", &page{Title: "newsshkey.title", Tab: "keys",
 			Error: "newkey.error.input", Data: data})
 		return

@@ -1,7 +1,7 @@
 {{template "head" .}}
-<h1>{{T "newkey.heading"}}</h1>
+{{template "backhead" (dict "Back" (print "/db/" .DB.Name "/new/keytype") "BackT" "nav.backto.keytype" "Title" (T "newkey.heading"))}}
 <section class="card">
-  <form method="post" action="/db/{{.DB.Name}}/new/key" class="stack wide">
+  <form method="post" action="/db/{{.DB.Name}}/new/key" class="stack wide newkeyform">
     <input type="hidden" name="csrf" value="{{.CSRF}}">
     <label for="name">{{T "col.name"}}</label>
     <input type="text" id="name" name="name" value="{{.Data.Name}}" required autofocus>

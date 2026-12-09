@@ -28,11 +28,15 @@ func TestSSHKeyPages(t *testing.T) {
 	post("/", url.Values{"name": {"sk"}, "password": {"password1"}, "password2": {"password1"}})
 	post("/db/sk/login", url.Values{"password": {"password1"}})
 	r, _ := c.Get(ts.URL + "/db/sk/keys")
-	if b := body(t, r); !strings.Contains(b, `href="/db/sk/new/sshkey"`) {
-		t.Fatal("no New SSH key button")
+	if b := body(t, r); !strings.Contains(b, `href="/db/sk/new/keytype"`) {
+		t.Fatal("no New key button")
+	}
+	r, _ = c.Get(ts.URL + "/db/sk/new/keytype")
+	if b := body(t, r); !strings.Contains(b, `href="/db/sk/new/sshkey"`) || !strings.Contains(b, `href="/db/sk/new/key"`) {
+		t.Fatal("the key type page does not offer the SSH key")
 	}
 	r, _ = c.Get(ts.URL + "/db/sk/new/sshkey")
-	if b := body(t, r); r.StatusCode != 200 || !strings.Contains(b, `value="Ed25519" selected`) {
+	if b := body(t, r); r.StatusCode != 200 || !strings.Contains(b, `value="Ed25519" checked`) {
 		t.Fatalf("new SSH key page: %d", r.StatusCode)
 	}
 	if r := post("/db/sk/new/sshkey", url.Values{"name": {"x"}, "type": {"RSA:2048"}}); r.StatusCode != http.StatusUnprocessableEntity {

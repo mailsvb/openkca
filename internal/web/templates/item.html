@@ -1,7 +1,11 @@
 {{template "head" .}}
 {{$d := .Data.D}}{{$db := .DB.Name}}
-<p class="crumbs"><a href="/db/{{$db}}/{{.Tab}}">{{T (print "tab." .Tab)}}</a></p>
-<h1>{{$d.Item.Name}}</h1>
+<div class="page-head page-head-back item-head">
+  <a class="back-button" href="/db/{{$db}}/{{.Tab}}" aria-label="{{T (print "nav.backto." .Tab)}}" title="{{T (print "nav.backto." .Tab)}}">{{template "icon" "back"}}</a>
+  <h1>{{$d.Item.Name}}</h1>
+  {{if eq $d.Kind "key"}}{{template "keyactions" .}}{{end}}
+</div>
+{{if ne $d.Kind "key"}}
 <dl class="props">
   <dt>{{T "item.type"}}</dt><dd>{{T (print "kind." $d.Kind)}}</dd>
   <dt>{{T "item.source"}}</dt><dd>{{T $d.Source}}</dd>
@@ -9,6 +13,7 @@
   <dt>{{T "item.uuid"}}</dt><dd class="mono">{{$d.Item.UUID}}</dd>
   {{if $d.Item.Comment}}<dt>{{T "item.comment"}}</dt><dd class="pre">{{$d.Item.Comment}}</dd>{{end}}
 </dl>
+{{end}}
 
 {{if eq $d.Kind "cert"}}{{$c := $d.CertInfo}}
 <section class="card">
@@ -74,24 +79,32 @@
 
 {{if eq $d.Kind "key"}}{{$k := $d.Key}}
 <section class="card">
-  <h2>{{T "key.heading"}}</h2>
+  <h2>{{T "overview.heading"}}</h2>
   <dl class="props">
+    <dt>{{T "item.type"}}</dt><dd>{{T (print "kind." $d.Kind)}}</dd>
+    <dt>{{T "item.source"}}</dt><dd>{{T $d.Source}}</dd>
+    <dt>{{T "item.date"}}</dt><dd>{{time $d.Item.Date}}</dd>
+    <dt>{{T "item.uuid"}}</dt><dd class="mono">{{$d.Item.UUID}}</dd>
+    {{if $d.Item.Comment}}<dt>{{T "item.comment"}}</dt><dd class="pre">{{$d.Item.Comment}}</dd>{{end}}
     <dt>{{T "key.algorithm"}}</dt><dd>{{template "pubkey" $d.KeyInfo}}</dd>
     <dt>{{T "key.private"}}</dt><dd>{{if not $k.HasPrivate}}{{T "private.none"}}{{else if eq $k.Protection 2}}{{T "private.own"}}{{if $k.Legacy}} · {{T "private.legacy"}}{{end}}{{else if eq $k.Protection 3}}{{T "private.token"}}{{else}}{{T "private.db"}}{{end}}</dd>
-    <dt>{{T "key.fingerprint"}}</dt><dd class="mono small">{{$d.KeyInfo.SHA256}}</dd>
+    <dt>{{T "fp.sha256"}}</dt><dd class="mono small">{{$d.KeyInfo.SHA256}}</dd>
+    <dt>{{T "fp.sha1"}}</dt><dd class="mono small">{{$d.KeyInfo.SHA1}}</dd>
   </dl>
-  {{if $k.HasPrivate}}
-  <form class="keycheck" hx-post="/db/{{$db}}/item/{{$k.ID}}/check-key" hx-target="#keycheck" hx-swap="innerHTML">
-    {{if eq $k.Protection 2}}
-    <label for="kpw">{{T "keycheck.ownpass"}}</label>
-    <input type="password" id="kpw" name="password" autocomplete="off" required>
-    {{end}}
-    <button type="submit">{{T "keycheck.button"}}</button>
-  </form>
-  <div id="keycheck" aria-live="polite"></div>
-  {{end}}
 </section>
-{{if $d.UsedBy}}<section class="card"><h2>{{T "key.usedby"}}</h2><ul class="links">{{range $d.UsedBy}}<li><a href="/db/{{$db}}/item/{{.ID}}">{{.Name}}</a></li>{{end}}</ul></section>{{end}}
+{{if $d.UsedBy}}
+<section class="card">
+  <h2>{{T "key.usedby"}}</h2>
+  <div class="tablewrap"><table class="list usedby">
+    <thead><tr><th>{{T "col.name"}}</th><th>{{T "item.type"}}</th><th>{{T "usedby.subject"}}</th><th>{{T "usedby.issuer"}}</th><th>{{T "usedby.expires"}}</th></tr></thead>
+    <tbody>{{range $d.UsedBy}}
+    <tr class="{{if .Status.Unusable}}unusable{{end}}"><td><a href="/db/{{$db}}/item/{{.ID}}">{{.Name}}</a></td><td>{{T (print "usedby.kind." .Kind)}}</td><td>{{.SubjectCN}}</td><td>{{.IssuerCN}}</td>
+      <td class="{{.Status.After}}">{{if eq .Kind "cert"}}{{if .NoExpiry}}{{T "cert.noexpiry"}}{{else}}{{time .NotAfter}}{{end}}{{if .Status.Revoked}} · {{T "status.revoked"}}{{end}}{{end}}</td></tr>
+    {{end}}</tbody>
+  </table></div>
+</section>
+{{end}}
+{{template "keydialogs" .}}
 {{end}}
 
 {{if eq $d.Kind "request"}}{{$r := $d.ReqInfo}}
@@ -146,12 +159,100 @@
 </section>
 {{template "subject" $d.Subject}}
 {{end}}
-{{template "actions" .}}
+{{if ne $d.Kind "key"}}{{template "actions" .}}{{end}}
 {{if $d.History}}<section class="card">
   <h2>{{T "audit.history"}}</h2>
   {{template "auditrows" $d.History}}
 </section>{{end}}
 {{template "foot" .}}
+
+{{/* keyactions: a key's actions, as buttons right of its name. Those that
+     take input open a dialog (keydialogs); without JavaScript the link
+     opens the page with that dialog shown. */}}
+{{define "keyactions"}}{{$d := .Data.D}}{{$db := .DB.Name}}{{$id := $d.Item.ID}}{{$k := $d.Key}}
+<div class="head-actions">
+  {{if $d.Export}}<a class="button secondary" href="?dialog=export" data-open-dialog="dlg-export">{{T "actions.export"}}</a>{{end}}
+  <a class="button secondary" href="?dialog=rename" data-open-dialog="dlg-rename">{{T "actions.rename.short"}}</a>
+  {{if and $k.HasPrivate (ne $k.Protection 3)}}<a class="button secondary" href="?dialog=password" data-open-dialog="dlg-password">{{T "actions.password"}}</a>{{end}}
+  {{if $k.HasPrivate}}<a class="button secondary" href="?dialog=check" data-open-dialog="dlg-check">{{T "actions.check"}}</a>{{end}}
+  {{if $d.SSH}}<a class="button secondary" href="/db/{{$db}}/item/{{$id}}/ssh">{{T "actions.sshkey"}}</a>{{end}}
+  {{if $d.PGP}}<a class="button secondary" href="/db/{{$db}}/item/{{$id}}/pgp">{{T "actions.pgpkey"}}</a>{{end}}
+  <a class="button secondary danger-outline" href="?dialog=delete" data-open-dialog="dlg-delete">{{T "actions.delete.short"}}</a>
+</div>
+{{end}}
+
+{{/* keydialogs: the dialogs of keyactions. ?dialog= renders one open,
+     with the error of a failed attempt inside it. */}}
+{{define "keydialogs"}}{{$d := .Data.D}}{{$db := .DB.Name}}{{$csrf := .CSRF}}{{$id := $d.Item.ID}}{{$k := $d.Key}}
+{{if $d.Export}}
+{{template "dialoghead" (dict "ID" "export" "D" $d "Icon" "upload-box" "Title" "export.heading" "Wide" true)}}
+      {{template "exportform" (dict "F" $d.Export "DB" $db "CSRF" $csrf "P" "dlg-")}}
+{{template "dialogfoot"}}
+{{end}}
+{{template "dialoghead" (dict "ID" "rename" "D" $d "Icon" "templates" "Title" "actions.rename")}}
+      <form method="post" action="/db/{{$db}}/item/{{$id}}/rename">
+        <input type="hidden" name="csrf" value="{{$csrf}}">
+        <label for="rn-name">{{T "col.name"}}</label><input type="text" id="rn-name" name="name" value="{{$d.Item.Name}}" required>
+        <label for="rn-comment">{{T "item.comment"}}</label><textarea id="rn-comment" name="comment" rows="3">{{$d.Item.Comment}}</textarea>
+        <div class="dialog-actions"><button type="submit" class="secondary" formmethod="dialog" formnovalidate>{{T "dialog.cancel"}}</button><button type="submit">{{T "actions.save"}}</button></div>
+      </form>
+{{template "dialogfoot"}}
+{{if and $k.HasPrivate (ne $k.Protection 3)}}
+{{template "dialoghead" (dict "ID" "password" "D" $d "Icon" "lock" "Title" "keypw.heading")}}
+      <form method="post" action="/db/{{$db}}/item/{{$id}}/key-password">
+        <input type="hidden" name="csrf" value="{{$csrf}}">
+        {{if eq $k.Protection 2}}<label for="kp-cur">{{T "keypw.current"}}</label><input type="password" id="kp-cur" name="current" autocomplete="off">{{end}}
+        <label for="kp-new">{{T "keypw.new"}}</label><input type="password" id="kp-new" name="new" autocomplete="new-password">
+        <label for="kp-new2">{{T "keypw.new2"}}</label><input type="password" id="kp-new2" name="new2" autocomplete="new-password">
+        <p class="muted small">{{T "keypw.help"}}</p>
+        <div class="dialog-actions">
+          {{if eq $k.Protection 2}}<button type="submit" name="action" value="reset" class="secondary">{{T "keypw.reset"}}</button>{{end}}
+          <button type="submit" name="action" value="set">{{T "keypw.set"}}</button>
+        </div>
+      </form>
+{{template "dialogfoot"}}
+{{end}}
+{{if $k.HasPrivate}}
+{{template "dialoghead" (dict "ID" "check" "D" $d "Icon" "keys" "Title" "keycheck.button")}}
+      <form class="keycheck" hx-post="/db/{{$db}}/item/{{$id}}/check-key" hx-target="#keycheck" hx-swap="innerHTML">
+        {{if eq $k.Protection 2}}
+        <label for="kpw">{{T "keycheck.ownpass"}}</label>
+        <input type="password" id="kpw" name="password" autocomplete="off" required>
+        {{else}}<p class="muted small">{{T "keycheck.help"}}</p>{{end}}
+        <div id="keycheck" aria-live="polite"></div>
+        <div class="dialog-actions"><button type="submit">{{T "keycheck.submit"}}</button></div>
+      </form>
+{{template "dialogfoot"}}
+{{end}}
+{{template "dialoghead" (dict "ID" "delete" "D" $d "Icon" "trash" "Title" "actions.delete" "Danger" true)}}
+      <form method="post" action="/db/{{$db}}/item/{{$id}}/delete">
+        <input type="hidden" name="csrf" value="{{$csrf}}">
+        <input type="hidden" name="confirm" value="1">
+        <p>{{T (print "actions.delete.warn." $d.Kind)}}</p>
+        <div class="dialog-actions"><button type="submit" class="secondary" formmethod="dialog">{{T "dialog.cancel"}}</button><button type="submit" class="danger">{{T "actions.delete"}}</button></div>
+      </form>
+{{template "dialogfoot"}}
+{{end}}
+
+{{/* dialoghead and dialogfoot wrap a dialog of an item: ID, D (the
+     detail), Icon, Title (a message key), Wide and Danger. */}}
+{{define "dialoghead"}}{{$d := .D}}{{$open := eq $d.Dialog .ID}}
+<dialog class="dialog{{if .Wide}} dialog-wide{{end}}" id="dlg-{{.ID}}" aria-labelledby="dlg-{{.ID}}-h"{{if $open}} open data-autoopen{{end}}>
+  <div class="dialog-box">
+    <span class="dialog-icon{{if .Danger}} dialog-icon-danger{{end}}" aria-hidden="true">{{template "icon" .Icon}}</span>
+    <div class="dialog-body">
+      <h2 id="dlg-{{.ID}}-h">{{T .Title}}</h2>
+      <p>{{$d.Item.Name}}</p>
+    </div>
+    <form method="dialog" class="dialog-close"><button type="submit" class="icon-button" aria-label="{{T "dialog.close"}}" title="{{T "dialog.close"}}">{{template "icon" "close"}}</button></form>
+    <div class="dialog-content">
+      {{if and $open $d.DialogError}}<p class="error" role="alert">{{T $d.DialogError}}</p>{{end}}
+{{end}}
+{{define "dialogfoot"}}
+    </div>
+  </div>
+</dialog>
+{{end}}
 
 {{define "actions"}}{{$d := .Data.D}}{{$db := .DB.Name}}{{$csrf := .CSRF}}{{$id := $d.Item.ID}}
 <section class="card">

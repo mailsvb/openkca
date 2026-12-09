@@ -6,6 +6,7 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -213,7 +214,11 @@ func replan(r *http.Request, h *store.Handle, p *pendingImport) error {
 
 func (s *Server) importPage(w http.ResponseWriter, r *http.Request) {
 	ds := dbSession(r)
-	p := &page{Title: "importitems.title", Tab: r.URL.Query().Get("tab"), Data: map[string]any{"MaxUploadMB": s.cfg.MaxUpload >> 20}}
+	tab := r.URL.Query().Get("tab")
+	if !slices.Contains([]string{"keys", "requests", "certs", "templates", "crls"}, tab) {
+		tab = ""
+	}
+	p := &page{Title: "importitems.title", Tab: tab, Data: map[string]any{"MaxUploadMB": s.cfg.MaxUpload >> 20}}
 	if pi, ok := ds.Pending().(*pendingImport); ok {
 		pi.mu.Lock()
 		p.Data["Files"], p.Data["Plans"] = pi.files, pi.plans

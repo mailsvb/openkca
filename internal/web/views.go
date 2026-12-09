@@ -3,6 +3,7 @@ package web
 import (
 	"errors"
 	"net/http"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -389,7 +390,7 @@ type detail struct {
 	Subject  []pki.NameEntry
 	Links    map[string]*link
 	Issued   []link
-	UsedBy   []link
+	UsedBy   []usedRow
 	CRLs     []link
 	Entries  []crlEntry
 	// action availability
@@ -408,6 +409,36 @@ type detail struct {
 	AutoCRL    string   // a CA's automatic CRL signing: ca.autocrl.<state>
 	CRLURLs    []string // a CA's published CRL, one per base URL
 	CertURLs   []string // a CA's published certificate, one per base URL
+	// keys: the header's overlays
+	Export      *exportForm // the export dialog, nil when nothing can be exported
+	Dialog      string      // the overlay open on load (?dialog=)
+	DialogError string      // its error, a message key
+}
+
+// usedRow is a certificate or request that uses a key.
+type usedRow struct {
+	ID        int64
+	Name      string
+	Kind      string // "cert" or "request"
+	SubjectCN string
+	IssuerCN  string
+	NotAfter  time.Time
+	NoExpiry  bool
+	Status    certStatus
+}
+
+// keyDialogs are the overlays of a key page that ?dialog= can open.
+var keyDialogs = []string{"export", "rename", "password", "check", "delete"}
+
+// cnOf returns the last CN of a parsed name, or "".
+func cnOf(name []pki.NameEntry) string {
+	cn := ""
+	for _, e := range name {
+		if e.OID == "2.5.4.3" {
+			cn = e.Value
+		}
+	}
+	return cn
 }
 
 type link struct {
@@ -446,15 +477,32 @@ func (s *Server) item(w http.ResponseWriter, r *http.Request) {
 				d.PGP = k.HasPrivate && !k.Token && (codec.PGPCompatible(pub, 4, false) || codec.PGPCompatible(pub, 6, false))
 			}
 			d.PGP = d.PGP || store.PGPOf(snap, id) != nil || store.PGPSubkeyOf(snap, id) != nil
+			now := time.Now()
 			for _, c := range snap.Certs {
-				if c.KeyID == id {
-					d.UsedBy = append(d.UsedBy, lk(c.ID))
+				if c.KeyID != id {
+					continue
 				}
+				u := usedRow{ID: c.ID, Name: ix.names[c.ID], Kind: "cert"}
+				if info := ix.info[c.ID]; info != nil {
+					u.SubjectCN, u.IssuerCN = cnOf(info.Subject), info.IssuerText
+					u.NotAfter, u.NoExpiry = info.NotAfter, info.NoExpiry
+					u.Status = statusOf(c, info, ix.revs, snap, now)
+					if c.IssuerID == c.ID {
+						u.IssuerCN = u.SubjectCN
+					} else if ii := ix.info[c.IssuerID]; ii != nil && cnOf(ii.Subject) != "" {
+						u.IssuerCN = cnOf(ii.Subject)
+					}
+				}
+				d.UsedBy = append(d.UsedBy, u)
 			}
 			for _, rq := range snap.Requests {
 				if rq.KeyID == id {
-					d.UsedBy = append(d.UsedBy, lk(rq.ID))
+					d.UsedBy = append(d.UsedBy, usedRow{ID: rq.ID, Name: ix.names[rq.ID], Kind: "request",
+						SubjectCN: cnOf(pki.DescribeRequest(rq.DER).Subject)})
 				}
+			}
+			if f, ok := s.exportForm(r, snap, []int64{id}); ok {
+				d.Export = f
 			}
 		}
 	}
@@ -579,6 +627,9 @@ func (s *Server) item(w http.ResponseWriter, r *http.Request) {
 	}
 	if e := q.Get("error"); strings.HasPrefix(e, "item.error.") || strings.HasPrefix(e, "keypw.error.") || strings.HasPrefix(e, "ca.error.") {
 		p.Error = e
+	}
+	if dl := q.Get("dialog"); d.Kind == "key" && slices.Contains(keyDialogs, dl) {
+		d.Dialog, d.DialogError, p.Error = dl, p.Error, ""
 	}
 	s.render(w, r, http.StatusOK, "item", p)
 }

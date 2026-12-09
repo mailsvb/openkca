@@ -1,7 +1,6 @@
 {{template "head" .}}
 {{$f := .Data.F}}{{$db := .DB.Name}}{{$csrf := .CSRF}}{{$id := $f.Key.ID}}
-<p class="crumbs"><a href="/db/{{$db}}/item/{{$id}}">{{$f.Key.Name}}</a></p>
-<h1>{{T "pgpkey.heading"}}</h1>
+{{template "backhead" (dict "Back" (print "/db/" $db "/item/" $id) "BackT" "nav.backtoitem" "Title" (print (T "pgpkey.heading") " · " $f.Key.Name))}}
 {{if $f.Primary}}
 <section class="card">
   <p>{{T "pgpkey.subkeyof"}} <a href="/db/{{$db}}/item/{{$f.Primary.ID}}/pgp">{{$f.Primary.Name}}</a></p>

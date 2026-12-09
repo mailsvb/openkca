@@ -1,6 +1,7 @@
 {{template "head" .}}
 {{$db := .DB.Name}}
-<h1>{{T "importitems.heading"}}</h1>
+{{$back := "keys"}}{{if .Tab}}{{$back = .Tab}}{{end}}
+{{template "backhead" (dict "Back" (print "/db/" $db "/" $back) "BackT" (print "nav.backto." $back) "Title" (T "importitems.heading"))}}
 {{if .Data.Files}}
 <section class="card">
   <h2>{{T "importitems.review"}}</h2>

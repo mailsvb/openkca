@@ -28,11 +28,15 @@ func TestPGPKeyPages(t *testing.T) {
 	post("/", url.Values{"name": {"pk"}, "password": {"password1"}, "password2": {"password1"}})
 	post("/db/pk/login", url.Values{"password": {"password1"}})
 	r, _ := c.Get(ts.URL + "/db/pk/keys")
-	if b := body(t, r); !strings.Contains(b, `href="/db/pk/new/pgpkey"`) {
-		t.Fatal("no New OpenPGP key button")
+	if b := body(t, r); !strings.Contains(b, `href="/db/pk/new/keytype"`) {
+		t.Fatal("no New key button")
+	}
+	r, _ = c.Get(ts.URL + "/db/pk/new/keytype")
+	if b := body(t, r); !strings.Contains(b, `href="/db/pk/new/pgpkey"`) || !strings.Contains(b, `href="/db/pk/new/key"`) {
+		t.Fatal("the key type page does not offer the OpenPGP key")
 	}
 	r, _ = c.Get(ts.URL + "/db/pk/new/pgpkey")
-	if b := body(t, r); r.StatusCode != 200 || !strings.Contains(b, `value="Ed25519" selected`) {
+	if b := body(t, r); r.StatusCode != 200 || !strings.Contains(b, `value="Ed25519" checked`) {
 		t.Fatalf("new OpenPGP key page: %d", r.StatusCode)
 	}
 	form := url.Values{"type": {"Ed25519"}, "version": {"4"}, "expiry": {"2y"}, "subkey": {"1"}}

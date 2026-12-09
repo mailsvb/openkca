@@ -402,7 +402,7 @@ func (s *Server) registerBegin(w http.ResponseWriter, r *http.Request) {
 		s.jsonError(w, r, http.StatusBadRequest, "methods.error.label")
 		return
 	}
-	u, keys, err := s.user(r, ds.Handle, s.header(ds).Label)
+	u, keys, err := s.user(r, ds.Handle, s.header(r, ds).Label)
 	if err != nil {
 		s.log.Error("webauthn register", logAttrs([]any{"db", ds.DBName}, webauthnErrAttrs(err))...)
 		s.jsonError(w, r, http.StatusInternalServerError, "methods.error.webauthn")
@@ -475,7 +475,7 @@ func (s *Server) registerFinish(w http.ResponseWriter, r *http.Request) {
 		s.jsonError(w, r, http.StatusBadRequest, "methods.error.webauthn")
 		return
 	}
-	u, _, err := s.user(r, ds.Handle, s.header(ds).Label)
+	u, _, err := s.user(r, ds.Handle, s.header(r, ds).Label)
 	if err != nil {
 		s.jsonError(w, r, http.StatusInternalServerError, "methods.error.webauthn")
 		return
@@ -532,7 +532,7 @@ func (s *Server) registerPRF(w http.ResponseWriter, r *http.Request) {
 		s.jsonError(w, r, http.StatusBadRequest, "methods.error.webauthn")
 		return
 	}
-	u, _, err := s.user(r, ds.Handle, s.header(ds).Label)
+	u, _, err := s.user(r, ds.Handle, s.header(r, ds).Label)
 	if err != nil {
 		s.jsonError(w, r, http.StatusInternalServerError, "methods.error.webauthn")
 		return

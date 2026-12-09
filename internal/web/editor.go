@@ -649,6 +649,18 @@ func (s *Server) issue(w http.ResponseWriter, r *http.Request, snap *db.Snapshot
 	http.Redirect(w, r, dbPath(ds.DBName)+"item/"+strconv.FormatInt(id, 10)+"?notice=created", http.StatusSeeOther)
 }
 
+// keyTypePage lets the user pick the kind of key before its form: a key
+// for certificates, an SSH key or an OpenPGP key.
+func (s *Server) keyTypePage(w http.ResponseWriter, r *http.Request) {
+	base := dbPath(dbSession(r).DBName)
+	cards := []purposeCard{
+		{ID: "key", Title: "profile.certkey", Help: "profile.certkey.help", Summary: "ECDSA P-256 · Ed25519 · RSA 3072", Href: base + "new/key"},
+		{ID: "ssh", Title: "profile.ssh", Help: "profile.ssh.help", Summary: "Ed25519 · ECDSA P-256 · RSA 3072", Href: base + "new/sshkey"},
+		{ID: "openpgp", Title: "profile.openpgp", Help: "profile.openpgp.help", Summary: "Ed25519 + X25519 · RSA 3072 · P-256", Href: base + "new/pgpkey"},
+	}
+	s.render(w, r, http.StatusOK, "newkeytype", &page{Title: "newkeytype.title", Tab: "keys", Data: map[string]any{"Cards": cards}})
+}
+
 func (s *Server) newKeyPage(w http.ResponseWriter, r *http.Request) {
 	ds := dbSession(r)
 	snap, err := ds.Handle.Snapshot(r.Context())
