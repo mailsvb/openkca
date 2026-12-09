@@ -287,7 +287,15 @@
     post(base + "begin", csrf, null, false)
       .then(function (opts) { return navigator.credentials.get(requestOptions(opts)); })
       .then(function (cred) { return post(base + "finish", csrf, JSON.stringify(assertionJSON(cred)), true); })
-      .then(function (data) { window.location.assign(data.redirect); })
+      .then(function (data) {
+        // In the authentication dialog the pending change goes on instead.
+        if (btn.hasAttribute("data-reauth-key")) {
+          busy(btn, false);
+          document.dispatchEvent(new CustomEvent("okca:reauthed"));
+          return;
+        }
+        window.location.assign(data.redirect);
+      })
       .catch(function (err) { busy(btn, false); showError(btn, err); });
   }
 
@@ -523,7 +531,8 @@
     return true;
   }
   document.addEventListener("click", function (ev) {
-    var a = ev.target.closest ? ev.target.closest("a[data-open-dialog], a.nav-disabled") : null;
+    var a = ev.target.closest ? ev.target.closest("a[data-open-dialog], a.nav-disabled, tr[data-open-dialog]") : null;
+    if (a && a.tagName === "TR" && ev.target.closest("a, button, input, select, label, summary")) { return; }
     if (!a) {
       // A click on the backdrop (outside the box) closes the dialog.
       if (ev.target.tagName === "DIALOG" && ev.target.classList.contains("dialog")) { ev.target.close(); }
@@ -537,18 +546,30 @@
       document.documentElement.classList.remove("sidebar-open");
     }
   });
-  document.addEventListener("DOMContentLoaded", function () {
-    var dlg = document.querySelector("dialog[data-autoopen]");
-    if (dlg) { show(dlg); }
+  // A clickable table row opens its dialog with Enter or Space too.
+  document.addEventListener("keydown", function (ev) {
+    if (ev.key !== "Enter" && ev.key !== " ") { return; }
+    var tr = ev.target;
+    if (!tr.matches || !tr.matches("tr[data-open-dialog]")) { return; }
+    if (show(document.getElementById(tr.getAttribute("data-open-dialog")))) { ev.preventDefault(); }
   });
+  document.addEventListener("DOMContentLoaded", function () {
+    // The authentication dialog opens over the dialog it asks for.
+    document.querySelectorAll("dialog[data-autoopen]").forEach(function (dlg) {
+      if (dlg.id !== "reauth") { show(dlg); }
+    });
+    var re = document.querySelector("dialog#reauth[data-autoopen]");
+    if (re) { show(re); }
+  });
+  window.okcaShowDialog = show;
   // An item dialog opened by ?dialog= drops the parameter when it closes,
   // so that a reload does not open it again.
   document.addEventListener("close", function (ev) {
     var dlg = ev.target;
-    if (!dlg || dlg.tagName !== "DIALOG" || !dlg.id || dlg.id.indexOf("dlg-") !== 0) { return; }
+    if (!dlg || dlg.tagName !== "DIALOG" || !/^(dlg|dbdlg|opt)-/.test(dlg.id || "")) { return; }
     var url = new URL(location.href);
-    if (url.searchParams.has("dialog")) {
-      ["dialog", "error"].forEach(function (k) { url.searchParams.delete(k); });
+    if (url.searchParams.has("dialog") || url.searchParams.has("edit")) {
+      ["dialog", "edit", "error"].forEach(function (k) { url.searchParams.delete(k); });
       history.replaceState(null, "", url.pathname + url.search + url.hash);
       var err = dlg.querySelector(".dialog-content > .error");
       if (err) { err.remove(); }
@@ -558,7 +579,13 @@
   document.addEventListener("submit", function (ev) {
     var form = ev.target;
     var dlg = form.closest ? form.closest("dialog") : null;
-    if (!dlg || !form.hasAttribute("data-export-form")) { return; }
+    if (!dlg) { return; }
+    if (form.hasAttribute("data-dump-form") && form.checkValidity() &&
+        form.elements.password.value === form.elements.password2.value) {
+      setTimeout(function () { dlg.close(); form.reset(); }, 300);
+      return;
+    }
+    if (!form.hasAttribute("data-export-form")) { return; }
     if (ev.submitter && ev.submitter.value === "download") {
       setTimeout(function () { dlg.close(); }, 300);
     }
@@ -598,5 +625,114 @@
     val.name = "subj." + n + ".val";
     val.value = "";
     list.appendChild(next);
+  });
+})();
+
+// Changes to the options and unlock methods (forms with data-auth) need a
+// login or confirmation within the last 2 minutes. Before sending, ask the
+// server; outside the window the authentication dialog asks for a
+// password, security key or passkey, then the change is sent.
+(function () {
+  "use strict";
+  var pending = null;
+  function dialog() { return document.getElementById("reauth"); }
+  function proceed(p) {
+    p.form.setAttribute("data-authed", "");
+    if (p.form.requestSubmit) {
+      p.form.requestSubmit(p.submitter && p.submitter.form === p.form ? p.submitter : undefined);
+    } else {
+      p.form.submit();
+    }
+  }
+  function reauthed() {
+    var dlg = dialog();
+    if (dlg && dlg.open) { dlg.close(); }
+    var p = pending;
+    pending = null;
+    if (p) { proceed(p); } else { window.location.reload(); }
+  }
+  document.addEventListener("okca:reauthed", reauthed);
+  document.addEventListener("submit", function (ev) {
+    var form = ev.target;
+    if (!form.matches || !form.matches("form[data-auth]")) { return; }
+    // Cancel buttons close the dialog.
+    if (ev.submitter && ev.submitter.getAttribute("formmethod") === "dialog") { return; }
+    if (form.hasAttribute("data-authed")) { form.removeAttribute("data-authed"); return; }
+    var dlg = dialog();
+    if (!dlg || !window.fetch) { return; } // the server asks instead
+    ev.preventDefault();
+    ev.stopImmediatePropagation();
+    var p = { form: form, submitter: ev.submitter };
+    fetch("/db/" + encodeURIComponent(dlg.querySelector("form[data-reauth]").getAttribute("data-db")) + "/auth",
+      { credentials: "same-origin", headers: { "Accept": "application/json" } })
+      .then(function (res) { return res.json(); })
+      .then(function (data) {
+        if (data.confirmed) { proceed(p); return; }
+        pending = p;
+        var err = dlg.querySelector("[data-reauth-error]");
+        if (err) { err.hidden = true; }
+        window.okcaShowDialog(dlg);
+      })
+      .catch(function () { proceed(p); });
+  }, true);
+  // The authentication dialog's password form, sent in the background.
+  document.addEventListener("submit", function (ev) {
+    var form = ev.target;
+    if (!form.matches || !form.matches("form[data-reauth]") || !window.fetch) { return; }
+    ev.preventDefault();
+    var csrf = form.querySelector("input[name=csrf]").value;
+    var btn = form.querySelector("button[type=submit]");
+    var err = form.closest("dialog").querySelector("[data-reauth-error]");
+    btn.disabled = true;
+    fetch(form.action, { method: "POST", credentials: "same-origin", headers: { "X-CSRF-Token": csrf }, body: new FormData(form) })
+      .then(function (res) {
+        return res.json().catch(function () { return {}; }).then(function (data) {
+          btn.disabled = false;
+          if (res.ok && data.confirmed) {
+            form.reset();
+            reauthed();
+            return;
+          }
+          if (err) { err.textContent = data.error || ""; err.hidden = false; }
+          var pw = form.querySelector("input[type=password]");
+          if (pw) { pw.select(); }
+        });
+      })
+      .catch(function () { btn.disabled = false; });
+  });
+  // Without a pending change (the dialog opened on load) closing it drops
+  // the parameter that opened it.
+  document.addEventListener("close", function (ev) {
+    if (ev.target.id !== "reauth") { return; }
+    var url = new URL(location.href);
+    if (url.searchParams.has("reauth")) {
+      ["reauth", "reauth_error"].forEach(function (k) { url.searchParams.delete(k); });
+      history.replaceState(null, "", url.pathname + url.search + url.hash);
+    }
+  }, true);
+})();
+
+// The database menu in the sidebar: its panel is fixed, placed under the
+// three dots (or beside them while the sidebar is collapsed), as the
+// sidebar clips what overflows it.
+(function () {
+  "use strict";
+  function place(menu) {
+    var panel = menu.querySelector(".menu-panel");
+    var r = menu.querySelector("summary").getBoundingClientRect();
+    var w = panel.offsetWidth, h = panel.offsetHeight;
+    var collapsed = document.documentElement.classList.contains("sidebar-collapsed") && window.innerWidth > 900;
+    var x = collapsed ? r.right + 8 : Math.max(8, r.right - w);
+    var y = collapsed ? r.top : r.bottom + 6;
+    y = Math.max(8, Math.min(y, window.innerHeight - h - 8));
+    panel.style.left = x + "px";
+    panel.style.top = y + "px";
+  }
+  document.addEventListener("toggle", function (ev) {
+    var menu = ev.target;
+    if (menu.matches && menu.matches("details.dbmenu") && menu.open) { place(menu); }
+  }, true);
+  window.addEventListener("resize", function () {
+    document.querySelectorAll("details.dbmenu[open]").forEach(function (m) { m.open = false; });
   });
 })();

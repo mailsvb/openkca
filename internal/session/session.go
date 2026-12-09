@@ -31,8 +31,8 @@ type Session struct {
 }
 
 // ConfirmFor is how long a login or a re-confirmation allows changes to
-// the unlock methods (a variable for tests).
-var ConfirmFor = 5 * time.Minute
+// the options and the unlock methods (a variable for tests).
+var ConfirmFor = 2 * time.Minute
 
 // Confirm records that the user just proved an unlock method again (or
 // logged in): changes to the unlock methods are allowed for ConfirmFor.
@@ -42,7 +42,8 @@ func (s *Session) Confirm() {
 	s.mu.Unlock()
 }
 
-// Confirmed reports whether changes to the unlock methods are allowed.
+// Confirmed reports whether changes to the options and unlock methods are
+// allowed.
 func (s *Session) Confirmed() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()

@@ -8,6 +8,7 @@ import (
 	"html/template"
 	"net/http"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -16,6 +17,7 @@ import (
 	"github.com/mailsvb/openkca/internal/i18n"
 	"github.com/mailsvb/openkca/internal/session"
 	"github.com/mailsvb/openkca/internal/store"
+	"github.com/mailsvb/openkca/internal/vault"
 )
 
 // page is the data every template receives.
@@ -52,6 +54,14 @@ type dbHeader struct {
 	Schema     int
 	NoBackup   bool // the database has no backup code yet
 	Alerts     []dbAlert
+
+	// The database menu's dialogs and the authentication dialog.
+	Keys        bool   // security keys or passkeys can confirm (WebAuthn on and some added)
+	Here        string // this page's address, where the dialogs return to
+	Reauth      bool   // open the authentication dialog on load
+	ReauthError string // its error, a message key
+	Dialog      string // the database menu dialog open on load: "dump" or "rekey"
+	DialogError string // its error, a message key
 }
 
 // dbAlert is one entry of the database status menu in the app bar.
@@ -158,6 +168,7 @@ func funcs(pr *i18n.Printer) template.FuncMap {
 		"flag": func(f codec.Flags, name string) bool {
 			return f&map[string]codec.Flags{"private": codec.FPrivate, "crypt": codec.FCrypt}[name] != 0
 		},
+		"methodIcon": func(kind string) string { return strings.ReplaceAll(kind, "-", "_") },
 		"dict": func(kv ...any) map[string]any {
 			m := map[string]any{}
 			for i := 0; i+1 < len(kv); i += 2 {
@@ -235,6 +246,34 @@ func (s *Server) header(r *http.Request, ds *session.Session) *dbHeader {
 	if ds.Handle != nil && ds.Ready() {
 		h.NoBackup = !ds.Handle.HasBackupCode(r.Context())
 		h.Alerts = s.dbAlerts(r.Context(), ds, h.NoBackup)
+		if s.webauthn != nil {
+			if ms, err := ds.Handle.Methods(r.Context()); err == nil {
+				h.Keys = slices.ContainsFunc(ms, func(m db.UnlockMethod) bool {
+					return m.Type == vault.SlotSecurityKey || m.Type == vault.SlotPasskey
+				})
+			}
+		}
+	}
+	q := r.URL.Query()
+	h.Here = r.URL.EscapedPath()
+	if r.Method != http.MethodGet {
+		// A page rendered from a form has no address to return to.
+		h.Here = dbPath(ds.DBName)
+	}
+	if q.Get("reauth") != "" {
+		h.Reauth = true
+		if e := methodErrorKey(q.Get("reauth_error")); e != "" {
+			h.ReauthError = e
+		}
+	}
+	if d := q.Get("dialog"); d == "dump" || d == "rekey" {
+		h.Dialog = d
+		switch e := q.Get("error"); {
+		case e == "dump.error.password":
+			h.DialogError = e
+		case methodErrorKey(e) != "":
+			h.DialogError = methodErrorKey(e)
+		}
 	}
 	return h
 }

@@ -398,44 +398,57 @@ func TestEditorFlow(t *testing.T) {
 	if loc := r.Header.Get("Location"); !strings.HasSuffix(loc, "/keys?notice=deleted") {
 		t.Fatalf("delete redirect %s", loc)
 	}
-	// Mandatory subject entry from the options.
-	opts := url.Values{"default_hash": {"sha384"}, "mandatory_dn": {"O"}, "explicit_dn": {"C,O,CN"}, "string_opt": {"MASK:0x2002"},
-		"serial_len": {"128"}, "cert_expiry.n": {"30"}, "cert_expiry.u": {"D"}, "ical_expiry.n": {"1"}, "ical_expiry.u": {"W"},
-		"pkcs12_enc_algo": {"AES-256-CBC"}, "pkcs12_iterations": {"1000"}, "backup_keep": {"5"}, "backup_days": {"30"},
-		"crl_days_root": {"180"}, "crl_days_sub": {"7"}}
-	if loc := post("/db/ed/options", opts).Header.Get("Location"); !strings.Contains(loc, "error=options.error.value&key=pkcs12_iterations") {
+	// Options: one setting per dialog; a wrong value reopens its dialog.
+	set := func(key string, v url.Values) string { return post("/db/ed/options/"+key, v).Header.Get("Location") }
+	if loc := set("pkcs12_iterations", url.Values{"value": {"1000"}}); !strings.Contains(loc, "edit=pkcs12_iterations&error=options.error.invalid") {
 		t.Fatalf("pkcs12_iterations below the minimum: %s", loc)
 	}
-	opts.Set("pkcs12_iterations", "300000")
-	opts.Set("backup_keep", "0")
-	if loc := post("/db/ed/options", opts).Header.Get("Location"); !strings.Contains(loc, "key=backup_keep") {
+	if loc := set("backup_keep", url.Values{"value": {"0"}}); !strings.Contains(loc, "edit=backup_keep&error=") {
 		t.Fatalf("backup_keep 0: %s", loc)
 	}
-	opts.Set("backup_keep", "5")
-	if loc := post("/db/ed/options", opts).Header.Get("Location"); !strings.Contains(loc, "notice=saved") {
-		t.Fatalf("options: %s", loc)
+	if loc := set("nosuch", url.Values{"value": {"1"}}); loc != "" {
+		t.Fatalf("unknown setting: %s", loc)
 	}
-	if r, _ := c.Get(ts.URL + "/db/ed/options"); !strings.Contains(body(t, r), `name="pkcs12_iterations" value="300000" min="2048" max="10000000"`) {
+	for key, v := range map[string]url.Values{
+		"default_hash": {"value": {"sha384"}}, "mandatory_dn": {"value": {"O"}}, "explicit_dn": {"value": {"C,O,CN"}},
+		"serial_len": {"value": {"128"}}, "cert_expiry": {"value": {"30"}, "unit": {"D"}}, "pkcs12_iterations": {"value": {"300000"}},
+		"backup_keep": {"value": {"5"}}, "crl_days_sub": {"value": {"7"}}, "expert": {"value": {"yes"}},
+	} {
+		if loc := set(key, v); !strings.Contains(loc, "notice=saved&key="+key) {
+			t.Fatalf("option %s: %s", key, loc)
+		}
+	}
+	page := func(path string) string { r, _ := c.Get(ts.URL + path); return html.UnescapeString(body(t, r)) }
+	if b := page("/db/ed/options?notice=saved&key=pkcs12_iterations"); !strings.Contains(b, `name="value" value="300000" min="2048" max="10000000"`) ||
+		!strings.Contains(b, "“PKCS#12 iterations” was changed.") || !strings.Contains(b, `<td class="col-value">30 days`) {
 		t.Fatal("pkcs12_iterations not shown")
 	}
+	// The table is sorted by name and searchable; ?edit= opens a dialog.
+	ob := page("/db/ed/options")
+	if i, j := strings.Index(ob, ">Backups to keep<"), strings.Index(ob, ">Subject string types<"); i < 0 || j < i ||
+		!strings.Contains(ob, ">Key derivation memory<") || !strings.Contains(ob, ">Default ECDSA key<") {
+		t.Fatal("options table: names or order")
+	}
+	if b := page("/db/ed/options?q=pkcs"); strings.Count(b, `class="clickrow"`) != 2 {
+		t.Fatalf("search pkcs: %d rows", strings.Count(b, `class="clickrow"`))
+	}
+	if b := page("/db/ed/options?edit=serial_len"); !strings.Contains(b, `id="opt-serial_len" aria-labelledby="opt-serial_len-h" open data-autoopen`) {
+		t.Fatal("?edit= does not open the dialog")
+	}
 	// default key types: only a family's variants, then used by the presets
-	opts.Set("default_key_rsa", "RSA:1024")
-	if loc := post("/db/ed/options", opts).Header.Get("Location"); !strings.Contains(loc, "key=default_key_rsa") {
+	if loc := set("default_key_rsa", url.Values{"value": {"RSA:1024"}}); !strings.Contains(loc, "edit=default_key_rsa&error=") {
 		t.Fatalf("RSA 1024 as default key: %s", loc)
 	}
-	opts.Set("default_key_rsa", "RSA:6144")
-	opts.Set("default_key_ec", "EC:P-521")
-	if loc := post("/db/ed/options", opts).Header.Get("Location"); !strings.Contains(loc, "notice=saved") {
+	set("default_key_rsa", url.Values{"value": {"RSA:6144"}})
+	if loc := set("default_key_ec", url.Values{"value": {"EC:P-521"}}); !strings.Contains(loc, "notice=saved") {
 		t.Fatalf("default keys: %s", loc)
 	}
-	if r, _ := c.Get(ts.URL + "/db/ed/options"); !strings.Contains(body(t, r), `<option value="EC:P-521" selected>ECDSA P-521</option>`) {
+	if b := page("/db/ed/options"); !strings.Contains(b, `<option value="EC:P-521" selected>ECDSA P-521</option>`) {
 		t.Fatal("default ECDSA key not shown")
 	}
 	if r, _ := c.Get(ts.URL + "/db/ed/create/tls-server"); !regexp.MustCompile(`value="EC:P-521" checked>\s*<span><strong>ECDSA P-521`).MatchString(body(t, r)) {
 		t.Fatal("the preset does not preselect the database's ECDSA key")
 	}
-	delete(opts, "default_key_rsa")
-	delete(opts, "default_key_ec")
 	r = post("/db/ed/new/cert", url.Values{"subj.0.key": {"CN"}, "subj.0.val": {"no org"}, "keymode": {"new"}, "newkey": {"EC:P-256"}, "signer": {rootID},
 		"hash": {"sha384"}, "notbefore": {"2026-01-01T00:00"}, "validn": {"1"}, "validunit": {"y"}})
 	if r.StatusCode != http.StatusUnprocessableEntity || !strings.Contains(body(t, r), "mandatory subject entry O") {
@@ -465,15 +478,47 @@ func TestEditorFlow(t *testing.T) {
 	if loc := post("/db/ed/methods/"+ids[0][1]+"/remove", url.Values{}).Header.Get("Location"); !strings.Contains(loc, "error=last") {
 		t.Fatalf("remove the last password: %s", loc)
 	}
-	if loc := post("/db/ed/methods/kdf", url.Values{"kdf_memory": {"100"}, "kdf_time": {"1"}}).Header.Get("Location"); !strings.Contains(loc, "error=kdf") {
+	if loc := set("kdf_memory", url.Values{"value": {"100"}}); !strings.Contains(loc, "error=options.error.invalid") {
 		t.Fatalf("unoffered memory cost: %s", loc)
 	}
-	if loc := post("/db/ed/methods/kdf", url.Values{"kdf_memory": {"64"}, "kdf_time": {"1"}}).Header.Get("Location"); !strings.Contains(loc, "notice=kdf") {
+	if loc := set("kdf_memory", url.Values{"value": {"64"}}); !strings.Contains(loc, "notice=saved") {
 		t.Fatalf("cost: %s", loc)
 	}
-	r, _ = c.Get(ts.URL + "/db/ed/methods")
-	if b := body(t, r); !strings.Contains(b, `<option value="64" selected>`) || !strings.Contains(b, "no backup code yet") {
-		t.Fatal("methods page after the changes")
+	if loc := set("kdf_time", url.Values{"value": {"1"}}); !strings.Contains(loc, "notice=saved") {
+		t.Fatalf("passes: %s", loc)
+	}
+	if b := page("/db/ed/options"); !strings.Contains(b, `<option value="64" selected>`) {
+		t.Fatal("key derivation memory not shown")
+	}
+	if b := page("/db/ed/methods"); !strings.Contains(b, "No backup code yet.") {
+		t.Fatal("no backup code: not said")
+	}
+	// Create: the chooser and its forms.
+	if b := page("/db/ed/methods/new"); !strings.Contains(b, `href="/db/ed/methods/new/password"`) ||
+		!strings.Contains(b, `action="/db/ed/methods/backup-code"`) {
+		t.Fatal("unlock method chooser")
+	}
+	if loc := post("/db/ed/methods/password", url.Values{"label": {"x"}, "password": {"short"}, "password2": {"short"},
+		"back": {"/db/ed/methods/new/password"}}).Header.Get("Location"); loc != "/db/ed/methods/new/password?error=short" {
+		t.Fatalf("short password from the create page: %s", loc)
+	}
+	if r, _ := c.Get(ts.URL + "/db/ed/methods/new/nosuch"); r.StatusCode != http.StatusNotFound {
+		t.Fatalf("unknown kind: %d", r.StatusCode)
+	}
+	// An error in a method's dialog reopens it.
+	if loc := post("/db/ed/methods/"+ids[0][1]+"/rename", url.Values{"label": {""}, "back": {"/db/ed/methods"},
+		"dialog": {"method-" + ids[0][1]}}).Header.Get("Location"); loc != "/db/ed/methods?dialog=method-"+ids[0][1]+"&error=label" {
+		t.Fatalf("rename error: %s", loc)
+	}
+	mb := page("/db/ed/methods?dialog=method-" + ids[0][1] + "&error=label")
+	if !strings.Contains(mb, `id="dlg-method-`+ids[0][1]+`" aria-labelledby="dlg-method-`+ids[0][1]+`-h" open data-autoopen`) ||
+		!strings.Contains(mb, "Enter a name of at most") {
+		t.Fatal("rename dialog not reopened")
+	}
+	// The sidebar menu: unlock methods, dump, data key, close.
+	if !strings.Contains(mb, `data-open-dialog="dbdlg-dump"`) || !strings.Contains(mb, `data-open-dialog="dbdlg-rekey"`) ||
+		!strings.Contains(mb, `action="/db/ed/logout"`) || strings.Contains(mb, "nav-close") {
+		t.Fatal("database menu")
 	}
 	if r, _ := c.Get(ts.URL + "/db/ed/password"); r.StatusCode != http.StatusMovedPermanently {
 		t.Fatalf("old password page: %d", r.StatusCode)

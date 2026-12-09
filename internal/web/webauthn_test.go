@@ -327,16 +327,23 @@ func TestWebAuthnAndBackupCode(t *testing.T) {
 	// Without a fresh confirmation nothing changes; a password or a key
 	// confirms.
 	session.ConfirmFor = 0
-	t.Cleanup(func() { session.ConfirmFor = 5 * time.Minute })
+	t.Cleanup(func() { session.ConfirmFor = 2 * time.Minute })
 	form("/db/wa/login", url.Values{"password": {"password1"}})
-	if loc := form("/db/wa/methods/password", url.Values{"label": {"x"}, "password": {"password2"}, "password2": {"password2"}}).Header.Get("Location"); !strings.Contains(loc, "error=confirm") {
+	if loc := form("/db/wa/methods/password", url.Values{"label": {"x"}, "password": {"password2"}, "password2": {"password2"}}).Header.Get("Location"); !strings.Contains(loc, "reauth=1") {
 		t.Fatalf("change without confirmation: %s", loc)
 	}
-	r, _ = c.Get(ts.URL + "/db/wa/methods")
-	if p := body(t, r); !strings.Contains(p, "/db/wa/methods/confirm") || strings.Contains(p, "/remove") {
+	r, _ = c.Get(ts.URL + "/db/wa/methods?reauth=1")
+	if p := body(t, r); !strings.Contains(p, `id="reauth" aria-labelledby="reauth-h" open data-autoopen`) || !strings.Contains(p, `action="/db/wa/auth"`) ||
+		!strings.Contains(p, "data-reauth-key") {
 		t.Fatal("methods page without confirmation")
 	}
-	session.ConfirmFor = 5 * time.Minute
+	if r, _ := c.Get(ts.URL + "/db/wa/auth"); !strings.Contains(body(t, r), `"confirmed":false`) {
+		t.Fatal("auth status while unconfirmed")
+	}
+	session.ConfirmFor = 2 * time.Minute
+	if st, out, _ := postJSON(t, c, ts.URL+"/db/wa/auth", csrf, "application/x-www-form-urlencoded", []byte("password=wrong+password")); st != http.StatusUnauthorized || out["error"] == nil {
+		t.Fatalf("confirm with a wrong password (JS): %d %v", st, out)
+	}
 	if loc := form("/db/wa/methods/confirm", url.Values{"password": {"wrong password"}}).Header.Get("Location"); !strings.Contains(loc, "error=confirm_password") {
 		t.Fatalf("confirm with a wrong password: %s", loc)
 	}
@@ -375,7 +382,7 @@ func TestWebAuthnOff(t *testing.T) {
 	csrf := login(t, ts, c)
 	c.PostForm(ts.URL+"/", url.Values{"name": {"plain"}, "password": {"password1"}, "password2": {"password1"}, "csrf": {csrf}})
 	c.PostForm(ts.URL+"/db/plain/login", url.Values{"password": {"password1"}, "csrf": {csrf}})
-	r, _ := c.Get(ts.URL + "/db/plain/methods")
+	r, _ := c.Get(ts.URL + "/db/plain/methods/new/passkey")
 	if p := body(t, r); strings.Contains(p, `data-webauthn="register"`) || !strings.Contains(p, "general.webauthn.rp_id") {
 		t.Fatal("keys offered without rp_id")
 	}
@@ -384,3 +391,44 @@ func TestWebAuthnOff(t *testing.T) {
 		t.Fatalf("register without rp_id: %d", st)
 	}
 }
+
+// A setting changes only within 2 minutes of a login or confirmation;
+// outside of it the page asks to authenticate and the change waits.
+func TestOptionsReauth(t *testing.T) {
+	ts, _ := newTestServer(t)
+	c := client(t, ts)
+	csrf := login(t, ts, c)
+	c.PostForm(ts.URL+"/", url.Values{"name": {"ra"}, "password": {"password1"}, "password2": {"password1"}, "csrf": {csrf}})
+	session.ConfirmFor = 0
+	t.Cleanup(func() { session.ConfirmFor = 2 * time.Minute })
+	c.PostForm(ts.URL+"/db/ra/login", url.Values{"password": {"password1"}, "csrf": {csrf}})
+	set := func() string {
+		r, _ := c.PostForm(ts.URL+"/db/ra/options/expert", url.Values{"value": {"yes"}, "csrf": {csrf}})
+		return r.Header.Get("Location")
+	}
+	if loc := set(); loc != "/db/ra/options?edit=expert&reauth=1" {
+		t.Fatalf("change without confirmation: %s", loc)
+	}
+	r, _ := c.Get(ts.URL + "/db/ra/options?edit=expert&reauth=1")
+	if p := body(t, r); !strings.Contains(p, `id="reauth" aria-labelledby="reauth-h" open data-autoopen`) ||
+		!strings.Contains(p, `id="opt-expert" aria-labelledby="opt-expert-h" open data-autoopen`) || strings.Contains(p, "data-reauth-key") {
+		t.Fatal("the page does not ask to authenticate")
+	}
+	session.ConfirmFor = 2 * time.Minute
+	r, _ = c.PostForm(ts.URL+"/db/ra/auth", url.Values{"password": {"wrong password"}, "back": {"/db/ra/options"}, "csrf": {csrf}})
+	if loc := r.Header.Get("Location"); loc != "/db/ra/options?reauth=1&reauth_error=confirm_password" {
+		t.Fatalf("wrong password: %s", loc)
+	}
+	r, _ = c.Get(ts.URL + loc(r))
+	if p := body(t, r); !strings.Contains(p, "That password does not open this database.") {
+		t.Fatal("wrong password not reported")
+	}
+	if st, out, _ := postJSON(t, c, ts.URL+"/db/ra/auth", csrf, "application/x-www-form-urlencoded", []byte("password=password1")); st != http.StatusOK || out["confirmed"] != true {
+		t.Fatalf("confirm: %d %v", st, out)
+	}
+	if loc := set(); loc != "/db/ra/options?notice=saved&key=expert" {
+		t.Fatalf("change after confirmation: %s", loc)
+	}
+}
+
+func loc(r *http.Response) string { return r.Header.Get("Location") }

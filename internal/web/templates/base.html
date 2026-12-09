@@ -76,6 +76,7 @@
 {{define "foot"}}
 </main>
 {{if .CSRF}}</div>
+{{if .DB}}{{template "dbdialogs" .}}{{end}}
 {{with .Side}}{{range .Databases}}{{if and .Status.Openable (not (index $.Side.Open .Name))}}{{template "dbopen" (dict "DB" . "Side" $.Side "CSRF" $.CSRF)}}{{end}}{{end}}{{end}}
 {{end}}
 </body>
@@ -138,14 +139,84 @@
   <div class="dbhead">
     <a class="nav-back" href="/" title="{{T "nav.back"}}" aria-label="{{T "nav.back"}}">{{template "icon" "back"}}</a>
     <span class="dbtitle"{{if ne .DB.Label .DB.Name}} title="{{.DB.Name}}"{{end}}><strong>{{.DB.Label}}</strong>{{if ne .DB.Label .DB.Name}}<span>{{.DB.Name}}</span>{{end}}</span>
+    <details class="menu dbmenu">
+      <summary class="icon-button dbmenu-button" title="{{T "dbmenu.label"}}" aria-label="{{T "dbmenu.label"}}">{{template "icon" "more"}}</summary>
+      <div class="menu-panel dbmenu-panel">
+        <a class="menu-item" href="/db/{{$db}}/methods"{{if eq $cur "methods"}} aria-current="page"{{end}}>{{template "icon" "unlock"}}{{T "methods.title"}}</a>
+        <a class="menu-item" href="?dialog=dump" data-open-dialog="dbdlg-dump">{{template "icon" "download"}}{{T "dbmenu.dump"}}</a>
+        {{if not .DB.Background}}<a class="menu-item menu-danger" href="?dialog=rekey" data-open-dialog="dbdlg-rekey">{{template "icon" "refresh"}}{{T "methods.rekey.submit"}}</a>{{end}}
+        <hr class="menu-sep">
+        <form method="post" action="/db/{{$db}}/logout">
+          <input type="hidden" name="csrf" value="{{.CSRF}}">
+          <button type="submit" class="menu-item">{{template "icon" "lock"}}{{T "db.close"}}</button>
+        </form>
+      </div>
+    </details>
   </div>
   {{range tabs}}<a href="/db/{{$db}}/{{.}}"{{if eq . $cur}} aria-current="page"{{end}} title="{{T (print "tab." .)}}">{{template "icon" .}}<span class="nav-label">{{T (print "tab." .)}}</span></a>{{end}}
   {{range dbtabs}}<a href="/db/{{$db}}/{{.}}"{{if eq . $cur}} aria-current="page"{{end}} title="{{T (print "tab." .)}}">{{template "icon" .}}<span class="nav-label">{{T (print "tab." .)}}</span></a>{{end}}
-  <form method="post" action="/db/{{$db}}/logout">
-    <input type="hidden" name="csrf" value="{{.CSRF}}">
-    <button type="submit" class="nav-item nav-close" title="{{T "db.close"}}">{{template "icon" "lock"}}<span class="nav-label">{{T "db.close"}}</span></button>
-  </form>
 </nav>
+{{end}}
+
+{{/* dlg: a dialog of a page: ID (the element id), Open, Error (a message
+     key, shown when open), Icon, Title (a message key) or H (text), Sub
+     (a line of text under the title), Danger. End it with "dialogfoot". */}}
+{{define "dlg"}}
+<dialog class="dialog{{if .Wide}} dialog-wide{{end}}" id="{{.ID}}" aria-labelledby="{{.ID}}-h"{{if .Open}} open data-autoopen{{end}}>
+  <div class="dialog-box">
+    <span class="dialog-icon{{if .Danger}} dialog-icon-danger{{end}}" aria-hidden="true">{{template "icon" .Icon}}</span>
+    <div class="dialog-body">
+      <h2 id="{{.ID}}-h">{{if .H}}{{.H}}{{else}}{{T .Title}}{{end}}</h2>
+      {{if .Sub}}<p>{{.Sub}}</p>{{end}}
+    </div>
+    <form method="dialog" class="dialog-close"><button type="submit" class="icon-button" aria-label="{{T "dialog.close"}}" title="{{T "dialog.close"}}">{{template "icon" "close"}}</button></form>
+    <div class="dialog-content">
+      {{if and .Open .Error}}<p class="error" role="alert">{{T .Error}}</p>{{end}}
+{{end}}
+
+{{/* dbdialogs: the database menu's dialogs and the authentication
+     dialog that changes to the options and unlock methods ask for. */}}
+{{define "dbdialogs"}}{{$h := .DB}}{{$db := $h.Name}}{{$csrf := .CSRF}}
+{{template "dlg" (dict "ID" "reauth" "Open" $h.Reauth "Error" $h.ReauthError "Icon" "lock" "Title" "reauth.title" "Sub" (T "reauth.help"))}}
+      <p class="error" role="alert" data-reauth-error hidden></p>
+      <form method="post" action="/db/{{$db}}/auth" data-reauth data-db="{{$db}}">
+        <input type="hidden" name="csrf" value="{{$csrf}}">
+        <input type="hidden" name="back" value="{{$h.Here}}">
+        <label for="reauth-pw">{{T "methods.confirm.password"}}</label>
+        <input type="password" id="reauth-pw" name="password" autocomplete="current-password" required>
+        <div class="dialog-actions">
+          {{if $h.Keys}}<button type="button" class="secondary" data-webauthn="confirm" data-reauth-key data-db="{{$db}}" data-csrf="{{$csrf}}" hidden>{{T "reauth.key"}}</button>{{end}}
+          <button type="submit">{{T "methods.confirm.submit"}}</button>
+        </div>
+      </form>
+      <p class="error small" role="alert" data-webauthn-error data-cancelled="{{T "methods.error.cancelled"}}" data-failed="{{T "methods.error.webauthn"}}" hidden></p>
+{{template "dialogfoot"}}
+{{template "dlg" (dict "ID" "dbdlg-dump" "Open" (eq $h.Dialog "dump") "Error" $h.DialogError "Icon" "download" "Title" "dump.heading" "Sub" $h.Label)}}
+      <p class="muted small">{{T "dump.help"}}</p>
+      <form method="post" action="/db/{{$db}}/dump" data-dump-form>
+        <input type="hidden" name="csrf" value="{{$csrf}}">
+        <input type="hidden" name="back" value="{{$h.Here}}">
+        <input type="hidden" name="dialog" value="dump">
+        <label for="dump-pw">{{T "dump.password"}}</label>
+        <input type="password" id="dump-pw" name="password" autocomplete="new-password" required>
+        <label for="dump-pw2">{{T "dump.password2"}}</label>
+        <input type="password" id="dump-pw2" name="password2" autocomplete="new-password" required>
+        <div class="dialog-actions"><button type="submit" class="secondary" formmethod="dialog" formnovalidate>{{T "dialog.cancel"}}</button><button type="submit">{{T "dump.button"}}</button></div>
+      </form>
+{{template "dialogfoot"}}
+{{if not $h.Background}}
+{{template "dlg" (dict "ID" "dbdlg-rekey" "Open" (eq $h.Dialog "rekey") "Error" $h.DialogError "Icon" "refresh" "Title" "methods.rekey.heading" "Sub" $h.Label "Danger" true)}}
+      <p class="small">{{T "methods.rekey.help"}}</p>
+      <form method="post" action="/db/{{$db}}/methods/rekey" data-auth>
+        <input type="hidden" name="csrf" value="{{$csrf}}">
+        <input type="hidden" name="back" value="{{$h.Here}}">
+        <input type="hidden" name="dialog" value="rekey">
+        <label for="rekey-pw">{{T "methods.rekey.password"}}</label>
+        <input type="password" id="rekey-pw" name="password" autocomplete="current-password" required>
+        <div class="dialog-actions"><button type="submit" class="secondary" formmethod="dialog" formnovalidate>{{T "dialog.cancel"}}</button><button type="submit" class="danger">{{T "methods.rekey.submit"}}</button></div>
+      </form>
+{{template "dialogfoot"}}
+{{end}}
 {{end}}
 
 {{/* dbopen: the dialog that opens a database: its password, else a

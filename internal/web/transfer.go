@@ -393,7 +393,7 @@ func (s *Server) dump(w http.ResponseWriter, r *http.Request) {
 	defer clear(pw)
 	defer clear(pw2)
 	if len(pw) == 0 || string(pw) != string(pw2) {
-		http.Redirect(w, r, dbPath(ds.DBName)+"options?error=dump.error.password", http.StatusSeeOther)
+		s.backWith(w, r, "error=dump.error.password")
 		return
 	}
 	var buf bytes.Buffer
