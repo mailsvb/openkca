@@ -87,6 +87,7 @@ type Server struct {
 	log        *slog.Logger
 	mux        *http.ServeMux
 	est        *estserver.Handler // EST connectors, served without a session
+	stats      statsCache         // the dashboard's certificate statistics
 }
 
 // New builds the server.
@@ -153,6 +154,7 @@ func New(cfg Config) (*Server, error) {
 // Run sweeps idle sessions until ctx ends, then closes all databases. It
 // returns once every database is closed.
 func (s *Server) Run(ctx context.Context) {
+	go s.runStats(ctx)
 	t := time.NewTicker(time.Minute)
 	defer t.Stop()
 	for {
@@ -189,13 +191,23 @@ func (s *Server) routes() {
 	m.HandleFunc("POST /passkeys/register/abort", s.requireServer(s.passkeyRegisterAbort))
 	m.HandleFunc("POST /passkeys/{id}/delete", s.requireServer(s.passkeyDelete))
 	m.HandleFunc("GET /{$}", s.requireServer(s.databases))
-	m.HandleFunc("GET /oid", s.requireServer(s.oidPage))
+	m.HandleFunc("POST /stats/refresh", s.requireServer(s.statsRefresh))
+	m.HandleFunc("GET /new", s.requireServer(s.newDBPage))
+	m.HandleFunc("GET /new/{mode}", s.requireServer(s.newDBPage))
 	m.HandleFunc("POST /{$}", s.requireServer(s.createDB))
 	m.HandleFunc("POST /import", s.requireServer(s.importDB))
+	// The tools, outside a database and inside one (where the database
+	// stays in the sidebar: its session cookie is scoped to /db/{name}/).
+	m.HandleFunc("GET /oid", s.requireServer(s.oidPage))
 	m.HandleFunc("GET /dh", s.requireServer(s.dhPage))
 	m.HandleFunc("POST /dh", s.requireServer(s.dhStart))
 	m.HandleFunc("POST /dh/cancel", s.requireServer(s.dhCancel))
 	m.HandleFunc("GET /dh/download", s.requireServer(s.dhDownload))
+	m.HandleFunc("GET /db/{name}/oid", s.requireServer(s.requireDB(s.oidPage)))
+	m.HandleFunc("GET /db/{name}/dh", s.requireServer(s.requireDB(s.dhPage)))
+	m.HandleFunc("POST /db/{name}/dh", s.requireServer(s.requireDB(s.dhStart)))
+	m.HandleFunc("POST /db/{name}/dh/cancel", s.requireServer(s.requireDB(s.dhCancel)))
+	m.HandleFunc("GET /db/{name}/dh/download", s.requireServer(s.requireDB(s.dhDownload)))
 	m.HandleFunc("POST /db/{name}/login", s.requireServer(s.dbLogin))
 	m.HandleFunc("POST /db/{name}/logout", s.requireServer(s.requireDBSession(s.dbLogout)))
 	m.HandleFunc("GET /db/{name}/converting", s.requireServer(s.requireDBSession(s.convertingPage)))
@@ -594,14 +606,14 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) databases(w http.ResponseWriter, r *http.Request) {
 	side := s.sideNav(r)
-	p := &page{Title: "databases.title", Side: side, Data: map[string]any{
+	bgDBs, bgConns := s.backgroundCounts(r.Context())
+	p := &page{Title: "home.title", Side: side, Data: map[string]any{
 		"Count": len(side.Databases), "OpenCount": len(side.Open),
-		"MaxUploadMB": s.cfg.MaxUpload >> 20, "MinLen": store.MinPasswordLen,
-		"CRLAlerts": s.crlAlerts(),
+		"BackgroundCount": bgDBs, "ConnectorCount": bgConns,
+		"CRLAlerts": s.crlAlerts(), "Stats": s.stats.get(),
 	}}
 	q := r.URL.Query()
-	if e := q.Get("error"); strings.HasPrefix(e, "create.error.") || strings.HasPrefix(e, "import.error.") ||
-		(strings.HasPrefix(e, "dblogin.error.") && side.DialogError == "") {
+	if e := q.Get("error"); strings.HasPrefix(e, "dblogin.error.") && side.DialogError == "" {
 		p.Error = e
 	}
 	if n := q.Get("notice"); n == "created" || n == "imported" {

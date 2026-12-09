@@ -1,6 +1,6 @@
 {{template "head" .}}
 <h1>{{T "oid.heading"}}</h1>
-<form method="get" action="/oid" class="inline-fields">
+<form method="get" action="{{.Data.Base}}oid" class="inline-fields">
   <label class="sr-only" for="q">{{T "oid.query"}}</label>
   <input type="search" id="q" name="q" value="{{.Data.Q}}" placeholder="{{T "oid.query"}}" autofocus>
   <button type="submit">{{T "oid.search"}}</button>

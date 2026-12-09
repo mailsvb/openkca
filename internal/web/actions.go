@@ -290,5 +290,5 @@ func (s *Server) toTemplate(w http.ResponseWriter, r *http.Request) {
 func (s *Server) oidPage(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query().Get("q")
 	s.render(w, r, http.StatusOK, "oid", &page{Title: "oid.title", Data: map[string]any{"Q": q, "Results": pki.ResolveOID(q),
-		"Searched": q != ""}})
+		"Searched": q != "", "Base": toolBase(r)}})
 }

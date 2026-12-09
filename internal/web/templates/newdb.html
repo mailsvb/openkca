@@ -1,0 +1,45 @@
+{{template "head" .}}{{$mode := .Data.Mode}}
+<div class="page-head page-head-back">
+  <a class="back-button" href="{{if $mode}}/new{{else}}/{{end}}" title="{{T "newdb.back"}}" aria-label="{{T "newdb.back"}}">{{template "icon" "back"}}</a>
+  <h1>{{if eq $mode "create"}}{{T "newdb.create.title"}}{{else if eq $mode "import"}}{{T "newdb.import.title"}}{{else}}{{T "newdb.title"}}{{end}}</h1>
+</div>
+{{if eq $mode "create"}}
+<section class="panel narrow" aria-labelledby="create-h">
+  <h2 id="create-h" class="sr-only">{{T "create.heading"}}</h2>
+  <form method="post" action="/" class="stack">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <label for="new-name">{{T "create.name"}}</label>
+    <input type="text" id="new-name" name="name" required maxlength="64" pattern="[A-Za-z0-9_\-][A-Za-z0-9._\-]*" autocomplete="off" autofocus>
+    <span class="muted small">{{T "create.namehelp"}}</span>
+    <label for="new-pw">{{T "create.password"}}</label>
+    <input type="password" id="new-pw" name="password" autocomplete="new-password" required minlength="{{.Data.MinLen}}">
+    <label for="new-pw2">{{T "create.password2"}}</label>
+    <input type="password" id="new-pw2" name="password2" autocomplete="new-password" required minlength="{{.Data.MinLen}}">
+    <button type="submit">{{T "create.submit"}}</button>
+  </form>
+</section>
+{{else if eq $mode "import"}}
+<section class="panel narrow" aria-labelledby="import-h">
+  <h2 id="import-h" class="sr-only">{{T "import.heading"}}</h2>
+  <form class="stack" hx-post="/import" hx-encoding="multipart/form-data">
+    <label for="import-file">{{T "import.file"}}</label>
+    <input type="file" id="import-file" name="file" accept=".xdb,.okca" required>
+    <span class="muted small">{{T "import.help" .Data.MaxUploadMB}}</span>
+    <button type="submit">{{T "import.submit"}}</button>
+  </form>
+</section>
+{{else}}
+<div class="choice-grid">
+  <a class="choice-card" href="/new/create">
+    <span class="choice-icon" aria-hidden="true">{{template "icon" "plus-square"}}</span>
+    <span class="choice-title">{{T "newdb.create.title"}}</span>
+    <span class="choice-text">{{T "newdb.create.help"}}</span>
+  </a>
+  <a class="choice-card" href="/new/import">
+    <span class="choice-icon" aria-hidden="true">{{template "icon" "upload-box"}}</span>
+    <span class="choice-title">{{T "newdb.import.title"}}</span>
+    <span class="choice-text">{{T "newdb.import.help"}}</span>
+  </a>
+</div>
+{{end}}
+{{template "foot" .}}

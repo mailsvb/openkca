@@ -55,9 +55,19 @@ func (d *dhJobs) get(owner string) *dhJob {
 	return j
 }
 
+// toolBase is where the tools are served for a request: "/" outside a
+// database, else the database's path, so that it stays in the sidebar.
+func toolBase(r *http.Request) string {
+	if name := r.PathValue("name"); name != "" {
+		return dbPath(name)
+	}
+	return "/"
+}
+
 func (s *Server) dhPage(w http.ResponseWriter, r *http.Request) {
 	j := s.dh.get(serverSession(r).ID)
-	p := &page{Title: "dh.title", Data: map[string]any{"Job": dhView(j), "Min": pki.DHMinBits, "Max": pki.DHMaxBits}}
+	p := &page{Title: "dh.title", Data: map[string]any{"Job": dhView(j), "Min": pki.DHMinBits, "Max": pki.DHMaxBits,
+		"Base": toolBase(r)}}
 	if r.URL.Query().Get("error") == "dh.error.bits" {
 		p.Error = "dh.error.bits"
 	}
@@ -95,7 +105,7 @@ func (s *Server) dhStart(w http.ResponseWriter, r *http.Request) {
 	owner := serverSession(r).ID
 	bits, err := strconv.Atoi(r.PostFormValue("bits"))
 	if err != nil || bits < pki.DHMinBits || bits > pki.DHMaxBits {
-		http.Redirect(w, r, "/dh?error=dh.error.bits", http.StatusSeeOther)
+		http.Redirect(w, r, toolBase(r)+"dh?error=dh.error.bits", http.StatusSeeOther)
 		return
 	}
 	s.dh.mu.Lock()
@@ -114,7 +124,7 @@ func (s *Server) dhStart(w http.ResponseWriter, r *http.Request) {
 		j.mu.Unlock()
 		cancel()
 	}()
-	http.Redirect(w, r, "/dh", http.StatusSeeOther)
+	http.Redirect(w, r, toolBase(r)+"dh", http.StatusSeeOther)
 }
 
 func (s *Server) dhCancel(w http.ResponseWriter, r *http.Request) {
@@ -125,7 +135,7 @@ func (s *Server) dhCancel(w http.ResponseWriter, r *http.Request) {
 		delete(s.dh.m, owner)
 	}
 	s.dh.mu.Unlock()
-	http.Redirect(w, r, "/dh", http.StatusSeeOther)
+	http.Redirect(w, r, toolBase(r)+"dh", http.StatusSeeOther)
 }
 
 func (s *Server) dhDownload(w http.ResponseWriter, r *http.Request) {

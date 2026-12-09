@@ -16,6 +16,16 @@
     <span class="num">{{.Data.OpenCount}}</span>
     <span class="label">{{T "home.stat.open"}}</span>
   </div>
+  <div class="stat">
+    <span class="stat-icon" aria-hidden="true">{{template "icon" "background"}}</span>
+    <span class="num">{{.Data.BackgroundCount}}</span>
+    <span class="label">{{T "home.stat.background"}}</span>
+  </div>
+  <div class="stat">
+    <span class="stat-icon" aria-hidden="true">{{template "icon" "connectors"}}</span>
+    <span class="num">{{.Data.ConnectorCount}}</span>
+    <span class="label">{{T "home.stat.connectors"}}</span>
+  </div>
   <div class="stat{{if .Data.CRLAlerts}} alert{{end}}">
     <span class="stat-icon" aria-hidden="true">{{template "icon" "crls"}}</span>
     <span class="num">{{len .Data.CRLAlerts}}</span>
@@ -25,30 +35,48 @@
 {{range .Data.CRLAlerts}}
 <p class="{{if .Expired}}error{{else}}warn{{end}}">{{if .Expired}}{{T "crlalert.expired" .Issuer .DBLabel (time .NextUpdate)}}{{else}}{{T "crlalert.expiring" .Issuer .DBLabel (time .NextUpdate)}}{{end}}</p>
 {{end}}
-{{if not .Data.Count}}<p class="notice">{{T "databases.empty"}}</p>{{end}}
-<div class="grid2">
-<section class="panel" id="create" aria-labelledby="create-h">
-  <h2 id="create-h">{{T "create.heading"}}</h2>
-  <form method="post" action="/" class="stack">
-    <input type="hidden" name="csrf" value="{{.CSRF}}">
-    <label for="new-name">{{T "create.name"}}</label>
-    <input type="text" id="new-name" name="name" required maxlength="64" pattern="[A-Za-z0-9_\-][A-Za-z0-9._\-]*" autocomplete="off">
-    <span class="muted small">{{T "create.namehelp"}}</span>
-    <label for="new-pw">{{T "create.password"}}</label>
-    <input type="password" id="new-pw" name="password" autocomplete="new-password" required minlength="{{.Data.MinLen}}">
-    <label for="new-pw2">{{T "create.password2"}}</label>
-    <input type="password" id="new-pw2" name="password2" autocomplete="new-password" required minlength="{{.Data.MinLen}}">
-    <button type="submit">{{T "create.submit"}}</button>
-  </form>
-</section>
-<section class="panel" aria-labelledby="import-h">
-  <h2 id="import-h">{{T "import.heading"}}</h2>
-  <form class="stack" hx-post="/import" hx-encoding="multipart/form-data">
-    <label for="import-file">{{T "import.file"}}</label>
-    <input type="file" id="import-file" name="file" accept=".xdb,.okca" required>
-    <span class="muted small">{{T "import.help" .Data.MaxUploadMB}}</span>
-    <button type="submit">{{T "import.submit"}}</button>
-  </form>
-</section>
-</div>
+{{if not .Data.Count}}<p class="notice">{{T "databases.empty"}} <a href="/new">{{T "home.create"}}</a></p>{{end}}
+{{template "certstats" .}}
 {{template "foot" .}}
+
+{{/* certstats: the certificates of every database in the data folder, by
+     status and by key type. htmx swaps it after a refresh. */}}
+{{define "certstats"}}{{$st := .Data.Stats}}
+<section class="panel certstats" id="certstats" aria-labelledby="certstats-h">
+  <div class="panel-head">
+    <div>
+      <h2 id="certstats-h">{{T "stats.heading"}}</h2>
+      <p class="muted small">{{if $st}}{{T "stats.summary" $st.Total $st.Databases}} · {{T "stats.updated" (time $st.Updated)}}{{else}}{{T "stats.pending"}}{{end}}</p>
+    </div>
+    <form method="post" action="/stats/refresh" hx-post="/stats/refresh" hx-target="#certstats" hx-swap="outerHTML" hx-disabled-elt="find button">
+      <input type="hidden" name="csrf" value="{{.CSRF}}">
+      <button type="submit" class="icon-button refresh" title="{{T "stats.refresh"}}" aria-label="{{T "stats.refresh"}}">{{template "icon" "refresh"}}</button>
+    </form>
+  </div>
+  {{if and $st $st.Total}}
+  <div class="pies">
+    {{template "pie" (dict "Title" "stats.status" "Slices" $st.Status "Total" $st.Total)}}
+    {{template "pie" (dict "Title" "stats.keytypes" "Slices" $st.KeyTypes "Total" $st.Total)}}
+  </div>
+  {{else if $st}}<p class="muted">{{T "stats.empty"}}</p>{{end}}
+  {{if and $st $st.Skipped}}<p class="muted small">{{T "stats.skipped" (join $st.Skipped ", ")}}</p>{{end}}
+</section>
+{{end}}
+
+{{/* pie: a donut chart with its legend (the legend is the table view:
+     every slice with its count and share). */}}
+{{define "pie"}}
+<figure class="pie">
+  <figcaption>{{T .Title}}</figcaption>
+  <div class="pie-body">
+    <svg class="donut" viewBox="0 0 42 42" width="148" height="148" role="img" aria-label="{{T .Title}}">
+      <circle class="donut-track" cx="21" cy="21" r="15.9155" fill="none" stroke-width="5.5"/>
+      {{range .Slices}}<circle class="donut-slice pie-{{.Key}}" cx="21" cy="21" r="15.9155" fill="none" stroke-width="5.5" pathLength="100" stroke-dasharray="{{.Dash}}" stroke-dashoffset="{{.Offset}}"><title>{{if .Raw}}{{.Label}}{{else}}{{T .Label}}{{end}}: {{.N}} ({{.Pct}})</title></circle>{{end}}
+      <text class="donut-total" x="21" y="21.6" text-anchor="middle" dominant-baseline="middle">{{.Total}}</text>
+    </svg>
+    <ul class="legend">
+      {{range .Slices}}<li><span class="swatch pie-{{.Key}}" aria-hidden="true"></span><span class="legend-label">{{if .Raw}}{{.Label}}{{else}}{{T .Label}}{{end}}</span><span class="legend-n">{{.N}}</span><span class="legend-pct muted">{{.Pct}}</span></li>{{end}}
+    </ul>
+  </div>
+</figure>
+{{end}}

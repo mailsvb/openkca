@@ -27,8 +27,9 @@
   {{if .DB}}{{template "nav_db" .}}{{else}}{{template "nav_databases" .}}{{end}}
   <nav class="nav-tools" aria-label="{{T "nav.tools"}}">
     <div class="nav-section"><span>{{T "nav.tools"}}</span></div>
-    <a href="/oid"{{if eq .Title "oid.title"}} aria-current="page"{{end}}>{{template "icon" "search"}}<span class="nav-label">{{T "oid.title"}}</span></a>
-    <a href="/dh"{{if eq .Title "dh.title"}} aria-current="page"{{end}}>{{template "icon" "dh"}}<span class="nav-label">{{T "dh.title"}}</span></a>
+    {{$tb := "/"}}{{if .DB}}{{$tb = print "/db/" .DB.Name "/"}}{{end}}
+    <a href="{{$tb}}oid"{{if eq .Title "oid.title"}} aria-current="page"{{end}}>{{template "icon" "search"}}<span class="nav-label">{{T "oid.title"}}</span></a>
+    <a href="{{$tb}}dh"{{if eq .Title "dh.title"}} aria-current="page"{{end}}>{{template "icon" "dh"}}<span class="nav-label">{{T "dh.title"}}</span></a>
   </nav>
   <div class="sidebar-foot">
     <button type="button" class="sidebar-collapse" data-sidebar-collapse aria-controls="sidebar" aria-expanded="true" aria-label="{{T "nav.collapse"}}" data-label-collapse="{{T "nav.collapse"}}" data-label-expand="{{T "nav.expand"}}">{{template "icon" "sidebar"}}</button>
@@ -87,7 +88,7 @@
      others are listed, dimmed, with the reason as a tooltip. */}}
 {{define "nav_databases"}}
 <nav class="nav-main" aria-label="{{T "nav.databases"}}">
-  <div class="nav-section"><span>{{T "nav.databases"}}</span><a class="nav-add" href="/#create" title="{{T "create.heading"}}" aria-label="{{T "create.heading"}}">{{template "icon" "plus"}}</a></div>
+  <div class="nav-section"><span>{{T "nav.databases"}}</span><a class="nav-add" href="/new"{{if eq .Title "newdb.title"}} aria-current="page"{{end}} title="{{T "create.heading"}}" aria-label="{{T "create.heading"}}">{{template "icon" "plus"}}</a></div>
   {{with .Side}}{{$open := .Open}}
   {{range .Databases}}
     {{if index $open .Name}}

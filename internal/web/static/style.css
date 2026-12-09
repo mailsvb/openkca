@@ -312,6 +312,7 @@ body.app {
   color: var(--sidebar-fg);
 }
 .sidebar nav a.nav-add svg.icon { width: 17px; height: 17px; }
+.sidebar nav a.nav-add[aria-current="page"]::before { content: none; }
 /* A database already open in this session. */
 .nav-open-dot { width: 8px; height: 8px; border-radius: 50%; background: #5ee08f; box-shadow: 0 0 8px rgb(94 224 143 / .7); flex: none; }
 /* A database that cannot be opened (outdated, invalid, ...). */
@@ -507,6 +508,71 @@ main { padding: 1.6rem 1.75rem 3rem; width: 100%; max-width: 1680px; }
 .stat .num { font-size: 2.05rem; font-weight: 750; line-height: 1.1; color: var(--heading); font-variant-numeric: tabular-nums; letter-spacing: -.02em; padding-right: 3rem; }
 .stat .label { color: var(--muted); }
 .stat.alert .num { color: var(--bad); }
+
+/* Start page: certificate charts. Slice colours: status steps for the
+   certificate states, a fixed categorical order for the key types (a key
+   type keeps its colour), grey for the rest; each theme has its own steps. */
+:root {
+  --pie-valid: #0aac23; --pie-expiring: #fbb315; --pie-expired: #dc3c3d; --pie-revoked: #8a96a8;
+  --pie-c1: #257de0; --pie-c2: #f47230; --pie-c3: #00b894; --pie-c4: #f2a600;
+  --pie-c5: #ee7fac; --pie-c6: #008a17; --pie-c7: #6a4ce2; --pie-c8: #ec4647; --pie-other: #9aa5b5;
+}
+:root[data-theme="dark"] {
+  --pie-revoked: #7b8aa6;
+  --pie-c1: #338ced; --pie-c2: #e76624; --pie-c3: #00a888; --pie-c4: #d28e05;
+  --pie-c5: #e24d8b; --pie-c6: #0aac23; --pie-c7: #9887ef; --pie-c8: #eb6263; --pie-other: #5f6f8c;
+}
+.pie-valid { --c: var(--pie-valid); } .pie-expiring { --c: var(--pie-expiring); }
+.pie-expired { --c: var(--pie-expired); } .pie-revoked { --c: var(--pie-revoked); }
+.pie-c1 { --c: var(--pie-c1); } .pie-c2 { --c: var(--pie-c2); } .pie-c3 { --c: var(--pie-c3); }
+.pie-c4 { --c: var(--pie-c4); } .pie-c5 { --c: var(--pie-c5); } .pie-c6 { --c: var(--pie-c6); }
+.pie-c7 { --c: var(--pie-c7); } .pie-c8 { --c: var(--pie-c8); } .pie-other { --c: var(--pie-other); }
+.panel-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 1rem; margin-bottom: .6rem; }
+.panel-head h2 { margin: 0; }
+.panel-head p { margin: .2rem 0 0; }
+.certstats .refresh { flex: none; }
+.certstats .refresh:disabled svg { animation: spin 1s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.pies { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 1.25rem 2rem; }
+.pie { margin: 0; min-width: 0; }
+.pie figcaption { font-weight: 650; color: var(--heading); margin-bottom: .6rem; }
+.pie-body { display: flex; align-items: center; gap: 1.5rem; flex-wrap: wrap; }
+.donut { flex: none; transform: rotate(0); }
+.donut-track { stroke: var(--surface-2); }
+.donut-slice { stroke: var(--c); transition: stroke-width var(--dur) var(--ease); }
+.donut-slice:hover { stroke-width: 7; }
+.donut-total { font-size: 7.5px; font-weight: 750; fill: var(--heading); font-variant-numeric: tabular-nums; }
+.legend { list-style: none; margin: 0; padding: 0; display: grid; gap: .35rem; flex: 1 1 180px; max-width: 300px; min-width: 0; }
+.legend li { display: grid; grid-template-columns: 12px 1fr auto 3.2em; align-items: center; gap: .55rem; }
+.legend .swatch { width: 12px; height: 12px; border-radius: 4px; background: var(--c); }
+.legend-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.legend-n { font-weight: 650; font-variant-numeric: tabular-nums; text-align: right; }
+.legend-pct { font-variant-numeric: tabular-nums; text-align: right; font-size: .85rem; }
+
+/* New database: back button, choice cards. */
+.page-head-back { justify-content: flex-start; }
+.back-button {
+  display: inline-flex; align-items: center; justify-content: center; flex: none;
+  width: 40px; height: 40px; border-radius: 10px;
+  border: 1px solid var(--border-strong); background: var(--surface); color: var(--text);
+}
+.back-button:hover { border-color: var(--accent); color: var(--accent); }
+.choice-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: 1.25rem; max-width: 1000px; margin: 2rem auto 0; }
+.choice-card {
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .55rem;
+  min-height: 15rem; padding: 2rem 1.5rem; text-align: center;
+  background: var(--surface); border: 1px solid var(--border); border-radius: 16px; box-shadow: var(--elev-1);
+  color: var(--text);
+  transition: border-color var(--dur) var(--ease), box-shadow var(--dur) var(--ease), transform var(--dur) var(--ease);
+}
+.choice-card:hover { border-color: color-mix(in srgb, var(--accent) 60%, var(--border)); box-shadow: var(--elev-2); }
+.choice-card:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+@media (prefers-reduced-motion: no-preference) { .choice-card:hover { transform: translateY(-2px); } }
+.choice-icon { color: var(--accent); margin-bottom: .6rem; }
+.choice-icon svg.icon { width: 52px; height: 52px; stroke-width: 1.6; }
+.choice-title { font-size: 1.3rem; font-weight: 700; color: var(--heading); }
+.choice-text { color: var(--muted); }
+.panel.narrow { max-width: 520px; }
 
 /* ---------- sign-in page ----------
    Dark Blue to deep navy with soft glows and a faint grid; the card is

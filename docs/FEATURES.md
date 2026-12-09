@@ -13,8 +13,17 @@
 
 - Lists every OpenKCA database (`.okca`) and every XCA database waiting to be
   imported (`.xdb`) in the data folder; create new databases and upload
-  existing ones (either kind) from the start page. Several databases can
-  be open at the same time, each with its own unlock methods.
+  existing ones (either kind) on the New database screen (the `+` next to
+  the database list). Several databases can be open at the same time, each
+  with its own unlock methods.
+- The dashboard counts the databases, those open in this browser and in
+  the background, the connectors serving requests from background
+  databases and the CRL alerts. It charts the certificates of every
+  current OpenKCA database in the data folder by status (valid, expiring
+  soon by the database's warning setting, expired, revoked) and by key
+  type, read without a password (certificates are not encrypted); XCA
+  files and databases still to be upgraded are listed as not counted. The
+  charts are computed at start, every 15 minutes and on request.
 - Unlock methods: a database opens with any of its passwords (up to 5, at
   least 8 characters each), security keys such as a YubiKey and passkeys
   (up to 16 together, through WebAuthn with the PRF extension, when
@@ -249,6 +258,7 @@
 
 - Diffie-Hellman parameters (1024 to 4096 bit), generated in the background.
 - An OID resolver.
+- Opened from inside a database, the tools keep it in the sidebar.
 
 ## Database format
 

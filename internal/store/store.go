@@ -508,6 +508,48 @@ func (h *Handle) Snapshot(ctx context.Context) (*db.Snapshot, error) {
 	return snap, nil
 }
 
+// ErrNotCurrent means a database must be upgraded (opened) before it can
+// be read without opening it.
+var ErrNotCurrent = errors.New("database is not of the current schema")
+
+// ReadSnapshot reads a database's live objects for statistics, without a
+// password: certificates, requests and public keys are stored in the clear.
+// An open database is read through its handle; any other is read
+// read-only, without the lock, without migrating it and without writing
+// index or publish files. A database of an older schema is ErrNotCurrent.
+func (s *Store) ReadSnapshot(ctx context.Context, name string) (*db.Snapshot, error) {
+	info, err := s.Lookup(ctx, name)
+	if err != nil {
+		return nil, err
+	}
+	if info.Status != Supported || info.XCA {
+		return nil, fmt.Errorf("database %s is %s", name, info.Status)
+	}
+	s.mu.Lock()
+	h, ok := s.open[info.Path]
+	if ok {
+		h.refs++
+	}
+	s.mu.Unlock()
+	if ok {
+		defer h.Release()
+		return h.Snapshot(ctx)
+	}
+	sqlDB, err := sql.Open("sqlite", dsn(info.Path, true))
+	if err != nil {
+		return nil, err
+	}
+	defer sqlDB.Close()
+	schema, own, err := db.ReadSchema(ctx, sqlDB)
+	if err != nil {
+		return nil, err
+	}
+	if !own || schema != db.Schema {
+		return nil, ErrNotCurrent
+	}
+	return (&db.DB{SQL: sqlDB}).Load(ctx)
+}
+
 // CADir returns the folder of a CA of this database by its authority ID
 // (db.Authority.UUID): <data-dir>/ca/<database>/<authority ID>/. It
 // holds the CA's index files and is the place for any other file OpenKCA

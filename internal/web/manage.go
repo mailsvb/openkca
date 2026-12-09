@@ -6,19 +6,39 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/url"
+	"strings"
 
 	"github.com/mailsvb/openkca/internal/store"
 	"github.com/mailsvb/openkca/internal/vault"
 )
 
-func backTo(w http.ResponseWriter, r *http.Request, query string) {
-	target := "/?" + query
+// backTo sends the browser to path with the query, with HX-Redirect for
+// htmx requests.
+func backTo(w http.ResponseWriter, r *http.Request, path, query string) {
+	target := path + "?" + query
 	if isHTMX(r) {
 		w.Header().Set("HX-Redirect", target)
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
 	http.Redirect(w, r, target, http.StatusSeeOther)
+}
+
+// newDBPage is the "New database" screen: the choice between creating and
+// importing a database (/new), or the form of either (/new/create,
+// /new/import).
+func (s *Server) newDBPage(w http.ResponseWriter, r *http.Request) {
+	mode := r.PathValue("mode")
+	if mode != "" && mode != "create" && mode != "import" {
+		http.NotFound(w, r)
+		return
+	}
+	p := &page{Title: "newdb.title", Data: map[string]any{"Mode": mode,
+		"MaxUploadMB": s.cfg.MaxUpload >> 20, "MinLen": store.MinPasswordLen}}
+	if e := r.URL.Query().Get("error"); mode != "" && strings.HasPrefix(e, mode+".error.") {
+		p.Error = e
+	}
+	s.render(w, r, http.StatusOK, "newdb", p)
 }
 
 // createDB creates a new, empty database in the data folder.
@@ -29,23 +49,23 @@ func (s *Server) createDB(w http.ResponseWriter, r *http.Request) {
 	defer clear(pw)
 	defer clear(again)
 	if string(pw) != string(again) {
-		backTo(w, r, "error=create.error.mismatch")
+		backTo(w, r, "/new/create", "error=create.error.mismatch")
 		return
 	}
 	err := s.store.Create(r.Context(), name, pw, vault.Default)
 	switch {
 	case errors.Is(err, store.ErrShortPassword):
-		backTo(w, r, "error=create.error.short")
+		backTo(w, r, "/new/create", "error=create.error.short")
 	case errors.Is(err, store.ErrBadName):
-		backTo(w, r, "error=create.error.name")
+		backTo(w, r, "/new/create", "error=create.error.name")
 	case errors.Is(err, store.ErrExists):
-		backTo(w, r, "error=create.error.exists")
+		backTo(w, r, "/new/create", "error=create.error.exists")
 	case err != nil:
 		s.log.Error("create database failed", "name", name, "err", err)
-		backTo(w, r, "error=create.error.failed")
+		backTo(w, r, "/new/create", "error=create.error.failed")
 	default:
 		s.log.Info("database created", "db", name, "ip", clientIP(r))
-		backTo(w, r, "notice=created&name="+url.QueryEscape(name)+"&db="+url.QueryEscape(name))
+		backTo(w, r, "/", "notice=created&name="+url.QueryEscape(name)+"&db="+url.QueryEscape(name))
 	}
 }
 
@@ -55,14 +75,14 @@ func (s *Server) importDB(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, s.cfg.MaxUpload+1<<20) // room for the multipart framing
 	mr, err := r.MultipartReader()
 	if err != nil {
-		backTo(w, r, "error=import.error.nofile")
+		backTo(w, r, "/new/import", "error=import.error.nofile")
 		return
 	}
 	var part *multipart.Part
 	for {
 		part, err = mr.NextPart()
 		if err != nil {
-			backTo(w, r, "error=import.error.nofile")
+			backTo(w, r, "/new/import", "error=import.error.nofile")
 			return
 		}
 		if part.FormName() == "file" && part.FileName() != "" {
@@ -75,15 +95,15 @@ func (s *Server) importDB(w http.ResponseWriter, r *http.Request) {
 	var tooBig *http.MaxBytesError
 	switch {
 	case errors.Is(err, store.ErrTooLarge), errors.As(err, &tooBig):
-		backTo(w, r, "error=import.error.toolarge")
+		backTo(w, r, "/new/import", "error=import.error.toolarge")
 	case errors.As(err, &rej):
 		s.log.Warn("import refused", "file", part.FileName(), "status", rej.Status, "detail", rej.Detail)
-		backTo(w, r, "error=import.error."+string(rej.Status))
+		backTo(w, r, "/new/import", "error=import.error."+string(rej.Status))
 	case err != nil:
 		s.log.Error("import failed", "file", part.FileName(), "err", err)
-		backTo(w, r, "error=import.error.failed")
+		backTo(w, r, "/new/import", "error=import.error.failed")
 	default:
 		s.log.Info("database imported", "db", name, "file", part.FileName(), "ip", clientIP(r))
-		backTo(w, r, "notice=imported&name="+url.QueryEscape(name)+"&db="+url.QueryEscape(name))
+		backTo(w, r, "/", "notice=imported&name="+url.QueryEscape(name)+"&db="+url.QueryEscape(name))
 	}
 }
