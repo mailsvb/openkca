@@ -1,7 +1,6 @@
 {{template "head" .}}
 {{$q := .Data.Q}}{{$c := .Data.C}}{{$db := .DB.Name}}{{$id := $q.Profile.ID}}
-<p class="crumbs small"><a href="/db/{{$db}}/new">{{T "purpose.heading"}}</a> › {{T (print "profile." $id)}}</p>
-<h1>{{T (print "profile." $id ".heading")}}</h1>
+{{template "backhead" (dict "Back" .Data.Back "BackT" "nav.backto.create" "Title" (T (print "profile." $id ".heading")))}}
 <p class="muted">{{T "profile.intro"}}</p>
 <div class="quicklayout">
 <form method="post" action="/db/{{$db}}/create/{{$id}}" class="card quick" id="quick">

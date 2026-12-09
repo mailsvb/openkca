@@ -1,6 +1,6 @@
 {{template "head" .}}
 {{$f := .Data.F}}{{$c := .Data.C}}{{$db := .DB.Name}}{{$e := $f.Ext}}{{$sum := .Data.Sum}}{{$open := .Data.Expert}}
-<h1>{{T (print "editor.heading." $f.Kind)}}</h1>
+{{template "backhead" (dict "Back" .Data.Back "BackT" .Data.BackT "Title" (T (print "editor.heading." $f.Kind)))}}
 <form method="post" action="/db/{{$db}}/new/{{$f.Kind}}" class="editor" id="editor">
 <input type="hidden" name="csrf" value="{{.CSRF}}">
 <input type="hidden" name="source" value="{{$f.Source}}">

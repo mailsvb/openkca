@@ -3,9 +3,9 @@
 <div class="page-head page-head-back item-head">
   <a class="back-button" href="/db/{{$db}}/{{.Tab}}" aria-label="{{T (print "nav.backto." .Tab)}}" title="{{T (print "nav.backto." .Tab)}}">{{template "icon" "back"}}</a>
   <h1 title="{{$d.Item.Name}}">{{$d.Item.Name}}</h1>
-  {{if eq $d.Kind "key"}}{{template "keyactions" .}}{{end}}
+  {{if or (eq $d.Kind "key") (eq $d.Kind "cert")}}{{template "itemmenu" .}}{{end}}
 </div>
-{{if ne $d.Kind "key"}}
+{{if not (or (eq $d.Kind "key") (eq $d.Kind "cert"))}}
 <dl class="props">
   <dt>{{T "item.type"}}</dt><dd>{{T (print "kind." $d.Kind)}}</dd>
   <dt>{{T "item.source"}}</dt><dd>{{T $d.Source}}</dd>
@@ -17,21 +17,28 @@
 
 {{if eq $d.Kind "cert"}}{{$c := $d.CertInfo}}
 <section class="card">
-  <h2>{{T "cert.heading"}}</h2>
+  <h2>{{T "overview.heading"}}</h2>
   {{if $c.ParseError}}<p class="warn">{{T "item.parsefallback" $c.ParseError}}</p>{{end}}
   <dl class="props">
+    <dt>{{T "item.type"}}</dt><dd>{{T "kind.cert"}}{{if $d.Cert.CA}} · {{T "cert.type.ca"}}{{end}}</dd>
     <dt>{{T "cert.status"}}</dt><dd><span class="badge st-{{$d.Status.Status}}">{{T $d.Status.Status}}</span></dd>
     {{with $d.Status.Revoked}}
     <dt>{{T "cert.revokedon"}}</dt><dd>{{time .Date}}{{if not .InvalDate.IsZero}} · {{T "cert.invalidsince" (time .InvalDate)}}{{end}}</dd>
     {{end}}
+    <dt>{{T "item.source"}}</dt><dd>{{T $d.Source}}</dd>
+    <dt>{{T "item.date"}}</dt><dd>{{time $d.Item.Date}}</dd>
+    <dt>{{T "item.uuid"}}</dt><dd class="mono">{{$d.Item.UUID}}</dd>
+    {{if $d.Item.Comment}}<dt>{{T "item.comment"}}</dt><dd class="pre">{{$d.Item.Comment}}</dd>{{end}}
     <dt>{{T "cert.serial"}}</dt><dd class="mono">{{$c.Serial}}</dd>
     <dt>{{T "cert.issuer"}}</dt><dd>{{with index $d.Links "issuer"}}<a href="/db/{{$db}}/item/{{.ID}}">{{.Name}}</a> · {{end}}{{$c.IssuerText}}</dd>
     <dt>{{T "cert.notbefore"}}</dt><dd class="{{$d.Status.Before}}">{{time $c.NotBefore}}</dd>
     <dt>{{T "cert.notafter"}}</dt><dd class="{{$d.Status.After}}">{{if $c.NoExpiry}}{{T "cert.noexpiry"}}{{else}}{{time $c.NotAfter}}{{end}}</dd>
-    <dt>{{T "cert.ca"}}</dt><dd>{{if $d.Cert.CA}}{{T "val.yes"}}{{else}}{{T "val.no"}}{{end}}</dd>
     <dt>{{T "cert.sigalg"}}</dt><dd>{{$c.SigAlg}}</dd>
     <dt>{{T "cert.key"}}</dt><dd>{{with index $d.Links "key"}}<a href="/db/{{$db}}/item/{{.ID}}">{{.Name}}</a> · {{end}}{{template "pubkey" $c.PublicKey}}</dd>
     <dt>{{T "cert.version"}}</dt><dd>{{$c.Version}}</dd>
+    <dt>{{T "fp.sha256"}}</dt><dd class="mono small">{{$c.Fingerprints.SHA256}}</dd>
+    <dt>{{T "fp.sha1"}}</dt><dd class="mono small">{{$c.Fingerprints.SHA1}}</dd>
+    <dt>{{T "fp.md5"}}</dt><dd class="mono small">{{$c.Fingerprints.MD5}}</dd>
   </dl>
 </section>
 {{template "subject" $d.Subject}}
@@ -50,31 +57,11 @@
     {{if $d.CRLURLs}}<dt>{{T "ca.crlurls"}}</dt><dd class="mono small">{{range $d.CRLURLs}}<div>{{.}}</div>{{end}}</dd>
     <dt>{{T "ca.certurls"}}</dt><dd class="mono small">{{range $d.CertURLs}}<div>{{.}}</div>{{end}}</dd>{{end}}
   </dl>
-  <div class="actionbar">
-    {{if $d.KeyPrivate}}<form method="post" action="/db/{{$db}}/item/{{$d.Item.ID}}/crl/now" class="inline-fields">
-      <input type="hidden" name="csrf" value="{{$.CSRF}}">
-      {{if $d.KeyOwnPass}}<input type="password" name="keypass" autocomplete="off" required placeholder="{{T "editor.keypass"}}" aria-label="{{T "editor.keypass"}}">{{end}}
-      <button type="submit">{{T "ca.resign"}}</button>
-    </form>
-    <a class="button secondary" href="/db/{{$db}}/item/{{$d.Item.ID}}/crl">{{T "ca.gencrl"}}</a>{{end}}
-    <a class="button secondary" href="/db/{{$db}}/item/{{$d.Item.ID}}/revocations">{{T "ca.managerev"}}</a>
-  </div>
-  <details>
-    <summary>{{T "ca.edit"}}</summary>
-    <form method="post" action="/db/{{$db}}/item/{{$d.Item.ID}}/ca-properties" class="stack">
-      <input type="hidden" name="csrf" value="{{$.CSRF}}">
-      <label for="crldays">{{T "ca.crldays"}}</label><input type="number" id="crldays" name="crldays" value="{{$a.CRLDays}}" min="1" max="36500">
-      <label for="template">{{T "ca.template"}}</label>
-      <select id="template" name="template"><option value="0">{{T "ca.notemplate"}}</option>
-        {{range $d.Templates}}<option value="{{.ID}}"{{if eq .ID $a.TemplateID}} selected{{end}}>{{.Name}}</option>{{end}}</select>
-      <button type="submit">{{T "actions.save"}}</button>
-    </form>
-  </details>
-  {{if $d.Issued}}<h3>{{T "ca.issued"}}</h3><ul class="links">{{range $d.Issued}}<li><a href="/db/{{$db}}/item/{{.ID}}">{{.Name}}</a></li>{{end}}</ul>{{end}}
-  {{if $d.CRLs}}<h3>{{T "ca.crls"}}</h3><ul class="links">{{range $d.CRLs}}<li><a href="/db/{{$db}}/item/{{.ID}}">{{.Name}}</a></li>{{end}}</ul>{{end}}
 </section>
 {{end}}
-{{template "fingerprints" $c.Fingerprints}}
+{{if $d.IssuedRows}}{{template "usedtable" (dict "DB" $db "Heading" "ca.issued" "Rows" $d.IssuedRows)}}{{end}}
+{{if $d.CRLRows}}{{template "usedtable" (dict "DB" $db "Heading" "ca.crls" "Rows" $d.CRLRows)}}{{end}}
+{{template "itemdialogs" .}}
 {{end}}
 
 {{if eq $d.Kind "key"}}{{$k := $d.Key}}
@@ -92,19 +79,8 @@
     <dt>{{T "fp.sha1"}}</dt><dd class="mono small">{{$d.KeyInfo.SHA1}}</dd>
   </dl>
 </section>
-{{if $d.UsedBy}}
-<section class="card">
-  <h2>{{T "key.usedby"}}</h2>
-  <div class="tablewrap"><table class="list usedby">
-    <thead><tr><th>{{T "col.name"}}</th><th>{{T "item.type"}}</th><th>{{T "usedby.subject"}}</th><th>{{T "usedby.issuer"}}</th><th>{{T "usedby.expires"}}</th></tr></thead>
-    <tbody>{{range $d.UsedBy}}
-    <tr class="{{if .Status.Unusable}}unusable{{end}}"><td><a href="/db/{{$db}}/item/{{.ID}}">{{.Name}}</a></td><td>{{T (print "usedby.kind." .Kind)}}</td><td>{{.SubjectCN}}</td><td>{{.IssuerCN}}</td>
-      <td class="{{.Status.After}}">{{if eq .Kind "cert"}}{{if .NoExpiry}}{{T "cert.noexpiry"}}{{else}}{{time .NotAfter}}{{end}}{{if .Status.Revoked}} · {{T "status.revoked"}}{{end}}{{end}}</td></tr>
-    {{end}}</tbody>
-  </table></div>
-</section>
-{{end}}
-{{template "keydialogs" .}}
+{{if $d.UsedBy}}{{template "usedtable" (dict "DB" $db "Heading" "key.usedby" "Rows" $d.UsedBy)}}{{end}}
+{{template "itemdialogs" .}}
 {{end}}
 
 {{if eq $d.Kind "request"}}{{$r := $d.ReqInfo}}
@@ -159,35 +135,57 @@
 </section>
 {{template "subject" $d.Subject}}
 {{end}}
-{{if ne $d.Kind "key"}}{{template "actions" .}}{{end}}
+{{if not (or (eq $d.Kind "key") (eq $d.Kind "cert"))}}{{template "actions" .}}{{end}}
 {{if $d.History}}<section class="card">
   <h2>{{T "audit.history"}}</h2>
   {{template "auditrows" $d.History}}
 </section>{{end}}
 {{template "foot" .}}
 
-{{/* keyactions: a key's actions, as buttons right of its name. Those that
-     take input open a dialog (keydialogs); without JavaScript the link
-     opens the page with that dialog shown. */}}
-{{define "keyactions"}}{{$d := .Data.D}}{{$db := .DB.Name}}{{$id := $d.Item.ID}}{{$k := $d.Key}}
+{{/* itemmenu: the actions of a key or certificate, in the Options menu
+     right of its name. Those that take input open a dialog (itemdialogs);
+     without JavaScript the link opens the page with that dialog shown. */}}
+{{define "itemmenu"}}{{$d := .Data.D}}{{$db := .DB.Name}}{{$id := $d.Item.ID}}{{$k := $d.Key}}{{$csrf := .CSRF}}
 <details class="menu keymenu">
   <summary class="button secondary" title="{{T "actions.options"}}" aria-label="{{T "actions.options"}}">{{template "icon" "options"}}<span class="btn-label">{{T "actions.options"}}</span></summary>
   <div class="menu-panel">
     {{if $d.Export}}<a class="menu-item" href="?dialog=export" data-open-dialog="dlg-export">{{template "icon" "download"}}{{T "actions.export"}}</a>{{end}}
     <a class="menu-item" href="?dialog=rename" data-open-dialog="dlg-rename">{{template "icon" "templates"}}{{T "actions.rename.short"}}</a>
+    {{if eq $d.Kind "key"}}
     {{if and $k.HasPrivate (ne $k.Protection 3)}}<a class="menu-item" href="?dialog=password" data-open-dialog="dlg-password">{{template "icon" "lock"}}{{T "actions.password"}}</a>{{end}}
     {{if $k.HasPrivate}}<a class="menu-item" href="?dialog=check" data-open-dialog="dlg-check">{{template "icon" "check-circle"}}{{T "actions.check"}}</a>{{end}}
+    {{end}}
     {{if $d.SSH}}<a class="menu-item" href="/db/{{$db}}/item/{{$id}}/ssh">{{template "icon" "connectors"}}{{T "actions.sshkey"}}</a>{{end}}
     {{if $d.PGP}}<a class="menu-item" href="/db/{{$db}}/item/{{$id}}/pgp">{{template "icon" "keys"}}{{T "actions.pgpkey"}}</a>{{end}}
+    {{if eq $d.Kind "cert"}}
     <hr class="menu-sep">
+    <a class="menu-item" href="/db/{{$db}}/new/cert?similar={{$id}}">{{template "icon" "plus-square"}}{{T "actions.similar.cert"}}</a>
+    {{if $d.CanRenew}}<a class="menu-item" href="/db/{{$db}}/item/{{$id}}/renew">{{template "icon" "refresh"}}{{T "actions.renew"}}</a>{{end}}
+    {{if $d.KeyPrivate}}{{if $d.KeyOwnPass}}<a class="menu-item" href="?dialog=torequest" data-open-dialog="dlg-torequest">{{template "icon" "requests"}}{{T "actions.torequest"}}</a>
+    {{else}}<form method="post" action="/db/{{$db}}/item/{{$id}}/to-request"><input type="hidden" name="csrf" value="{{$csrf}}"><button type="submit" class="menu-item">{{template "icon" "requests"}}{{T "actions.torequest"}}</button></form>{{end}}{{end}}
+    {{if not $d.HasKey}}<form method="post" action="/db/{{$db}}/item/{{$id}}/extract-key"><input type="hidden" name="csrf" value="{{$csrf}}"><button type="submit" class="menu-item">{{template "icon" "keys"}}{{T "actions.extractkey"}}</button></form>{{end}}
+    <form method="post" action="/db/{{$db}}/item/{{$id}}/to-template"><input type="hidden" name="csrf" value="{{$csrf}}"><button type="submit" class="menu-item">{{template "icon" "templates"}}{{T "actions.totemplate"}}</button></form>
+    {{if and $d.Cert.CA $d.Cert.Authority}}
+    <hr class="menu-sep">
+    {{if $d.KeyPrivate}}<a class="menu-item" href="/db/{{$db}}/new?signer={{$id}}">{{template "icon" "certs"}}{{T "actions.issue"}}</a>
+    {{if $d.KeyOwnPass}}<a class="menu-item" href="?dialog=crlnow" data-open-dialog="dlg-crlnow">{{template "icon" "crls"}}{{T "ca.resign"}}</a>
+    {{else}}<form method="post" action="/db/{{$db}}/item/{{$id}}/crl/now"><input type="hidden" name="csrf" value="{{$csrf}}"><button type="submit" class="menu-item">{{template "icon" "crls"}}{{T "ca.resign"}}</button></form>{{end}}
+    <a class="menu-item" href="/db/{{$db}}/item/{{$id}}/crl">{{template "icon" "crls"}}{{T "ca.gencrl"}}</a>{{end}}
+    <a class="menu-item" href="/db/{{$db}}/item/{{$id}}/revocations">{{template "icon" "audit"}}{{T "ca.managerev"}}</a>
+    <a class="menu-item" href="?dialog=caprops" data-open-dialog="dlg-caprops">{{template "icon" "options"}}{{T "ca.edit"}}</a>
+    {{end}}
+    {{end}}
+    <hr class="menu-sep">
+    {{if and (eq $d.Kind "cert") $d.HasIssuer}}{{if $d.Status.Revoked}}<form method="post" action="/db/{{$db}}/item/{{$id}}/unrevoke"><input type="hidden" name="csrf" value="{{$csrf}}"><button type="submit" class="menu-item">{{template "icon" "refresh"}}{{T "actions.unrevoke"}}</button></form>
+    {{else}}<a class="menu-item danger" href="?dialog=revoke" data-open-dialog="dlg-revoke">{{template "icon" "alert-circle"}}{{T "actions.revoke"}}</a>{{end}}{{end}}
     <a class="menu-item danger" href="?dialog=delete" data-open-dialog="dlg-delete">{{template "icon" "trash"}}{{T "actions.delete.short"}}</a>
   </div>
 </details>
 {{end}}
 
-{{/* keydialogs: the dialogs of keyactions. ?dialog= renders one open,
+{{/* itemdialogs: the dialogs of itemmenu. ?dialog= renders one open,
      with the error of a failed attempt inside it. */}}
-{{define "keydialogs"}}{{$d := .Data.D}}{{$db := .DB.Name}}{{$csrf := .CSRF}}{{$id := $d.Item.ID}}{{$k := $d.Key}}
+{{define "itemdialogs"}}{{$d := .Data.D}}{{$db := .DB.Name}}{{$csrf := .CSRF}}{{$id := $d.Item.ID}}{{$k := $d.Key}}
 {{if $d.Export}}
 {{template "dialoghead" (dict "ID" "export" "D" $d "Icon" "upload-box" "Title" "export.heading" "Wide" true)}}
       {{template "exportform" (dict "F" $d.Export "DB" $db "CSRF" $csrf "P" "dlg-")}}
@@ -201,6 +199,7 @@
         <div class="dialog-actions"><button type="submit" class="secondary" formmethod="dialog" formnovalidate>{{T "dialog.cancel"}}</button><button type="submit">{{T "actions.save"}}</button></div>
       </form>
 {{template "dialogfoot"}}
+{{if eq $d.Kind "key"}}
 {{if and $k.HasPrivate (ne $k.Protection 3)}}
 {{template "dialoghead" (dict "ID" "password" "D" $d "Icon" "lock" "Title" "keypw.heading")}}
       <form method="post" action="/db/{{$db}}/item/{{$id}}/key-password">
@@ -227,6 +226,51 @@
         <div class="dialog-actions"><button type="submit">{{T "keycheck.submit"}}</button></div>
       </form>
 {{template "dialogfoot"}}
+{{end}}
+{{end}}
+{{if eq $d.Kind "cert"}}
+{{if and $d.KeyPrivate $d.KeyOwnPass}}
+{{template "dialoghead" (dict "ID" "torequest" "D" $d "Icon" "requests" "Title" "actions.torequest")}}
+      <form method="post" action="/db/{{$db}}/item/{{$id}}/to-request">
+        <input type="hidden" name="csrf" value="{{$csrf}}">
+        <label for="tr-pass">{{T "editor.keypass"}}</label><input type="password" id="tr-pass" name="keypass" autocomplete="off" required>
+        <div class="dialog-actions"><button type="submit" class="secondary" formmethod="dialog" formnovalidate>{{T "dialog.cancel"}}</button><button type="submit">{{T "actions.torequest"}}</button></div>
+      </form>
+{{template "dialogfoot"}}
+{{end}}
+{{if and $d.Cert.CA $d.Cert.Authority}}{{$a := $d.Cert.Authority}}
+{{if and $d.KeyPrivate $d.KeyOwnPass}}
+{{template "dialoghead" (dict "ID" "crlnow" "D" $d "Icon" "crls" "Title" "ca.resign")}}
+      <form method="post" action="/db/{{$db}}/item/{{$id}}/crl/now">
+        <input type="hidden" name="csrf" value="{{$csrf}}">
+        <label for="cn-pass">{{T "editor.keypass"}}</label><input type="password" id="cn-pass" name="keypass" autocomplete="off" required>
+        <div class="dialog-actions"><button type="submit" class="secondary" formmethod="dialog" formnovalidate>{{T "dialog.cancel"}}</button><button type="submit">{{T "ca.resign"}}</button></div>
+      </form>
+{{template "dialogfoot"}}
+{{end}}
+{{template "dialoghead" (dict "ID" "caprops" "D" $d "Icon" "options" "Title" "ca.edit")}}
+      <form method="post" action="/db/{{$db}}/item/{{$id}}/ca-properties">
+        <input type="hidden" name="csrf" value="{{$csrf}}">
+        <label for="crldays">{{T "ca.crldays"}}</label><input type="number" id="crldays" name="crldays" value="{{$a.CRLDays}}" min="1" max="36500">
+        <label for="template">{{T "ca.template"}}</label>
+        <select id="template" name="template"><option value="0">{{T "ca.notemplate"}}</option>
+          {{range $d.Templates}}<option value="{{.ID}}"{{if eq .ID $a.TemplateID}} selected{{end}}>{{.Name}}</option>{{end}}</select>
+        <div class="dialog-actions"><button type="submit" class="secondary" formmethod="dialog" formnovalidate>{{T "dialog.cancel"}}</button><button type="submit">{{T "actions.save"}}</button></div>
+      </form>
+{{template "dialogfoot"}}
+{{end}}
+{{if and $d.HasIssuer (not $d.Status.Revoked)}}
+{{template "dialoghead" (dict "ID" "revoke" "D" $d "Icon" "alert-circle" "Title" "actions.revoke" "Danger" true)}}
+      <form method="post" action="/db/{{$db}}/item/{{$id}}/revoke">
+        <input type="hidden" name="csrf" value="{{$csrf}}">
+        <label for="rv-reason">{{T "crl.reason"}}</label>
+        <select id="rv-reason" name="reason">{{range $d.Reasons}}<option value="{{.Code}}">{{T (print "reason." .Name)}}</option>{{end}}</select>
+        <label for="rv-inval">{{T "rev.invaldate"}}</label>
+        <input type="datetime-local" id="rv-inval" name="invaldate" value="{{$d.Now}}">
+        <div class="dialog-actions"><button type="submit" class="secondary" formmethod="dialog" formnovalidate>{{T "dialog.cancel"}}</button><button type="submit" class="danger">{{T "actions.revoke"}}</button></div>
+      </form>
+{{template "dialogfoot"}}
+{{end}}
 {{end}}
 {{template "dialoghead" (dict "ID" "delete" "D" $d "Icon" "trash" "Title" "actions.delete" "Danger" true)}}
       <form method="post" action="/db/{{$db}}/item/{{$id}}/delete">
@@ -335,6 +379,21 @@
       <button type="submit" class="danger">{{T "actions.delete"}}</button>
     </form>
   </details>
+</section>
+{{end}}
+
+{{/* usedtable: certificates, requests or CRLs tied to an item: DB,
+     Heading (a message key) and Rows ([]usedRow). */}}
+{{define "usedtable"}}{{$db := .DB}}
+<section class="card">
+  <h2>{{T .Heading}}</h2>
+  <div class="tablewrap"><table class="list usedby">
+    <thead><tr><th>{{T "col.name"}}</th><th>{{T "item.type"}}</th><th>{{T "usedby.subject"}}</th><th>{{T "usedby.issuer"}}</th><th>{{T "usedby.expires"}}</th></tr></thead>
+    <tbody>{{range .Rows}}
+    <tr class="{{if .Status.Unusable}}unusable{{end}}"><td><a href="/db/{{$db}}/item/{{.ID}}">{{.Name}}</a></td><td>{{T (print "usedby.kind." .Kind)}}</td><td>{{.SubjectCN}}</td><td>{{.IssuerCN}}</td>
+      <td class="{{.Status.After}}">{{if ne .Kind "request"}}{{if .NoExpiry}}{{T "cert.noexpiry"}}{{else}}{{time .NotAfter}}{{end}}{{if .Status.Revoked}} · {{T "status.revoked"}}{{end}}{{end}}</td></tr>
+    {{end}}</tbody>
+  </table></div>
 </section>
 {{end}}
 

@@ -121,7 +121,7 @@ func (s *Server) toRequest(w http.ResponseWriter, r *http.Request) {
 	rid, err := ds.Handle.CertToRequest(r.Context(), id, kr, keyPasswords(r, snap))
 	switch {
 	case errors.Is(err, store.ErrNeedKeyPassword):
-		s.toItem(w, r, id, "error=item.error.keypass")
+		s.toItem(w, r, id, "error=item.error.keypass&dialog=torequest")
 	case err != nil:
 		s.log.Warn("transform to request failed", "id", id, "err", err)
 		s.toItem(w, r, id, "error=item.error.torequest")

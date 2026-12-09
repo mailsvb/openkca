@@ -371,28 +371,28 @@ func (s *Server) list(w http.ResponseWriter, r *http.Request) {
 
 // detail is the data for an item page.
 type detail struct {
-	History  []db.AuditEntry
-	Item     db.Item
-	Kind     string
-	TypeKey  string
-	Source   string
-	Cert     *db.Cert
-	CertInfo *pki.CertInfo
-	Status   certStatus
-	Key      *db.Key
-	KeyInfo  pki.PublicKeyInfo
-	Request  *db.Request
-	ReqInfo  *pki.RequestInfo
-	CRL      *db.CRL
-	CRLInfo  *pki.CRLInfo
-	Template *tmpl.Template
-	TmplKeys []string
-	Subject  []pki.NameEntry
-	Links    map[string]*link
-	Issued   []link
-	UsedBy   []usedRow
-	CRLs     []link
-	Entries  []crlEntry
+	History    []db.AuditEntry
+	Item       db.Item
+	Kind       string
+	TypeKey    string
+	Source     string
+	Cert       *db.Cert
+	CertInfo   *pki.CertInfo
+	Status     certStatus
+	Key        *db.Key
+	KeyInfo    pki.PublicKeyInfo
+	Request    *db.Request
+	ReqInfo    *pki.RequestInfo
+	CRL        *db.CRL
+	CRLInfo    *pki.CRLInfo
+	Template   *tmpl.Template
+	TmplKeys   []string
+	Subject    []pki.NameEntry
+	Links      map[string]*link
+	UsedBy     []usedRow
+	IssuedRows []usedRow // a CA's issued certificates
+	CRLRows    []usedRow // a CA's revocation lists
+	Entries    []crlEntry
 	// action availability
 	SSH        bool     // a key SSH can use
 	PGP        bool     // a key with an OpenPGP certificate, or one that can get one
@@ -420,7 +420,7 @@ type detail struct {
 type usedRow struct {
 	ID        int64
 	Name      string
-	Kind      string // "cert" or "request"
+	Kind      string // "cert", "request" or "crl"
 	SubjectCN string
 	IssuerCN  string
 	NotAfter  time.Time
@@ -428,8 +428,49 @@ type usedRow struct {
 	Status    certStatus
 }
 
-// keyDialogs are the overlays of a key page that ?dialog= can open.
-var keyDialogs = []string{"export", "rename", "password", "check", "delete"}
+// itemDialogs are the overlays of a key or certificate page that ?dialog=
+// can open.
+var itemDialogs = map[string][]string{
+	"key":  {"export", "rename", "password", "check", "delete"},
+	"cert": {"export", "rename", "delete", "revoke", "torequest", "crlnow", "caprops"},
+}
+
+// hasDialog reports whether the page renders the dialog, so that an error
+// moved into it is not lost.
+func (d *detail) hasDialog(name string) bool {
+	ca := d.Cert != nil && d.Cert.CA && d.Cert.Authority != nil
+	switch name {
+	case "export":
+		return d.Export != nil
+	case "password", "check":
+		return d.Key != nil && d.Key.HasPrivate
+	case "torequest":
+		return d.KeyPrivate && d.KeyOwnPass
+	case "crlnow":
+		return ca && d.KeyPrivate && d.KeyOwnPass
+	case "caprops":
+		return ca
+	case "revoke":
+		return d.HasIssuer && d.Status.Revoked == nil
+	}
+	return true
+}
+
+// certRow describes a certificate for a table of related items.
+func certRow(c *db.Cert, ix *index, snap *db.Snapshot, now time.Time) usedRow {
+	u := usedRow{ID: c.ID, Name: ix.names[c.ID], Kind: "cert"}
+	if info := ix.info[c.ID]; info != nil {
+		u.SubjectCN, u.IssuerCN = cnOf(info.Subject), info.IssuerText
+		u.NotAfter, u.NoExpiry = info.NotAfter, info.NoExpiry
+		u.Status = statusOf(c, info, ix.revs, snap, now)
+		if c.IssuerID == c.ID {
+			u.IssuerCN = u.SubjectCN
+		} else if ii := ix.info[c.IssuerID]; ii != nil && cnOf(ii.Subject) != "" {
+			u.IssuerCN = cnOf(ii.Subject)
+		}
+	}
+	return u
+}
 
 // cnOf returns the last CN of a parsed name, or "".
 func cnOf(name []pki.NameEntry) string {
@@ -491,18 +532,7 @@ func (s *Server) item(w http.ResponseWriter, r *http.Request) {
 				if c.KeyID != id {
 					continue
 				}
-				u := usedRow{ID: c.ID, Name: ix.names[c.ID], Kind: "cert"}
-				if info := ix.info[c.ID]; info != nil {
-					u.SubjectCN, u.IssuerCN = cnOf(info.Subject), info.IssuerText
-					u.NotAfter, u.NoExpiry = info.NotAfter, info.NoExpiry
-					u.Status = statusOf(c, info, ix.revs, snap, now)
-					if c.IssuerID == c.ID {
-						u.IssuerCN = u.SubjectCN
-					} else if ii := ix.info[c.IssuerID]; ii != nil && cnOf(ii.Subject) != "" {
-						u.IssuerCN = cnOf(ii.Subject)
-					}
-				}
-				d.UsedBy = append(d.UsedBy, u)
+				d.UsedBy = append(d.UsedBy, certRow(c, ix, snap, now))
 			}
 			for _, rq := range snap.Requests {
 				if rq.KeyID == id {
@@ -538,13 +568,20 @@ func (s *Server) item(w http.ResponseWriter, r *http.Request) {
 					d.AutoCRL = "ca.autocrl.nobg"
 				}
 			}
+			now := time.Now()
 			for _, ch := range ix.children[c.ID] {
-				d.Issued = append(d.Issued, lk(ch.ID))
+				d.IssuedRows = append(d.IssuedRows, certRow(ch, ix, snap, now))
 			}
+			caCN := cnOf(d.CertInfo.Subject)
 			for _, crl := range snap.CRLs {
 				if crl.IssuerID == c.ID {
-					d.CRLs = append(d.CRLs, lk(crl.ID))
+					info := pki.DescribeCRL(crl.DER)
+					d.CRLRows = append(d.CRLRows, usedRow{ID: crl.ID, Name: ix.names[crl.ID], Kind: "crl",
+						IssuerCN: caCN, NotAfter: info.NextUpdate})
 				}
+			}
+			if f, ok := s.exportForm(r, snap, []int64{id}); ok {
+				d.Export = f
 			}
 		}
 	}
@@ -637,7 +674,7 @@ func (s *Server) item(w http.ResponseWriter, r *http.Request) {
 	if e := q.Get("error"); strings.HasPrefix(e, "item.error.") || strings.HasPrefix(e, "keypw.error.") || strings.HasPrefix(e, "ca.error.") {
 		p.Error = e
 	}
-	if dl := q.Get("dialog"); d.Kind == "key" && slices.Contains(keyDialogs, dl) {
+	if dl := q.Get("dialog"); slices.Contains(itemDialogs[d.Kind], dl) && d.hasDialog(dl) {
 		d.Dialog, d.DialogError, p.Error = dl, p.Error, ""
 	}
 	s.render(w, r, http.StatusOK, "item", p)

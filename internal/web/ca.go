@@ -50,12 +50,12 @@ func (s *Server) revokeCert(w http.ResponseWriter, r *http.Request) {
 	}
 	rv, err := parseRevocation(r)
 	if err != nil {
-		s.toItem(w, r, id, "error=ca.error.revoke")
+		s.toItem(w, r, id, "error=ca.error.revoke&dialog=revoke")
 		return
 	}
 	if err := dbSession(r).Handle.Revoke(r.Context(), id, rv); err != nil {
 		s.log.Warn("revoke failed", "id", id, "err", err)
-		s.toItem(w, r, id, "error=ca.error.revoke")
+		s.toItem(w, r, id, "error=ca.error.revoke&dialog=revoke")
 		return
 	}
 	s.log.Info("certificate revoked", "db", dbSession(r).DBName, "id", id, "reason", rv.Reason)
@@ -84,11 +84,11 @@ func (s *Server) caProperties(w http.ResponseWriter, r *http.Request) {
 	days, err1 := strconv.Atoi(r.PostFormValue("crldays"))
 	tmpl, err2 := strconv.ParseInt(r.PostFormValue("template"), 10, 64)
 	if err1 != nil || err2 != nil {
-		s.toItem(w, r, id, "error=ca.error.properties")
+		s.toItem(w, r, id, "error=ca.error.properties&dialog=caprops")
 		return
 	}
 	if err := dbSession(r).Handle.SetCAProperties(r.Context(), id, days, tmpl); err != nil {
-		s.toItem(w, r, id, "error=ca.error.properties")
+		s.toItem(w, r, id, "error=ca.error.properties&dialog=caprops")
 		return
 	}
 	s.toItem(w, r, id, "notice=saved")
@@ -244,7 +244,7 @@ func (s *Server) crlNow(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case errors.Is(err, store.ErrNeedKeyPassword), errors.Is(err, pki.ErrWrongPassword):
 		s.keyLimit.Fail(ds.ID)
-		s.toItem(w, r, ca.ID, "error=item.error.keypass")
+		s.toItem(w, r, ca.ID, "error=item.error.keypass&dialog=crlnow")
 		return
 	case err != nil:
 		s.log.Warn("CRL signing failed", "ca", ca.ID, "err", err)

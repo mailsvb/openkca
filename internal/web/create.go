@@ -76,9 +76,18 @@ func (s *Server) purposePage(w http.ResponseWriter, r *http.Request) {
 		}
 		templates = append(templates, purposeCard{Title: t.Name, Summary: t.Comment, Href: base + "new/cert?" + v.Encode()})
 	}
+	// Back leads to the CA or request the chooser was opened from, else to
+	// the certificates.
+	back, backT := base+"certs", "nav.backto.certs"
+	for _, k := range []string{"signer", "req"} {
+		if v := carry.Get(k); v != "" {
+			back, backT = base+"item/"+v, "nav.backtoitem"
+		}
+	}
+	manual := purposeCard{ID: "manual", Title: "purpose.manual", Help: "purpose.manual.help", Href: base + "new/cert" + query}
 	s.render(w, r, http.StatusOK, "purpose", &page{Title: "purpose.title", Tab: "certs", Data: map[string]any{
-		"CA": groups["ca"], "Cert": groups["cert"], "Keys": groups["keys"], "Templates": templates,
-		"Editor": base + "new/cert" + query, "Carry": len(carry) > 0}})
+		"CA": groups["ca"], "Cert": groups["cert"], "Templates": templates, "Manual": manual,
+		"Back": back, "BackT": backT, "Carry": len(carry) > 0}})
 }
 
 // quickForm is the short form of a profile.
@@ -460,6 +469,24 @@ func (q *quickForm) fromRequest(cn string, dns []string, ips []net.IP, emails []
 	}
 }
 
+// chooserBack is the Create certificate chooser, with the CA or request a
+// form was opened for, so that going back keeps it preselected.
+func chooserBack(r *http.Request, dbName string) string {
+	carry := url.Values{}
+	for _, k := range []string{"signer", "req"} {
+		if v := r.URL.Query().Get(k); v != "" {
+			if _, err := strconv.ParseInt(v, 10, 64); err == nil {
+				carry.Set(k, v)
+			}
+		}
+	}
+	back := dbPath(dbName) + "new"
+	if len(carry) > 0 {
+		back += "?" + carry.Encode()
+	}
+	return back
+}
+
 func (s *Server) renderQuick(w http.ResponseWriter, r *http.Request, status int, snap *db.Snapshot, q *quickForm, errKey string, errArgs ...any) {
 	ds := dbSession(r)
 	var vals []map[string]string
@@ -472,7 +499,7 @@ func (s *Server) renderQuick(w http.ResponseWriter, r *http.Request, status int,
 		"Picker": newKeyPicker("newkey", q.NewKey, ds.DBName, store.Expert(snap)),
 		"Hosts":  q.Profile.has(fieldHosts), "CN": q.Profile.has(fieldCN), "Email": q.Profile.has(fieldEmail),
 		"Org": q.Profile.has(fieldOrg), "SelfOnly": q.Profile.Issuer == "self", "CAOnly": q.Profile.Issuer == "ca",
-		"Published": s.published(), "BaseURLs": s.store.BaseURLs,
+		"Published": s.published(), "BaseURLs": s.store.BaseURLs, "Back": chooserBack(r, ds.DBName),
 	}}
 	if len(errArgs) > 0 {
 		pg.ErrorArg = fmt.Sprint(errArgs[0])

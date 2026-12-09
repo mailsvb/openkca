@@ -491,7 +491,12 @@ func (s *Server) renderEditor(w http.ResponseWriter, r *http.Request, status int
 	}
 	pr := s.printer(r)
 	expert := store.Expert(snap)
+	back, backT := chooserBack(r, dbSession(r).DBName), "nav.backto.create"
+	if tab != "certs" {
+		back, backT = dbPath(dbSession(r).DBName)+tab, "nav.backto."+tab
+	}
 	p := &page{Title: title, Tab: tab, Error: errKey, Data: map[string]any{
+		"Back": back, "BackT": backT,
 		"Published": s.published(), "BaseURLs": s.store.BaseURLs,
 		"F": f, "C": choices(snap), "Hashes": pki.HashChoices, "ExtraAttrs": extraAttrs,
 		"KU": pki.KeyUsageNames, "EKU": pki.EKUNames, "NS": pki.NSCertTypeNames,

@@ -133,10 +133,7 @@ func funcs(pr *i18n.Printer) template.FuncMap {
 		"tabs":   func() []string { return tabs },
 		"dbtabs": func() []string { return dbTabs },
 		"join":   strings.Join,
-		"depth": func(depth int) string {
-			return fmt.Sprintf("d%d", min(depth, 8))
-		},
-		"bit": func(v, i int) bool { return v&(1<<i) != 0 },
+		"bit":    func(v, i int) bool { return v&(1<<i) != 0 },
 		"has": func(list []string, v string) bool {
 			for _, x := range list {
 				if x == v {

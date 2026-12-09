@@ -47,11 +47,22 @@ func TestProfiles(t *testing.T) {
 	post("/db/p/login", url.Values{"password": {"password1"}})
 
 	page := get("/db/p/new")
-	for _, want := range []string{"/db/p/create/root-ca", "/db/p/create/tls-server", "/db/p/new/sshkey", "/db/p/new/pgpkey",
-		"ECDSA P-384 · 20 years · CA, pathlen 1", "ECDSA P-256 · 397 days · serverAuth"} {
+	for _, want := range []string{"/db/p/create/root-ca", "/db/p/create/tls-server",
+		"ECDSA P-384 · 20 years · CA, pathlen 1", "ECDSA P-256 · 397 days · serverAuth",
+		`class="back-button" href="/db/p/certs"`, "<h1>Create certificate</h1>", `<a class="purpose" href="/db/p/new/cert">`, "<strong>Manual</strong>"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("purpose page lacks %q", want)
 		}
+	}
+	if strings.Contains(page, "/db/p/new/sshkey") || strings.Contains(page, "Full editor") {
+		t.Error("the purpose page still offers keys for other tools or the full editor link")
+	}
+	if b := get("/db/p/create/root-ca"); !strings.Contains(b, `class="back-button" href="/db/p/new"`) ||
+		!strings.Contains(b, "<h1>Root CA</h1>") || strings.Contains(b, `class="crumbs`) {
+		t.Error("the root CA form has no back arrow to the chooser, or still shows the path")
+	}
+	if b := get("/db/p/new/cert"); !strings.Contains(b, `class="back-button" href="/db/p/new"`) || !strings.Contains(b, "<h1>Manual certificate</h1>") {
+		t.Error("the full editor has no back arrow to the chooser")
 	}
 
 	// the summary follows the form
@@ -133,6 +144,35 @@ func TestProfiles(t *testing.T) {
 	// CA and request pages lead to the purposes
 	if b := get("/db/p/new?signer=" + sub); strings.Contains(b, "create/root-ca") || !strings.Contains(b, "create/tls-server?signer="+sub) {
 		t.Error("issuing from a CA offers a root CA or loses the CA")
+	}
+	if b := get("/db/p/new?signer=" + sub); !strings.Contains(b, `class="back-button" href="/db/p/item/`+sub+`"`) {
+		t.Error("the chooser opened from a CA does not lead back to it")
+	}
+	if b := get("/db/p/create/tls-server?signer=" + sub); !strings.Contains(b, `href="/db/p/new?signer=`+sub+`"`) {
+		t.Error("the form opened for a CA does not lead back to the chooser for that CA")
+	}
+
+	// the certificate tree: one icon per row, names aligned
+	list := get("/db/p/certs")
+	if !strings.Contains(list, `data-toggle-children`) || !strings.Contains(list, `twisty twisty-none`) || strings.Contains(list, `tree d1`) {
+		t.Error("the certificate tree lacks its toggle or dash icons, or still indents")
+	}
+
+	// a CA's page: menu, overview and tables
+	ca := get("/db/p/item/" + sub)
+	for _, want := range []string{`<details class="menu keymenu">`, `data-open-dialog="dlg-rename"`, `data-open-dialog="dlg-delete"`,
+		`data-open-dialog="dlg-revoke"`, `data-open-dialog="dlg-caprops"`, `data-open-dialog="dlg-export"`, `/to-template"`,
+		`<h2>Overview</h2>`, `<dt>Serial number</dt>`, `<dt>MD5</dt>`, `id="dlg-revoke"`, `id="dlg-caprops"`} {
+		if !strings.Contains(ca, want) {
+			t.Errorf("CA page lacks %s", want)
+		}
+	}
+	if strings.Contains(ca, `<h2>Actions</h2>`) || strings.Contains(ca, `<h2>Fingerprints</h2>`) {
+		t.Error("the CA page still has the actions or fingerprints card")
+	}
+	r = post("/db/p/item/"+sub+"/revoke", url.Values{"reason": {"x"}})
+	if loc := r.Header.Get("Location"); !strings.Contains(loc, "dialog=revoke") {
+		t.Errorf("a failed revoke does not reopen its dialog: %q", loc)
 	}
 }
 
