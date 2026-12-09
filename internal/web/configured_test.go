@@ -70,8 +70,8 @@ func TestConfiguredDatabases(t *testing.T) {
 		t.Fatal("the header does not show the configured name")
 	}
 	r, _ = c.Get(ts.URL + "/db/lab/options")
-	if p := body(t, r); !strings.Contains(p, "/db/lab/methods") {
-		t.Fatal("options do not link to the unlock methods")
+	if p := body(t, r); !strings.Contains(p, `href="/db/lab/methods"`) {
+		t.Fatal("the database menu does not link to the unlock methods")
 	}
 	// The password the configuration file uses can be neither changed nor
 	// removed, and the data key not replaced.

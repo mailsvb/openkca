@@ -759,20 +759,6 @@ func (s *Server) checkKey(w http.ResponseWriter, r *http.Request) {
 	s.render(w, r, http.StatusOK, "item", p)
 }
 
-// optionRow is one entry of the options page.
-type optionRow struct {
-	Key, Label, Value, Kind string
-	Default                 bool
-	Choices                 []string
-	Labels                  map[string]string // message keys of choices shown translated
-	Plain                   map[string]string // labels of choices shown as they are
-	Units                   []string
-	Min, Max                int    // number: bounds
-	Num                     string // expiry: number part
-	Unit                    string // expiry: unit part
-}
-
-// hashLabels are the message keys of the hash choices.
 var hashLabels = func() map[string]string {
 	m := map[string]string{}
 	for _, h := range pki.HashChoices {
@@ -817,60 +803,6 @@ var optionRanges = map[string][2]int{
 	"backup_days":       {0, store.MaxBackupDays},
 	"crl_days_root":     {1, db.MaxCRLDays},
 	"crl_days_sub":      {1, db.MaxCRLDays},
-}
-
-func (s *Server) options(w http.ResponseWriter, r *http.Request) {
-	ds := dbSession(r)
-	snap, err := ds.Handle.Snapshot(r.Context())
-	if err != nil {
-		s.fail(w, r, err)
-		return
-	}
-	var rows []optionRow
-	for _, o := range optionKeys {
-		v, ok := snap.Settings[o.key]
-		if !ok {
-			v = o.def
-		}
-		row := optionRow{Key: o.key, Label: o.label, Value: v, Default: !ok, Kind: o.kind, Choices: o.choices}
-		if o.key == "default_hash" {
-			row.Labels = hashLabels
-		}
-		if rg, ok := optionRanges[o.key]; ok {
-			row.Min, row.Max = rg[0], rg[1]
-		}
-		if o.kind == "select" && !contains(row.Choices, v) {
-			row.Choices = append([]string{v}, row.Choices...)
-		}
-		if o.kind == "expiry" && v != "" {
-			row.Num, row.Unit = v[:len(v)-1], v[len(v)-1:]
-			for _, u := range o.units {
-				row.Units = append(row.Units, string(u))
-			}
-		}
-		rows = append(rows, row)
-	}
-	var keyRows []optionRow
-	for _, d := range keyDefaults {
-		_, set := snap.Settings[d.Option]
-		row := optionRow{Key: d.Option, Label: d.Group, Value: defaultKey(snap.Settings, d.Group), Default: !set,
-			Kind: "select", Plain: map[string]string{}}
-		for _, c := range groupChoices(d.Group) {
-			row.Choices = append(row.Choices, c.Value)
-			row.Plain[c.Value] = c.Label
-		}
-		keyRows = append(keyRows, row)
-	}
-	p := &page{Title: "options.title", Tab: "options", Data: map[string]any{"Options": rows, "KeyDefaults": keyRows, "Schema": snap.Schema}}
-	switch q := r.URL.Query(); {
-	case q.Get("notice") == "saved":
-		p.Notice = "options.saved"
-	case q.Get("error") == "options.error.value":
-		p.Error, p.ErrorArg = "options.error.value", q.Get("key")
-	case q.Get("error") == "dump.error.password":
-		p.Error = "dump.error.password"
-	}
-	s.render(w, r, http.StatusOK, "options", p)
 }
 
 // tabOf returns the list tab an item belongs to.

@@ -3,7 +3,6 @@ package web
 import (
 	"errors"
 	"net/http"
-	"slices"
 	"strconv"
 	"strings"
 
@@ -187,71 +186,6 @@ func (s *Server) keyPassword(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// saveOptions writes the shared XCA options.
-func (s *Server) saveOptions(w http.ResponseWriter, r *http.Request) {
-	ds := dbSession(r)
-	vals := map[string]string{}
-	for _, o := range optionKeys {
-		switch o.kind {
-		case "bool":
-			if r.PostFormValue(o.key) != "" {
-				vals[o.key] = "yes"
-			} else {
-				vals[o.key] = "no"
-			}
-		case "expiry":
-			n, err := strconv.Atoi(strings.TrimSpace(r.PostFormValue(o.key + ".n")))
-			unit := r.PostFormValue(o.key + ".u")
-			if err != nil || n < 0 || !strings.Contains(o.units, unit) || unit == "" {
-				s.redirectOptions(w, r, "error=options.error.value&key="+o.key)
-				return
-			}
-			vals[o.key] = strconv.Itoa(n) + unit
-		case "number":
-			v := strings.TrimSpace(r.PostFormValue(o.key))
-			n, err := strconv.Atoi(v)
-			if rg := optionRanges[o.key]; err != nil || n < rg[0] || n > rg[1] {
-				s.redirectOptions(w, r, "error=options.error.value&key="+o.key)
-				return
-			}
-			vals[o.key] = strconv.Itoa(n)
-		default:
-			v := strings.TrimSpace(r.PostFormValue(o.key))
-			if len(o.choices) > 0 && !contains(o.choices, v) {
-				s.redirectOptions(w, r, "error=options.error.value&key="+o.key)
-				return
-			}
-			if o.key == "mandatory_dn" || o.key == "explicit_dn" {
-				for _, a := range strings.Split(v, ",") {
-					if a = strings.TrimSpace(a); a != "" {
-						if _, err := pki.AttrOID(a); err != nil {
-							s.redirectOptions(w, r, "error=options.error.value&key="+o.key)
-							return
-						}
-					}
-				}
-			}
-			vals[o.key] = v
-		}
-	}
-	for _, d := range keyDefaults {
-		v := strings.TrimSpace(r.PostFormValue(d.Option))
-		if v == "" {
-			continue // not on the form: keep the database's choice
-		}
-		if !slices.ContainsFunc(groupChoices(d.Group), func(c keyChoice) bool { return c.Value == v }) {
-			s.redirectOptions(w, r, "error=options.error.value&key="+d.Option)
-			return
-		}
-		vals[d.Option] = v
-	}
-	if err := ds.Handle.SetSettings(r.Context(), vals); err != nil {
-		s.fail(w, r, err)
-		return
-	}
-	s.redirectOptions(w, r, "notice=saved")
-}
-
 // setExpert switches the expert fields on or off and returns to the page
 // the form names (a page of the same database).
 func (s *Server) setExpert(w http.ResponseWriter, r *http.Request) {
@@ -275,10 +209,6 @@ func backPath(back, db string) string {
 		return base
 	}
 	return back
-}
-
-func (s *Server) redirectOptions(w http.ResponseWriter, r *http.Request, q string) {
-	http.Redirect(w, r, dbPath(dbSession(r).DBName)+"options?"+q, http.StatusSeeOther)
 }
 
 func contains(list []string, v string) bool {

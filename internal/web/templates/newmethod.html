@@ -1,0 +1,70 @@
+{{template "head" .}}{{$db := .DB.Name}}{{$csrf := .CSRF}}{{$maxl := .Data.MaxLabel}}{{$min := .Data.MinLen}}
+{{if not .Data.Kind}}
+{{template "backhead" (dict "Back" (print "/db/" $db "/methods") "BackT" "methods.back" "Title" (T "methods.new.title"))}}
+<p class="muted">{{T "methods.new.intro"}}</p>
+<div class="purposegrid methodgrid">
+{{range .Data.Cards}}
+  {{if .Off}}
+  <div class="purpose purpose-off" aria-disabled="true" data-kind="{{.ID}}">
+    <span class="picon methodicon">{{template "icon" (methodIcon .ID)}}</span>
+    <span><strong>{{T .Title}}</strong><span class="muted small">{{T .Help}}</span><span class="warn small">{{.Off}}</span></span>
+  </div>
+  {{else if eq .ID "backup-code"}}
+  <form method="post" action="/db/{{$db}}/methods/backup-code" data-auth class="purpose-form">
+    <input type="hidden" name="csrf" value="{{$csrf}}">
+    <input type="hidden" name="back" value="/db/{{$db}}/methods/new">
+    <button type="submit" class="purpose" data-kind="{{.ID}}">
+      <span class="picon methodicon">{{template "icon" (methodIcon .ID)}}</span>
+      <span><strong>{{T .Title}}</strong><span class="muted small">{{T .Help}}</span></span>
+    </button>
+  </form>
+  {{else}}
+  <a class="purpose" href="{{.Href}}" data-kind="{{.ID}}">
+    <span class="picon methodicon">{{template "icon" (methodIcon .ID)}}</span>
+    <span><strong>{{T .Title}}</strong><span class="muted small">{{T .Help}}</span></span>
+  </a>
+  {{end}}
+{{end}}
+</div>
+{{else}}
+{{template "backhead" (dict "Back" (print "/db/" $db "/methods/new") "BackT" "methods.new.back" "Title" (T (print "methods.new." .Data.Kind)))}}
+<p class="muted">{{T (print "methods.new." .Data.Kind ".help")}}</p>
+{{if .Data.Error}}<p class="error" role="alert">{{T .Data.Error}}</p>{{end}}
+{{if .Data.Off}}
+<p class="warn">{{.Data.Off}}</p>
+{{else if eq .Data.Kind "password"}}
+<form method="post" action="/db/{{$db}}/methods/password" class="quick stack" data-auth>
+  <input type="hidden" name="csrf" value="{{$csrf}}">
+  <input type="hidden" name="back" value="/db/{{$db}}/methods/new/password">
+  <label for="addpw-label">{{T "methods.add.label"}}</label>
+  <input type="text" id="addpw-label" name="label" required maxlength="{{$maxl}}" autocomplete="off" autofocus>
+  <label for="addpw-pw">{{T "methods.addpw.password"}}</label>
+  <input type="password" id="addpw-pw" name="password" autocomplete="new-password" required minlength="{{$min}}">
+  <label for="addpw-pw2">{{T "methods.addpw.password2"}}</label>
+  <input type="password" id="addpw-pw2" name="password2" autocomplete="new-password" required minlength="{{$min}}">
+  <span class="muted small">{{T "methods.addpw.help" $min}}</span>
+  <div class="actions"><a class="button secondary" href="/db/{{$db}}/methods">{{T "dialog.cancel"}}</a><button type="submit">{{T "methods.addpw.submit"}}</button></div>
+</form>
+{{else if eq .Data.Kind "backup-code"}}
+<form method="post" action="/db/{{$db}}/methods/backup-code" class="quick stack" data-auth>
+  <input type="hidden" name="csrf" value="{{$csrf}}">
+  <input type="hidden" name="back" value="/db/{{$db}}/methods/new/backup-code">
+  <p class="muted small">{{T "methods.backup.help"}}</p>
+  <div class="actions"><a class="button secondary" href="/db/{{$db}}/methods">{{T "dialog.cancel"}}</a><button type="submit">{{T "methods.backup.generate"}}</button></div>
+</form>
+{{else}}
+<section class="quick">
+<p class="muted small">{{T "methods.addkey.help"}}</p>
+<form class="stack" data-webauthn="register" data-auth data-db="{{$db}}" data-csrf="{{$csrf}}">
+  <input type="hidden" name="type" value="{{if eq .Data.Kind "passkey"}}passkey{{else}}security_key{{end}}">
+  <label for="addkey-label">{{T "methods.add.label"}}</label>
+  <input type="text" id="addkey-label" name="label" required maxlength="{{$maxl}}" autocomplete="off" autofocus>
+  <div class="actions"><a class="button secondary" href="/db/{{$db}}/methods">{{T "dialog.cancel"}}</a><button type="submit">{{T "methods.addkey.submit"}}</button></div>
+  <p class="muted small" data-webauthn-status hidden>{{T "methods.addkey.touch"}}</p>
+  <p class="muted small" data-webauthn-unsupported hidden>{{T "methods.webauthn.browser"}}</p>
+</form>
+<p class="error" role="alert" data-webauthn-error data-cancelled="{{T "methods.error.cancelled"}}" data-failed="{{T "methods.error.webauthn"}}" hidden></p>
+</section>
+{{end}}
+{{end}}
+{{template "foot" .}}

@@ -4,8 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"slices"
-	"strconv"
-	"time"
+	"strings"
 
 	"github.com/mailsvb/openkca/internal/db"
 	"github.com/mailsvb/openkca/internal/store"
@@ -29,7 +28,8 @@ func (s *Server) methodsData(r *http.Request) (map[string]any, error) {
 	var rows []methodRow
 	var backup *methodRow
 	passwords, keys := 0, 0
-	// Passwords first, then keys and passkeys, each in the order used.
+	// Passwords first, then keys and passkeys, then the backup code, each
+	// in the order added.
 	for _, t := range vault.SlotTypes {
 		for _, m := range ms {
 			if m.Type != t {
@@ -39,7 +39,6 @@ func (s *Server) methodsData(r *http.Request) (map[string]any, error) {
 			switch m.Type {
 			case vault.SlotBackupCode:
 				backup = &row
-				continue
 			case vault.SlotPassword:
 				passwords++
 			default:
@@ -48,29 +47,26 @@ func (s *Server) methodsData(r *http.Request) (map[string]any, error) {
 			rows = append(rows, row)
 		}
 	}
-	p, _ := ds.Handle.KDFParams(r.Context())
-	left := int(ds.ConfirmedUntil().Sub(time.Now()).Minutes()) + 1
+	q := r.URL.Query()
 	return map[string]any{
 		"Methods": rows, "Backup": backup, "Passwords": passwords, "Keys": keys,
 		"MaxPasswords": store.MaxPasswords, "MaxKeys": store.MaxWebAuthn, "MaxLabel": store.MaxLabelLength,
-		"WebAuthn": s.webauthn != nil, "Confirmed": ds.Confirmed(), "ConfirmLeft": left,
-		"MinLen": store.MinPasswordLen, "Memory": p.MemoryMiB(), "Time": int(p.Time), "Default": vault.Default,
-		"MemoryChoices": vault.MemoryChoicesMiB, "TimeChoices": vault.TimeChoices,
-		"Background": ds.Handle.ConfiguredMethod() != "",
+		"WebAuthn": s.webauthn != nil, "MinLen": store.MinPasswordLen,
+		"Dialog": q.Get("dialog"), "DialogError": methodErrorKey(q.Get("error")),
 	}, nil
 }
 
 var methodNotices = map[string]bool{"added": true, "removed": true, "renamed": true, "password": true,
-	"confirmed": true, "kdf": true, "rekeyed": true, "codeused": true}
+	"rekeyed": true, "codeused": true}
 
 func (s *Server) methodsPage(w http.ResponseWriter, r *http.Request) {
-	p := &page{Title: "methods.title", Tab: "options"}
+	p := &page{Title: "methods.title", Tab: "methods"}
 	q := r.URL.Query()
 	if n := q.Get("notice"); methodNotices[n] {
 		p.Notice = "methods.notice." + n
 	}
-	if e := q.Get("error"); methodErrors[e] {
-		p.Error = "methods.error." + e
+	if q.Get("dialog") == "" && methodErrorKey(q.Get("error")) != "" {
+		p.Error = methodErrorKey(q.Get("error"))
 	}
 	s.renderMethods(w, r, http.StatusOK, p)
 }
@@ -81,31 +77,112 @@ func (s *Server) renderMethods(w http.ResponseWriter, r *http.Request, status in
 		s.fail(w, r, err)
 		return
 	}
-	if p.Data != nil {
-		for k, v := range p.Data {
-			data[k] = v
-		}
+	for k, v := range p.Data {
+		data[k] = v
 	}
-	p.Title, p.Tab, p.Data = "methods.title", "options", data
+	p.Title, p.Tab, p.Data = "methods.title", "methods", data
 	s.render(w, r, status, "methods", p)
 }
 
+// newMethodKinds are the kinds of unlock method the Create chooser offers,
+// as path segments of /methods/new/.
+var newMethodKinds = []string{"password", "passkey", "security-key", "backup-code"}
+
+// newMethodPage is the Create chooser (no kind) or the form for one kind
+// of unlock method.
+func (s *Server) newMethodPage(w http.ResponseWriter, r *http.Request) {
+	kind := r.PathValue("kind")
+	if kind != "" && !slices.Contains(newMethodKinds, kind) {
+		http.NotFound(w, r)
+		return
+	}
+	data, err := s.methodsData(r)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	pr := s.printer(r)
+	base := dbPath(dbSession(r).DBName) + "methods/new/"
+	passwords, keys := data["Passwords"].(int), data["Keys"].(int)
+	off := map[string]string{}
+	if passwords >= store.MaxPasswords {
+		off["password"] = pr.T("methods.limit.passwords", store.MaxPasswords)
+	}
+	for _, k := range []string{"passkey", "security-key"} {
+		switch {
+		case s.webauthn == nil:
+			off[k] = pr.T("methods.webauthn.off")
+		case keys >= store.MaxWebAuthn:
+			off[k] = pr.T("methods.limit.keys", store.MaxWebAuthn)
+		}
+	}
+	if data["Backup"].(*methodRow) != nil {
+		off["backup-code"] = pr.T("methods.new.backup.exists")
+	}
+	var cards []purposeCard
+	for _, k := range newMethodKinds {
+		cards = append(cards, purposeCard{ID: k, Title: "methods.new." + k, Help: "methods.new." + k + ".help",
+			Href: base + k, Off: off[k]})
+	}
+	data["Cards"], data["Kind"], data["Off"] = cards, kind, off[kind]
+	data["Error"] = methodErrorKey(r.URL.Query().Get("error"))
+	title := "methods.new.title"
+	if kind != "" {
+		title = "methods.new." + kind
+	}
+	s.render(w, r, http.StatusOK, "newmethod", &page{Title: title, Tab: "methods", Data: data})
+}
+
+// methodErrors are the unlock method errors a page may show.
 var methodErrors = map[string]bool{"confirm": true, "confirm_password": true, "mismatch": true, "short": true,
-	"label": true, "toomany": true, "last": true, "configured": true, "notpassword": true, "kdf": true,
+	"label": true, "toomany": true, "last": true, "configured": true, "notpassword": true,
 	"background": true, "rekey_password": true, "ratelimit": true}
+
+func methodErrorKey(e string) string {
+	if methodErrors[e] {
+		return "methods.error." + e
+	}
+	return ""
+}
 
 // methodsBack redirects to the methods page with a notice or an error.
 func (s *Server) methodsBack(w http.ResponseWriter, r *http.Request, query string) {
 	http.Redirect(w, r, dbPath(dbSession(r).DBName)+"methods?"+query, http.StatusSeeOther)
 }
 
-// confirmed checks the confirmation window of a change to the unlock
-// methods; outside of it the user is sent to confirm first.
+// failBack is where a change from a dialog returns with an error: the
+// page it came from (field back, below the database; else the methods
+// page) with its dialog (field dialog) open again.
+func (s *Server) failBack(w http.ResponseWriter, r *http.Request, key string) {
+	s.backWith(w, r, "error="+key)
+}
+
+// backWith redirects to the page a form came from, with its dialog and
+// the query added.
+func (s *Server) backWith(w http.ResponseWriter, r *http.Request, query string) {
+	ds := dbSession(r)
+	back := backPath(r.PostFormValue("back"), ds.DBName)
+	if back == dbPath(ds.DBName) {
+		back = dbPath(ds.DBName) + "methods"
+	}
+	if d := r.PostFormValue("dialog"); d != "" && strings.Trim(d, "abcdefghijklmnopqrstuvwxyz0123456789-_") == "" {
+		query = "dialog=" + d + "&" + query
+	}
+	sep := "?"
+	if strings.Contains(back, "?") {
+		sep = "&"
+	}
+	http.Redirect(w, r, back+sep+query, http.StatusSeeOther)
+}
+
+// confirmed checks the window of a recent authentication; outside of it
+// the user is sent back to authenticate first (the page opens the
+// authentication dialog; with JavaScript it is asked before sending).
 func (s *Server) confirmed(w http.ResponseWriter, r *http.Request) bool {
 	if dbSession(r).Confirmed() {
 		return true
 	}
-	s.methodsBack(w, r, "error=confirm")
+	s.backWith(w, r, "reauth=1")
 	return false
 }
 
@@ -134,14 +211,35 @@ func (s *Server) methodError(w http.ResponseWriter, r *http.Request, err error) 
 		s.fail(w, r, err)
 		return
 	}
-	s.methodsBack(w, r, "error="+key)
+	s.failBack(w, r, key)
 }
 
-// confirmPassword re-confirms the session with a password.
+// authStatus tells the page whether a change needs an authentication
+// first.
+func (s *Server) authStatus(w http.ResponseWriter, r *http.Request) {
+	s.writeJSON(w, http.StatusOK, map[string]bool{"confirmed": dbSession(r).Confirmed()})
+}
+
+// confirmPassword authenticates the session again with a password of the
+// database. From JavaScript (X-CSRF-Token) it answers JSON; a form
+// returns to the page it came from.
 func (s *Server) confirmPassword(w http.ResponseWriter, r *http.Request) {
 	ds := dbSession(r)
+	js := r.Header.Get("X-CSRF-Token") != ""
+	fail := func(status int, key string) {
+		if js {
+			s.jsonError(w, r, status, "methods.error."+key)
+			return
+		}
+		back := backPath(r.PostFormValue("back"), ds.DBName)
+		sep := "?"
+		if strings.Contains(back, "?") {
+			sep = "&"
+		}
+		http.Redirect(w, r, back+sep+"reauth=1&reauth_error="+key, http.StatusSeeOther)
+	}
 	if s.keyLimit.Blocked(ds.ID) {
-		s.methodsBack(w, r, "error=ratelimit")
+		fail(http.StatusTooManyRequests, "ratelimit")
 		return
 	}
 	pw := []byte(r.PostFormValue("password"))
@@ -150,7 +248,7 @@ func (s *Server) confirmPassword(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		if isWrongSecret(err) {
 			s.keyLimit.Fail(ds.ID)
-			s.methodsBack(w, r, "error=confirm_password")
+			fail(http.StatusUnauthorized, "confirm_password")
 			return
 		}
 		s.fail(w, r, err)
@@ -159,7 +257,11 @@ func (s *Server) confirmPassword(w http.ResponseWriter, r *http.Request) {
 	kr.Wipe()
 	s.keyLimit.Reset(ds.ID)
 	ds.Confirm()
-	s.methodsBack(w, r, "notice=confirmed")
+	if js {
+		s.writeJSON(w, http.StatusOK, map[string]bool{"confirmed": true})
+		return
+	}
+	http.Redirect(w, r, backPath(r.PostFormValue("back"), ds.DBName), http.StatusSeeOther)
 }
 
 // newPassword reads and checks the two new-password fields.
@@ -184,7 +286,7 @@ func (s *Server) addPassword(w http.ResponseWriter, r *http.Request) {
 	ds := dbSession(r)
 	pw, bad := newPassword(r)
 	if bad != "" {
-		s.methodsBack(w, r, "error="+bad)
+		s.failBack(w, r, bad)
 		return
 	}
 	defer clear(pw)
@@ -203,7 +305,7 @@ func (s *Server) changeMethodPassword(w http.ResponseWriter, r *http.Request) {
 	ds := dbSession(r)
 	pw, bad := newPassword(r)
 	if bad != "" {
-		s.methodsBack(w, r, "error="+bad)
+		s.failBack(w, r, bad)
 		return
 	}
 	defer clear(pw)
@@ -255,27 +357,6 @@ func (s *Server) backupCode(w http.ResponseWriter, r *http.Request) {
 	s.renderMethods(w, r, http.StatusOK, &page{Notice: "methods.notice.backup", Data: map[string]any{"NewCode": code}})
 }
 
-// setKDF sets the Argon2id cost for passwords set from now on.
-func (s *Server) setKDF(w http.ResponseWriter, r *http.Request) {
-	if !s.confirmed(w, r) {
-		return
-	}
-	ds := dbSession(r)
-	m, err1 := strconv.Atoi(r.PostFormValue("kdf_memory"))
-	t, err2 := strconv.Atoi(r.PostFormValue("kdf_time"))
-	if err1 != nil || err2 != nil || !slices.Contains(vault.MemoryChoicesMiB, m) || !slices.Contains(vault.TimeChoices, t) {
-		s.methodsBack(w, r, "error=kdf")
-		return
-	}
-	p := vault.Params{MemoryKiB: uint32(m) * 1024, Time: uint32(t), Threads: vault.Default.Threads}
-	if err := ds.Handle.SetKDFParams(r.Context(), p); err != nil {
-		s.fail(w, r, err)
-		return
-	}
-	s.log.Info("key derivation cost changed", "db", ds.DBName, "argon2_mib", m, "argon2_t", t)
-	s.methodsBack(w, r, "notice=kdf")
-}
-
 // rekey replaces the data key; the password typed with it is the only
 // unlock method kept.
 func (s *Server) rekey(w http.ResponseWriter, r *http.Request) {
@@ -284,7 +365,7 @@ func (s *Server) rekey(w http.ResponseWriter, r *http.Request) {
 	}
 	ds := dbSession(r)
 	if s.keyLimit.Blocked(ds.ID) {
-		s.methodsBack(w, r, "error=ratelimit")
+		s.failBack(w, r, "ratelimit")
 		return
 	}
 	pw := []byte(r.PostFormValue("password"))
@@ -293,7 +374,7 @@ func (s *Server) rekey(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		if isWrongSecret(err) {
 			s.keyLimit.Fail(ds.ID)
-			s.methodsBack(w, r, "error=rekey_password")
+			s.failBack(w, r, "rekey_password")
 			return
 		}
 		s.methodError(w, r, err)

@@ -1,50 +1,52 @@
-{{template "head" .}}
-<h1>{{T "options.heading"}}</h1>
-<p class="muted">{{T "options.intro"}}</p>
-<form method="post" action="/db/{{.DB.Name}}/options">
-<input type="hidden" name="csrf" value="{{.CSRF}}">
-<table class="kv">
-  <thead><tr><th>{{T "options.setting"}}</th><th>{{T "options.value"}}</th><th class="muted">{{T "options.key"}}</th></tr></thead>
-  <tbody>
-  {{range .Data.Options}}{{$o := .}}
-    <tr><th><label for="opt-{{.Key}}">{{T .Label}}</label></th><td>
-    {{if eq .Kind "bool"}}<input type="checkbox" id="opt-{{.Key}}" name="{{.Key}}" value="yes"{{if eq .Value "yes"}} checked{{end}}>
-    {{else if eq .Kind "select"}}<select id="opt-{{.Key}}" name="{{.Key}}">{{range .Choices}}<option value="{{.}}"{{if eq . $o.Value}} selected{{end}}>{{with index $o.Labels .}}{{T .}}{{else}}{{.}}{{end}}</option>{{end}}</select>
-    {{else if eq .Kind "expiry"}}<span class="inline-fields"><input type="number" id="opt-{{.Key}}" name="{{.Key}}.n" value="{{.Num}}" min="0" max="10000">
-      <select name="{{.Key}}.u" aria-label="{{T "editor.unit"}}">{{range .Units}}<option value="{{.}}"{{if eq . $o.Unit}} selected{{end}}>{{T (print "unit.sym." .)}}</option>{{end}}</select></span>
-    {{else if eq .Kind "number"}}<input type="number" id="opt-{{.Key}}" name="{{.Key}}" value="{{.Value}}" min="{{.Min}}" max="{{.Max}}" step="1">
-    {{else}}<input type="text" id="opt-{{.Key}}" name="{{.Key}}" value="{{.Value}}">{{end}}
-    {{if .Default}} <span class="muted small">{{T "options.default"}}</span>{{end}}
-    </td><td class="mono small muted">{{.Key}}</td></tr>
-  {{end}}
-  </tbody>
-</table>
-<h2 id="keydefaults">{{T "options.keydefaults"}}</h2>
-<p class="muted">{{T "options.keydefaults.help"}}</p>
-<table class="kv">
-  <thead><tr><th>{{T "options.keytype"}}</th><th>{{T "options.value"}}</th><th class="muted">{{T "options.key"}}</th></tr></thead>
-  <tbody>
-  {{range .Data.KeyDefaults}}{{$o := .}}
-    <tr><th><label for="opt-{{.Key}}">{{T .Label}}</label></th><td>
-    <select id="opt-{{.Key}}" name="{{.Key}}">{{range .Choices}}<option value="{{.}}"{{if eq . $o.Value}} selected{{end}}>{{index $o.Plain .}}</option>{{end}}</select>
-    {{if .Default}} <span class="muted small">{{T "options.default"}}</span>{{end}}
-    </td><td class="mono small muted">{{.Key}}</td></tr>
-  {{end}}
-  </tbody>
-</table>
-<div class="actions"><button type="submit">{{T "options.save"}}</button>
-<a href="/db/{{.DB.Name}}/methods">{{T "methods.link"}}</a></div>
-</form>
-<section class="card">
-  <h2>{{T "dump.heading"}}</h2>
-  <p class="muted">{{T "dump.help"}}</p>
-  <form method="post" action="/db/{{.DB.Name}}/dump" class="stack">
-    <input type="hidden" name="csrf" value="{{.CSRF}}">
-    <label for="dump-pw">{{T "dump.password"}}</label>
-    <input type="password" id="dump-pw" name="password" autocomplete="new-password" required>
-    <label for="dump-pw2">{{T "dump.password2"}}</label>
-    <input type="password" id="dump-pw2" name="password2" autocomplete="new-password" required>
-    <button type="submit" class="secondary">{{T "dump.button"}}</button>
+{{template "head" .}}{{$db := .DB.Name}}{{$csrf := .CSRF}}{{$edit := .Data.Edit}}{{$err := .Data.EditError}}
+<div class="toolbar listbar">
+  <form id="listfilters" class="filters" method="get" action="/db/{{$db}}/options" hx-get="/db/{{$db}}/options" hx-target="#rows" hx-push-url="true" hx-trigger="input changed delay:250ms from:input[type=search], submit">
+    <label class="sr-only" for="q">{{T "options.search"}}</label>
+    <input type="search" id="q" name="q" value="{{.Data.Q}}" placeholder="{{T "options.search"}}">
   </form>
-</section>
+</div>
+<div class="tablewrap">
+<table class="list settings-table" id="tbl-options">
+  <thead><tr><th class="col-name">{{T "options.setting"}}</th><th class="col-value">{{T "options.value"}}</th></tr></thead>
+  <tbody id="rows">{{template "optrows" .}}</tbody>
+</table>
+</div>
+{{range .Data.Settings}}{{$o := .}}{{$id := print "opt-" .Key}}
+{{template "dlg" (dict "ID" $id "Open" (eq $edit .Key) "Error" $err "Icon" "options" "H" .Name)}}
+      <p class="small">{{.Help}}</p>
+      <p class="muted small">{{T "options.key"}}: <code>{{.Key}}</code>{{if .Default}} · {{T "options.default"}}{{end}}</p>
+      <form method="post" action="/db/{{$db}}/options/{{.Key}}" data-auth>
+        <input type="hidden" name="csrf" value="{{$csrf}}">
+        {{if eq .Kind "bool"}}
+        <label class="toggle"><input type="checkbox" name="value" value="yes"{{if eq .Value "yes"}} checked{{end}}><span class="toggle-track" aria-hidden="true"></span><span>{{.Name}}</span></label>
+        {{else if eq .Kind "select"}}
+        <label for="{{$id}}-v">{{T "options.value"}}</label>
+        <select id="{{$id}}-v" name="value">{{range .Choices}}<option value="{{.Value}}"{{if eq .Value $o.Value}} selected{{end}}>{{.Label}}</option>{{end}}</select>
+        {{else if eq .Kind "expiry"}}
+        <label for="{{$id}}-v">{{T "options.value"}}</label>
+        <span class="inline-fields"><input type="number" id="{{$id}}-v" name="value" value="{{.Num}}" min="0" max="10000" required>
+        <select name="unit" aria-label="{{T "editor.unit"}}">{{range .Units}}<option value="{{.Value}}"{{if eq .Value $o.Unit}} selected{{end}}>{{.Label}}</option>{{end}}</select></span>
+        {{else if eq .Kind "number"}}
+        <label for="{{$id}}-v">{{T "options.value"}}</label>
+        <input type="number" id="{{$id}}-v" name="value" value="{{.Value}}" min="{{.Min}}" max="{{.Max}}" step="1" required>
+        <p class="muted small">{{T "options.range" .Min .Max}}</p>
+        {{else}}
+        <label for="{{$id}}-v">{{T "options.value"}}</label>
+        <input type="text" id="{{$id}}-v" name="value" value="{{.Value}}" spellcheck="false">
+        {{end}}
+        <div class="dialog-actions"><button type="submit" class="secondary" formmethod="dialog" formnovalidate>{{T "dialog.cancel"}}</button><button type="submit">{{T "options.apply"}}</button></div>
+      </form>
+{{template "dialogfoot"}}
+{{end}}
 {{template "foot" .}}
+
+{{define "optrows"}}
+{{range .Data.Rows}}
+<tr class="clickrow" data-open-dialog="opt-{{.Key}}" tabindex="0" data-key="{{.Key}}">
+  <td class="col-name"><a href="?edit={{.Key}}" data-open-dialog="opt-{{.Key}}" tabindex="-1">{{.Name}}</a></td>
+  <td class="col-value">{{if eq .Kind "bool"}}<span class="pill{{if eq .Value "yes"}} pill-on{{end}}">{{.Display}}</span>{{else}}{{.Display}}{{end}}{{if .Default}} <span class="muted small">{{T "options.default"}}</span>{{end}}</td>
+</tr>
+{{else}}
+<tr><td colspan="2" class="muted">{{T "list.none"}}</td></tr>
+{{end}}
+{{end}}
