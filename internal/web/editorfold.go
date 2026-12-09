@@ -48,7 +48,7 @@ func (f *editorForm) keyAlgorithm(snap *db.Snapshot) string {
 // the subject and its alternative names stay.
 func (f *editorForm) applyProfile(p *profile, snap *db.Snapshot) {
 	if f.KeyMode != "existing" && f.FromReq == 0 {
-		f.NewKey = p.Key
+		f.NewKey = p.newKey(snap.Settings)
 	}
 	san, pubCDP, pubAIA := f.Ext.SubAltName, f.Ext.PubCDP, f.Ext.PubAIA
 	f.Ext = p.ext(f.keyAlgorithm(snap))
@@ -143,8 +143,9 @@ func (f *editorForm) profileDiff(t func(string, ...any) string, snap *db.Snapsho
 	var out []string
 	want := p.ext(f.keyAlgorithm(snap))
 	e := f.Ext
-	if f.Kind != "template" && f.KeyMode != "existing" && f.FromReq == 0 && f.NewKey != p.Key {
-		out = append(out, t("editor.diff.key", keyLabel(p.Key), keyLabel(f.NewKey)))
+	offered := slices.ContainsFunc(presetKeys(snap.Settings), func(c keyChoice) bool { return c.Value == f.NewKey })
+	if f.Kind != "template" && f.KeyMode != "existing" && f.FromReq == 0 && !offered {
+		out = append(out, t("editor.diff.key", keyLabel(p.newKey(snap.Settings)), keyLabel(f.NewKey)))
 	}
 	if v := p.defaultValidity(); f.Kind != "request" && (f.ValidN != v.N || f.ValidUnit != v.Unit || f.NotAfter != "" || f.NoExpiry) {
 		out = append(out, t("editor.diff.validity", validityText(t, v)))

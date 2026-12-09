@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -14,19 +15,19 @@ import (
 	"github.com/mailsvb/openkca/internal/tmpl"
 )
 
-// Additional subject attributes offered besides the explicit ones.
-var extraAttrs = []string{"C", "ST", "L", "O", "OU", "CN", "emailAddress", "serialNumber", "title", "GN", "SN",
+// subjectKeys are the subject attributes the subject rows offer.
+var subjectKeys = []string{"C", "ST", "L", "O", "OU", "CN", "emailAddress", "serialNumber", "title", "GN", "SN",
 	"initials", "pseudonym", "street", "postalCode", "DC", "UID", "description", "businessCategory", "dnQualifier"}
 
-const extraRows = 4
+// maxSubjectRows bounds the subject rows read from a form.
+const maxSubjectRows = 64
 
 // editorForm is the state of the certificate/request editor.
 type editorForm struct {
 	Kind       string // "cert" or "request"
 	Name       string
 	Comment    string
-	Explicit   []pki.DNAttr // labelled subject fields (settings explicit_dn)
-	Extra      []pki.DNAttr // further rows
+	Subject    []pki.DNAttr // subject rows, in order
 	KeyMode    string       // "new" or "existing"
 	KeyID      int64
 	NewKey     string
@@ -46,54 +47,64 @@ type editorForm struct {
 	ID         int64  // template being edited
 	TemplateID int64  // template selected for "apply"
 	Profile    string // built-in profile the form started from
+
+	confirm *certSummary // shown for confirmation before creating
 }
 
 func defaultEditor(kind string, snap *db.Snapshot) *editorForm {
 	f := &editorForm{Kind: kind, KeyMode: "new", NewKey: "EC:P-256", Signer: "self", Hash: store.Hash(snap),
 		NotBefore: time.Now().UTC().Format("2006-01-02T15:04"), ValidN: 365, ValidUnit: "d",
 		ReqSubject: true, CopyReqExt: true, Ext: pki.ExtSpec{SubKey: true, AuthKey: true}}
-	explicit := snap.Settings["explicit_dn"]
-	if explicit == "" {
-		explicit = "C,ST,L,O,OU,CN,emailAddress"
-	}
-	for _, a := range strings.Split(explicit, ",") {
-		if a = strings.TrimSpace(a); a != "" {
-			if oid, err := pki.AttrOID(a); err == nil {
-				f.Explicit = append(f.Explicit, pki.DNAttr{Name: pki.AttrShortName(oid)})
-			}
-		}
-	}
-	f.Extra = make([]pki.DNAttr, extraRows)
 	return f
 }
 
-// fillSubject distributes existing attributes over explicit and extra rows.
+// fillSubject replaces the subject rows.
 func (f *editorForm) fillSubject(attrs []pki.DNAttr) {
-	used := map[int]bool{}
-	var extra []pki.DNAttr
-	for _, a := range attrs {
-		placed := false
-		for i := range f.Explicit {
-			if !used[i] && f.Explicit[i].Name == a.Name {
-				f.Explicit[i].Value, used[i], placed = a.Value, true, true
-				break
-			}
-		}
-		if !placed {
-			extra = append(extra, a)
-		}
-	}
-	for len(extra) > len(f.Extra) {
-		f.Extra = append(f.Extra, pki.DNAttr{})
-	}
-	copy(f.Extra, extra)
+	f.Subject = append([]pki.DNAttr(nil), attrs...)
 }
 
 func (f *editorForm) subject() []pki.DNAttr {
 	var out []pki.DNAttr
-	for _, a := range append(append([]pki.DNAttr{}, f.Explicit...), f.Extra...) {
+	for _, a := range f.Subject {
 		if a.Name != "" && strings.TrimSpace(a.Value) != "" {
 			out = append(out, a)
+		}
+	}
+	return out
+}
+
+// subjectRows is the data of the "subjectrows" template: the rows
+// entered, then an empty one to add the next (C while there is none), and
+// the attributes a row may name.
+type subjectRows struct {
+	Rows []pki.DNAttr
+	Keys []string
+}
+
+func newSubjectRows(attrs []pki.DNAttr, keys []string) subjectRows {
+	rows := append([]pki.DNAttr(nil), attrs...)
+	next := pki.DNAttr{}
+	if len(rows) == 0 {
+		next.Name = "C"
+	}
+	sr := subjectRows{Rows: append(rows, next), Keys: keys}
+	for _, a := range attrs { // keep names a template brings that the list lacks
+		if a.Name != "" && !slices.Contains(sr.Keys, a.Name) {
+			sr.Keys = append(sr.Keys, a.Name)
+		}
+	}
+	return sr
+}
+
+// parseSubjectRows reads the rows subj.N.key / subj.N.val; rows without
+// a value are dropped.
+func parseSubjectRows(r *http.Request) []pki.DNAttr {
+	var out []pki.DNAttr
+	for i := 0; i < maxSubjectRows; i++ {
+		k := strings.TrimSpace(r.PostFormValue("subj." + strconv.Itoa(i) + ".key"))
+		v := strings.TrimSpace(r.PostFormValue("subj." + strconv.Itoa(i) + ".val"))
+		if k != "" && v != "" {
+			out = append(out, pki.DNAttr{Name: k, Value: v})
 		}
 	}
 	return out
@@ -115,17 +126,7 @@ func parseEditor(r *http.Request, kind string, snap *db.Snapshot) *editorForm {
 	g := r.PostFormValue
 	on := func(k string) bool { return g(k) != "" }
 	f.Name, f.Comment = strings.TrimSpace(g("name")), g("comment")
-	for i := range f.Explicit {
-		f.Explicit[i].Value = g("dn." + f.Explicit[i].Name)
-	}
-	f.Extra = nil
-	for i := 0; i < 32; i++ {
-		a, v := g("xattr."+strconv.Itoa(i)), g("xval."+strconv.Itoa(i))
-		if a == "" && v == "" && i >= extraRows {
-			break
-		}
-		f.Extra = append(f.Extra, pki.DNAttr{Name: a, Value: v})
-	}
+	f.Subject = parseSubjectRows(r)
 	f.KeyMode, f.NewKey = g("keymode"), g("newkey")
 	f.KeyID, _ = strconv.ParseInt(g("keyid"), 10, 64)
 	f.Signer = g("signer")
@@ -178,10 +179,6 @@ var unitByIndex = []string{"d", "m", "y"}
 // into the editor (NewX509::subjectFromTemplate / extensionsFromTemplate).
 func (f *editorForm) applyTemplate(d *store.TemplateData, subject, ext bool) {
 	if subject {
-		for i := range f.Explicit {
-			f.Explicit[i].Value = ""
-		}
-		f.Extra = make([]pki.DNAttr, extraRows)
 		f.fillSubject(d.Subject)
 	}
 	if ext {
@@ -330,6 +327,22 @@ func choices(snap *db.Snapshot) editorChoices {
 		ch.Requests = append(ch.Requests, choice{ID: r.ID, Label: r.Name, Note: note})
 	}
 	return ch
+}
+
+// caSigners are the signers that may issue another CA certificate: their
+// path length constraint, if any, is above 0.
+func caSigners(snap *db.Snapshot) []choice {
+	der := map[int64][]byte{}
+	for _, c := range snap.Certs {
+		der[c.ID] = c.DER
+	}
+	var out []choice
+	for _, c := range choices(snap).Signers {
+		if _, pathLen := pki.CAPathLen(der[c.ID]); pathLen != 0 {
+			out = append(out, c)
+		}
+	}
+	return out
 }
 
 // similar prefills the editor from an existing certificate or request.
@@ -512,7 +525,8 @@ func (s *Server) renderEditor(w http.ResponseWriter, r *http.Request, status int
 	p := &page{Title: title, Tab: tab, Error: errKey, Data: map[string]any{
 		"Back": back, "BackT": backT, "Origin": origin,
 		"Published": s.published(), "BaseURLs": s.store.BaseURLs,
-		"F": f, "C": choices(snap), "Hashes": pki.HashChoices, "ExtraAttrs": extraAttrs,
+		"F": f, "C": choices(snap), "Hashes": pki.HashChoices, "SubjectRows": newSubjectRows(f.Subject, subjectKeys),
+		"Confirm": f.confirm, "ConfirmForm": "editor",
 		"KU": pki.KeyUsageNames, "EKU": pki.EKUNames, "NS": pki.NSCertTypeNames,
 		"NoNetscape": snap.Settings["disable_netscape"] == "yes", "ErrArgs": errArgs, "Templates": templates,
 		"Profiles": profileIDs, "Expert": expert, "Picker": newKeyPicker("newkey", f.NewKey, dbSession(r).DBName, expert),
@@ -614,6 +628,15 @@ func (s *Server) editorSubmit(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	p, perr := f.params()
+	if kind == "cert" && r.PostFormValue("action") == "review" {
+		if perr != nil {
+			s.renderEditor(w, r, http.StatusUnprocessableEntity, f, snap, "editor.error.input", perr.Error())
+			return
+		}
+		f.confirm = s.certSummary(r, snap, f)
+		s.renderEditor(w, r, http.StatusOK, f, snap, "")
+		return
+	}
 	if r.PostFormValue("action") == "validate" {
 		res := map[string]any{"fragment": "preview"}
 		pg := &page{Data: res}

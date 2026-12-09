@@ -1,0 +1,62 @@
+{{define "confirm"}}{{/* the certificate a form would create, to confirm before it is created */}}
+{{with .Data.Confirm}}{{$s := .}}
+<dialog class="dialog dialog-wide confirm" id="confirm" aria-labelledby="confirm-h" open data-autoopen>
+  <div class="confirm-box">
+    <header class="confirm-head">
+      <span class="confirm-icon" aria-hidden="true">{{template "picon" $s.Icon}}</span>
+      <div class="confirm-title">
+        <span class="confirm-kicker">{{T "confirm.kicker"}}</span>
+        <h2 id="confirm-h">{{$s.Title}}</h2>
+        {{if and $s.Subject (ne $s.Subject $s.Title)}}<span class="confirm-dn mono">{{$s.Subject}}</span>{{end}}
+      </div>
+      <form method="dialog" class="dialog-close"><button type="submit" class="icon-button" aria-label="{{T "dialog.close"}}" title="{{T "dialog.close"}}">{{template "icon" "close"}}</button></form>
+    </header>
+    {{if $s.Err}}
+    <div class="confirm-body">
+      <p class="error">{{T "confirm.error"}} {{$s.Err}}</p>
+    </div>
+    {{else}}
+    <div class="confirm-body">
+      <ol class="confirm-chain" aria-label="{{T "confirm.issuedby"}}">
+        <li class="chain-node{{if not $s.Issuer}} chain-self{{end}}">
+          <span class="chain-label">{{T "confirm.issuedby"}}</span>
+          <strong>{{if $s.Issuer}}{{$s.Issuer}}{{else}}{{T "editor.selfsigned"}}{{end}}</strong>
+        </li>
+        <li class="chain-node chain-new">
+          <span class="chain-label">{{T "confirm.new"}}</span>
+          <strong>{{$s.Title}}</strong>
+        </li>
+      </ol>
+      <dl class="confirm-facts">
+        <div><dt>{{T "summary.key"}}</dt><dd>{{$s.Key}}</dd></div>
+        <div><dt>{{T "summary.signature"}}</dt><dd>{{$s.Signature}}</dd></div>
+        <div><dt>{{T "summary.serial"}}</dt><dd>{{$s.Serial}}</dd></div>
+      </dl>
+      <section class="confirm-validity" aria-label="{{T "confirm.validity"}}">
+        <div class="vend"><span class="vlabel">{{T "cert.notbefore"}}</span><strong class="mono">{{$s.NotBefore}}</strong></div>
+        <div class="vband" aria-hidden="true"><span class="vdot"></span><span class="vline"></span><span class="vdot"></span></div>
+        <span class="vdur">{{$s.Duration}}</span>
+        <div class="vend vafter"><span class="vlabel">{{T "confirm.notafter"}}</span><strong class="mono">{{$s.NotAfter}}</strong></div>
+      </section>
+      {{with $s.Exts}}
+      <section class="confirm-exts">
+        <h3>{{T "editor.extensions"}}</h3>
+        <ul>
+          {{range .}}<li>
+            <span class="ext-name">{{.Name}}{{if .Critical}} <span class="badge">{{T "ext.critical"}}</span>{{end}}</span>
+            <span class="ext-vals">{{range .Lines}}<span class="chip mono">{{.}}</span>{{end}}</span>
+          </li>{{end}}
+        </ul>
+      </section>
+      {{end}}
+      {{range $s.Warnings}}<p class="warn small" role="status">{{.}}</p>{{end}}
+    </div>
+    {{end}}
+    <div class="confirm-actions">
+      <form method="dialog"><button type="submit" class="secondary">{{T "confirm.cancel"}}</button></form>
+      {{if not $s.Err}}<button type="submit" form="{{$.Data.ConfirmForm}}" name="action" value="create" autofocus>{{T "confirm.create"}}</button>{{end}}
+    </div>
+  </div>
+</dialog>
+{{end}}
+{{end}}

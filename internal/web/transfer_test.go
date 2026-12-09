@@ -33,7 +33,7 @@ func TestTransferPages(t *testing.T) {
 	}
 	post("/", url.Values{"name": {"tx"}, "password": {"password1"}, "password2": {"password1"}})
 	post("/db/tx/login", url.Values{"password": {"password1"}})
-	ca := url.Values{"name": {"Root"}, "dn.O": {"Web"}, "dn.CN": {"Root"}, "keymode": {"new"}, "newkey": {"EC:P-256"}, "signer": {"self"},
+	ca := url.Values{"name": {"Root"}, "subj.0.key": {"O"}, "subj.0.val": {"Web"}, "subj.1.key": {"CN"}, "subj.1.val": {"Root"}, "keymode": {"new"}, "newkey": {"EC:P-256"}, "signer": {"self"},
 		"hash": {"sha256"}, "notbefore": {"2026-01-01T00:00"}, "validn": {"10"}, "validunit": {"y"}, "ca": {"1"}, "subkey": {"1"}, "ku.5": {"1"}}
 	r := post("/db/tx/new/cert", ca)
 	loc := r.Header.Get("Location")

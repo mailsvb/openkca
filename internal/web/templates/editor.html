@@ -43,8 +43,8 @@
       {{range $c.Signers}}<option value="{{.ID}}"{{if eq $f.Signer (print .ID)}} selected{{end}}>{{.Label}}{{if .Note}} · {{.Note}}{{end}}</option>{{end}}
     </select>
     <label for="fromreq">{{T "editor.fromreq"}}</label>
-    <select id="fromreq" name="fromreq">
-      <option value="0">{{T "editor.noreq"}}</option>
+    <select id="fromreq" name="fromreq"{{if not $c.Requests}} disabled title="{{T "profile.key.noreqs"}}"{{end}}>
+      <option value="0">{{if $c.Requests}}{{T "editor.noreq"}}{{else}}{{T "profile.key.noreqs"}}{{end}}</option>
       {{range $c.Requests}}<option value="{{.ID}}"{{if eq $f.FromReq .ID}} selected{{end}}>{{.Label}}{{if .Note}} · {{T "editor.reqsigned"}}{{end}}</option>{{end}}
     </select>
     <span></span>
@@ -61,18 +61,8 @@
   <div class="grid-form">
     <label for="name">{{T "col.name"}}</label>
     <input type="text" id="name" name="name" value="{{$f.Name}}" placeholder="{{T "editor.namehelp"}}">
-    {{range $f.Explicit}}
-    <label for="dn-{{.Name}}">{{.Name}}</label>
-    <input type="text" id="dn-{{.Name}}" name="dn.{{.Name}}" value="{{.Value}}">
-    {{end}}
-    {{$attrs := .Data.ExtraAttrs}}
-    {{range $i, $x := $f.Extra}}
-    <select name="xattr.{{$i}}" aria-label="{{T "editor.attr"}}">
-      <option value=""></option>
-      {{range $attrs}}<option value="{{.}}"{{if eq . $x.Name}} selected{{end}}>{{.}}</option>{{end}}
-    </select>
-    <input type="text" name="xval.{{$i}}" value="{{$x.Value}}" aria-label="{{T "editor.value"}}">
-    {{end}}
+    <span>{{T "editor.subjectrows"}}</span>
+    {{template "subjectrows" .Data.SubjectRows}}
     <label for="san">{{T "editor.san"}}</label>
     <input type="text" id="san" name="san" value="{{$e.SubAltName}}" placeholder="{{T "editor.ph.san"}}">
   </div>
@@ -87,13 +77,13 @@
     <span>{{T "editor.keysource"}}</span>
     <div class="checks">
       <label><input type="radio" name="keymode" value="new"{{if ne $f.KeyMode "existing"}} checked{{end}}> {{T "editor.newkey"}}</label>
-      <label><input type="radio" name="keymode" value="existing"{{if eq $f.KeyMode "existing"}} checked{{end}}> {{T "editor.existingkey"}}</label>
+      <label{{if not $c.Keys}} class="disabled" title="{{T "profile.key.nokeys"}}"{{end}}><input type="radio" name="keymode" value="existing"{{if eq $f.KeyMode "existing"}} checked{{end}}{{if not $c.Keys}} disabled{{end}}> {{T "editor.existingkey"}}</label>
     </div>
     <span>{{T "editor.newkeytype"}}</span>
     {{template "keypicker" .Data.Picker}}
     <label for="keyid">{{T "editor.existingkey"}}</label>
-    <select id="keyid" name="keyid">
-      <option value="0"></option>
+    <select id="keyid" name="keyid"{{if not $c.Keys}} disabled{{end}}>
+      <option value="0">{{if not $c.Keys}}{{T "profile.key.nokeys"}}{{end}}</option>
       {{range $c.Keys}}<option value="{{.ID}}"{{if eq $f.KeyID .ID}} selected{{end}}>{{.Label}} · {{.Note}}</option>{{end}}
     </select>
     <label for="keypass">{{T "editor.keypass"}}</label>
@@ -115,11 +105,26 @@
   {{else}}<button type="submit" name="action" value="expert-on" class="link">{{T "expert.on"}}</button>{{end}}
   <span class="right"></span>
   <button type="submit" name="action" value="validate" class="secondary" hx-post="/db/{{$db}}/new/{{$f.Kind}}" hx-target="#preview" hx-vals='{"action":"validate"}'>{{T "editor.validate"}}</button>
-  <button type="submit" name="action" value="create">{{T (print "editor.create." $f.Kind)}}</button>
+  <button type="submit" name="action" value="{{if eq $f.Kind "cert"}}review{{else}}create{{end}}">{{T (print "editor.create." $f.Kind)}}</button>
 </div>
 <div id="preview" aria-live="polite"></div>
 </form>
+{{template "confirm" .}}
 {{template "foot" .}}
+
+{{define "subjectrows"}}{{/* subject attributes, one row each; typing into the last row adds another (app.js) */}}
+<div class="subjectrows" data-subjectrows>
+  {{range $i, $r := .Rows}}
+  <div class="subjectrow">
+    <select name="subj.{{$i}}.key" aria-label="{{T "editor.attr"}}">
+      <option value=""></option>
+      {{range $.Keys}}<option value="{{.}}"{{if eq . $r.Name}} selected{{end}}>{{.}}</option>{{end}}
+    </select>
+    <input type="text" name="subj.{{$i}}.val" value="{{$r.Value}}" aria-label="{{T "editor.value"}}">
+  </div>
+  {{end}}
+</div>
+{{end}}
 
 {{define "preview"}}
 <section class="card">

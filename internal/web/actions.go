@@ -3,6 +3,7 @@ package web
 import (
 	"errors"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -232,6 +233,17 @@ func (s *Server) saveOptions(w http.ResponseWriter, r *http.Request) {
 			}
 			vals[o.key] = v
 		}
+	}
+	for _, d := range keyDefaults {
+		v := strings.TrimSpace(r.PostFormValue(d.Option))
+		if v == "" {
+			continue // not on the form: keep the database's choice
+		}
+		if !slices.ContainsFunc(groupChoices(d.Group), func(c keyChoice) bool { return c.Value == v }) {
+			s.redirectOptions(w, r, "error=options.error.value&key="+d.Option)
+			return
+		}
+		vals[d.Option] = v
 	}
 	if err := ds.Handle.SetSettings(r.Context(), vals); err != nil {
 		s.fail(w, r, err)

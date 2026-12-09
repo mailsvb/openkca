@@ -57,6 +57,67 @@ var keyGroups = func() []keyGroup {
 	}
 }()
 
+// keyDefault is the database option holding the default variant of a key
+// family (a keyGroups label), offered by the certificate presets.
+type keyDefault struct {
+	Group, Option, Default string
+}
+
+// keyDefaults are the per-database default variants, in keyGroups order.
+var keyDefaults = []keyDefault{
+	{"newkey.group.rsa", "default_key_rsa", "RSA:3072"},
+	{"newkey.group.rsapss", "default_key_rsapss", "RSA-PSS:3072"},
+	{"newkey.group.ec", "default_key_ec", "EC:P-384"},
+	{"newkey.group.edwards", "default_key_eddsa", "Ed448"},
+	{"newkey.group.mldsa", "default_key_mldsa", "ML-DSA:ML-DSA-65"},
+	{"newkey.group.slhdsa", "default_key_slhdsa", "SLH-DSA:SLH-DSA-SHA2-256s"},
+	{"newkey.group.composite", "default_key_composite", "Composite:MLDSA65-ECDSA-P384-SHA512"},
+	{"newkey.group.ecdh", "default_key_ecdh", "X25519"},
+	{"newkey.group.mlkem", "default_key_mlkem", "ML-KEM:ML-KEM-768"},
+	{"newkey.group.compositekem", "default_key_compositekem", "CompositeKEM:MLKEM768-ECDH-P384-SHA3-256"},
+}
+
+// groupChoices are the variants of a keyGroups family.
+func groupChoices(label string) []keyChoice {
+	for _, g := range keyGroups {
+		if g.Label == label {
+			return g.Choices
+		}
+	}
+	return nil
+}
+
+// defaultKey is the database's default variant of a key family: its
+// option when that names one of the family's variants, else the built-in
+// default.
+func defaultKey(settings map[string]string, group string) string {
+	for _, d := range keyDefaults {
+		if d.Group != group {
+			continue
+		}
+		v := settings[d.Option]
+		if slices.ContainsFunc(groupChoices(group), func(c keyChoice) bool { return c.Value == v }) {
+			return v
+		}
+		return d.Default
+	}
+	return ""
+}
+
+// presetFamilies are the key families the certificate presets offer, one
+// variant each (the database's default).
+var presetFamilies = []string{"newkey.group.rsa", "newkey.group.ec", "newkey.group.mldsa"}
+
+// presetKeys are the new-key choices of the presets.
+func presetKeys(settings map[string]string) []keyChoice {
+	var out []keyChoice
+	for _, g := range presetFamilies {
+		v := defaultKey(settings, g)
+		out = append(out, keyChoice{v, keyLabel(v)})
+	}
+	return out
+}
+
 // offeredKey reports whether a value is one of keyGroups.
 func offeredKey(v string) bool {
 	for _, g := range keyGroups {

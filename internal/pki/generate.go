@@ -26,8 +26,8 @@ type KeySpec struct {
 }
 
 // RSASizes are the sizes offered for new RSA keys (XCA offers the same,
-// plus 1024 which is too weak today; 3072 is added).
-var RSASizes = []int{2048, 3072, 4096, 8192}
+// plus 1024 which is too weak today; 3072 and 6144 are added).
+var RSASizes = []int{2048, 3072, 4096, 6144, 8192}
 
 // Curves are the EC curves offered for new keys.
 var Curves = func() []string {

@@ -53,7 +53,7 @@ func (v validity) days() int {
 type profile struct {
 	ID       string
 	Group    string // "ca", "cert" or "keys"
-	Key      string // key choice of keyGroups
+	Key      string // keys: key choice of keyGroups; certificates: the key family (keyGroups label) preselected
 	Validity []validity
 	Default  int    // index into Validity
 	Issuer   string // "self" (root only), "ca" (a CA required) or "any"
@@ -72,25 +72,28 @@ const (
 	fieldOrg   = "org" // O and C
 )
 
+// certValidity are the lifetimes of the end-entity presets.
+var certValidity = []validity{{45, "d"}, {90, "d"}, {180, "d"}, {1, "y"}, {2, "y"}, {3, "y"}}
+
 var profiles = []profile{
-	{ID: "root-ca", Group: "ca", Key: "EC:P-384", Validity: []validity{{10, "y"}, {20, "y"}, {30, "y"}}, Default: 1,
+	{ID: "root-ca", Group: "ca", Key: "newkey.group.ec", Validity: []validity{{10, "y"}, {15, "y"}, {20, "y"}, {25, "y"}, {30, "y"}}, Default: 2,
 		Issuer: "self", Fields: []string{fieldCN, fieldOrg},
 		Ext: pki.ExtSpec{CA: 1, BCCritical: true, PathLen: "1", SubKey: true, KeyUse: kuKeyCertSign | kuCRLSign, KUCritical: true}},
-	{ID: "intermediate-ca", Group: "ca", Key: "EC:P-256", Validity: []validity{{5, "y"}, {10, "y"}, {15, "y"}}, Default: 1,
+	{ID: "intermediate-ca", Group: "ca", Key: "newkey.group.ec", Validity: []validity{{5, "y"}, {10, "y"}, {15, "y"}, {20, "y"}}, Default: 1,
 		Issuer: "ca", Fields: []string{fieldCN, fieldOrg},
 		Ext: pki.ExtSpec{CA: 1, BCCritical: true, PathLen: "0", SubKey: true, AuthKey: true, KeyUse: kuKeyCertSign | kuCRLSign, KUCritical: true}},
-	{ID: "tls-server", Group: "cert", Key: "EC:P-256", Validity: []validity{{90, "d"}, {397, "d"}, {2, "y"}}, Default: 1,
+	{ID: "tls-server", Group: "cert", Key: "newkey.group.ec", Validity: certValidity, Default: 3,
 		Issuer: "any", Fields: []string{fieldHosts},
 		Ext:   pki.ExtSpec{CA: 2, SubKey: true, AuthKey: true, KeyUse: kuDigitalSignature, KUCritical: true, EKU: []string{"serverAuth"}},
 		KURSA: kuDigitalSignature | kuKeyEncipherment},
-	{ID: "tls-client", Group: "cert", Key: "EC:P-256", Validity: []validity{{90, "d"}, {1, "y"}, {2, "y"}}, Default: 1,
+	{ID: "tls-client", Group: "cert", Key: "newkey.group.ec", Validity: certValidity, Default: 3,
 		Issuer: "any", Fields: []string{fieldCN, fieldEmail},
 		Ext: pki.ExtSpec{CA: 2, SubKey: true, AuthKey: true, KeyUse: kuDigitalSignature, KUCritical: true, EKU: []string{"clientAuth"}}},
-	{ID: "smime", Group: "cert", Key: "RSA:3072", Validity: []validity{{1, "y"}, {2, "y"}, {3, "y"}}, Default: 1,
+	{ID: "smime", Group: "cert", Key: "newkey.group.rsa", Validity: certValidity, Default: 3,
 		Issuer: "any", Fields: []string{fieldEmail, fieldCN},
 		Ext:   pki.ExtSpec{CA: 2, SubKey: true, AuthKey: true, KeyUse: kuDigitalSignature, KUCritical: true, EKU: []string{"emailProtection"}},
 		KURSA: kuDigitalSignature | kuKeyEncipherment, KUEC: kuDigitalSignature | kuKeyAgreement},
-	{ID: "code-signing", Group: "cert", Key: "EC:P-256", Validity: []validity{{1, "y"}, {3, "y"}, {5, "y"}}, Default: 1,
+	{ID: "code-signing", Group: "cert", Key: "newkey.group.ec", Validity: certValidity, Default: 3,
 		Issuer: "any", Fields: []string{fieldCN, fieldOrg},
 		Ext: pki.ExtSpec{CA: 2, SubKey: true, AuthKey: true, KeyUse: kuDigitalSignature, KUCritical: true, EKU: []string{"codeSigning"}}},
 	{ID: "ssh", Group: "keys", Key: "Ed25519", Link: "new/sshkey"},
@@ -147,9 +150,18 @@ func keyLabel(v string) string {
 	return v
 }
 
+// newKey is the key the profile preselects: for certificates the
+// database's default variant of its key family.
+func (p *profile) newKey(settings map[string]string) string {
+	if p.Group == "keys" {
+		return p.Key
+	}
+	return defaultKey(settings, p.Key)
+}
+
 // summary is the one line on the profile's card: key, lifetime, purpose.
-func (p *profile) summary(pr func(string, ...any) string) string {
-	parts := []string{keyLabel(p.Key)}
+func (p *profile) summary(pr func(string, ...any) string, settings map[string]string) string {
+	parts := []string{keyLabel(p.newKey(settings))}
 	if p.Group == "keys" {
 		if p.ID == "openpgp" {
 			parts = []string{"Ed25519 + X25519"}

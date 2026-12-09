@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -28,6 +29,7 @@ type purposeCard struct {
 	Help    string // message key
 	Summary string
 	Href    string
+	Off     string // message key why it cannot be used yet; "" when it can
 }
 
 // purposePage lets the user start from what the certificate or key is
@@ -56,13 +58,16 @@ func (s *Server) purposePage(w http.ResponseWriter, r *http.Request) {
 	}
 	base := dbPath(ds.DBName)
 	groups := map[string][]purposeCard{}
+	canSignCA := len(caSigners(snap)) > 0
 	for _, p := range profiles {
-		c := purposeCard{ID: p.ID, Title: "profile." + p.ID, Help: "profile." + p.ID + ".help", Summary: p.summary(pr.T)}
+		c := purposeCard{ID: p.ID, Title: "profile." + p.ID, Help: "profile." + p.ID + ".help", Summary: p.summary(pr.T, snap.Settings)}
 		switch {
 		case p.Link != "":
 			c.Href = base + p.Link
 		case p.Issuer == "self" && len(carry) > 0:
 			continue // a root CA is neither issued by another CA nor made from a request
+		case p.Issuer == "ca" && !canSignCA:
+			c.Off = "purpose.needca"
 		default:
 			c.Href = base + "create/" + p.ID + query
 		}
@@ -105,36 +110,46 @@ type quickForm struct {
 	PubCDP, PubAIA bool // the issuer's published CRL and certificate
 }
 
-func parseQuick(r *http.Request, p *profile) *quickForm {
+func parseQuick(r *http.Request, p *profile, snap *db.Snapshot) *quickForm {
 	g := func(k string) string { return strings.TrimSpace(r.PostFormValue(k)) }
 	q := &quickForm{Profile: p, Hosts: g("hosts"), CN: g("cn"), Email: g("email"), Org: g("org"), Country: g("country"),
 		Issuer: g("issuer"), Validity: g("validity"), KeyMode: g("keymode"), NewKey: g("newkey")}
 	q.KeyID, _ = strconv.ParseInt(g("keyid"), 10, 64)
 	q.FromReq, _ = strconv.ParseInt(g("fromreq"), 10, 64)
 	q.PubCDP, q.PubAIA = g("pubcdp") != "", g("pubaia") != ""
-	q.normalize()
+	q.normalize(snap)
 	return q
 }
 
-func (q *quickForm) normalize() {
+// normalize keeps the form to what the profile offers: its lifetimes, the
+// database's default keys, and key sources that exist.
+func (q *quickForm) normalize(snap *db.Snapshot) {
 	p := q.Profile
 	if p.Issuer == "self" {
 		q.Issuer = "self"
 	}
-	if _, ok := parseValidity(q.Validity); !ok {
+	if !slices.ContainsFunc(p.Validity, func(v validity) bool { return v.String() == q.Validity }) {
 		q.Validity = p.defaultValidity().String()
 	}
-	if !offeredKey(q.NewKey) {
-		q.NewKey = p.Key
+	if !slices.ContainsFunc(presetKeys(snap.Settings), func(c keyChoice) bool { return c.Value == q.NewKey }) {
+		q.NewKey = p.newKey(snap.Settings)
 	}
-	switch q.KeyMode {
-	case "existing", "request":
+	ch := choices(snap)
+	switch {
+	case q.KeyMode == "existing" && len(ch.Keys) > 0:
+	case q.KeyMode == "request" && len(ch.Requests) > 0 && p.Issuer != "self":
 	default:
 		q.KeyMode = "new"
 	}
-	if p.Issuer == "self" && q.KeyMode == "request" {
-		q.KeyMode = "new"
+}
+
+// signers are the CAs that may issue the profile's certificates: for an
+// intermediate CA only those whose path length allows another CA.
+func (q *quickForm) signers(snap *db.Snapshot) []choice {
+	if q.Profile.Issuer == "ca" {
+		return caSigners(snap)
 	}
+	return choices(snap).Signers
 }
 
 // splitHosts reads host names and IP addresses separated by lines, commas
@@ -232,7 +247,7 @@ func (q *quickForm) check(snap *db.Snapshot) string {
 	}
 	if q.Issuer != "self" || p.Issuer == "ca" {
 		id, _ := strconv.ParseInt(q.Issuer, 10, 64)
-		if !isSigner(snap, id) {
+		if !slices.ContainsFunc(q.signers(snap), func(c choice) bool { return c.ID == id }) {
 			return "profile.error.issuer"
 		}
 	}
@@ -251,69 +266,76 @@ func isSigner(snap *db.Snapshot, id int64) bool {
 	return false
 }
 
-// summaryRow is one line of "What you will get".
-type summaryRow struct {
-	Label string // message key
-	Value string
+// certSummary describes the certificate a form would create, for the
+// confirmation before it is created.
+type certSummary struct {
+	Err                 string
+	Icon                string // profile ID, or "manual"
+	Title               string // the common name, else the name
+	Subject             string
+	Issuer              string // "" when self-signed
+	Key, Signature      string
+	Serial              string
+	NotBefore, NotAfter string
+	Duration            string
+	Exts                []pki.Extension
+	Warnings            []string
 }
 
-// quickSummary describes what the form would create, for the side panel.
-func (s *Server) quickSummary(r *http.Request, snap *db.Snapshot, q *quickForm) map[string]any {
+// certSummary describes what the editor form would create.
+func (s *Server) certSummary(r *http.Request, snap *db.Snapshot, f *editorForm) *certSummary {
 	pr := s.printer(r)
 	ds := dbSession(r)
-	f, _ := q.editor(snap, false)
-	if len(f.subject()) == 0 {
-		f.fillSubject([]pki.DNAttr{{Name: "CN", Value: "…"}}) // nothing entered yet
+	out := &certSummary{Icon: "manual", Title: f.Name}
+	if p := profileByID(f.Profile); p != nil {
+		out.Icon = p.ID
 	}
-	out := map[string]any{}
-	var rows []summaryRow
-	add := func(label, value string) { rows = append(rows, summaryRow{label, value}) }
-
 	params, err := f.params()
 	if err != nil {
-		out["Err"] = err.Error()
+		out.Err = err.Error()
 		return out
 	}
 	exts, subject, err := ds.Handle.Preview(r.Context(), params)
 	if err != nil {
-		out["Err"] = err.Error()
+		out.Err = err.Error()
 		return out
 	}
-	name := pki.FormatName(subject)
-	if name == "" {
-		name = "—"
+	out.Subject = pki.FormatName(subject)
+	if cn := pki.CommonName(subject); cn != "" {
+		out.Title = cn
 	}
-	add("summary.name", name)
+	if out.Title == "" {
+		out.Title = out.Subject
+	}
 
 	// the key, and the key that signs
 	var subjectSPKI []byte
-	switch q.KeyMode {
-	case "existing":
+	switch {
+	case f.KeyMode == "existing":
 		for _, k := range snap.Keys {
-			if k.ID == q.KeyID {
+			if k.ID == f.KeyID {
 				subjectSPKI = k.Public
-				add("summary.key", pr.T("summary.key.existing", k.Name, describeKey(k.Public)))
+				out.Key = pr.T("summary.key.existing", k.Name, describeKey(k.Public))
 			}
 		}
-	case "request":
+	case f.Kind == "cert" && f.FromReq != 0:
 		for _, rq := range snap.Requests {
-			if rq.ID == q.FromReq {
+			if rq.ID == f.FromReq {
 				if req, err := pki.ParseCertificateRequest(rq.DER); err == nil {
 					subjectSPKI = req.RawSubjectPublicKeyInfo
-					add("summary.key", pr.T("summary.key.request", rq.Name, describeKey(subjectSPKI)))
+					out.Key = pr.T("summary.key.request", rq.Name, describeKey(subjectSPKI))
 				}
 			}
 		}
 	default:
-		add("summary.key", pr.T("summary.key.new", keyLabel(q.NewKey)))
+		out.Key = pr.T("summary.key.new", keyLabel(f.NewKey))
 	}
 	var signerSPKI []byte
-	signerName := ""
 	var signerCert *db.Cert
-	if id, err := strconv.ParseInt(q.Issuer, 10, 64); err == nil {
+	if id, err := strconv.ParseInt(f.Signer, 10, 64); err == nil {
 		for _, c := range snap.Certs {
 			if c.ID == id {
-				signerCert, signerName = c, c.Name
+				signerCert, out.Issuer = c, c.Name
 				for _, k := range snap.Keys {
 					if k.ID == c.KeyID {
 						signerSPKI = k.Public
@@ -324,37 +346,43 @@ func (s *Server) quickSummary(r *http.Request, snap *db.Snapshot, q *quickForm) 
 	} else {
 		signerSPKI = subjectSPKI
 	}
-	add("summary.signature", s.signatureText(r, f.Hash, signerSPKI, q))
-	if signerName != "" {
-		add("summary.issuer", signerName)
+	out.Signature = s.signatureText(r, f.Hash, signerSPKI, f.NewKey)
+	out.Serial = pr.T("summary.serial.random", store.SerialLen(snap))
+	nb, na := params.NotBefore.UTC(), params.NotAfter.UTC()
+	out.NotBefore = nb.Format("2006-01-02 15:04")
+	if f.NoExpiry {
+		out.NotAfter, out.Duration = "—", pr.T("cert.noexpiry")
 	} else {
-		add("summary.issuer", pr.T("editor.selfsigned"))
+		out.NotAfter = na.Format("2006-01-02 15:04")
+		out.Duration = durationText(pr.T, nb, na)
 	}
-	add("summary.serial", pr.T("summary.serial.random", store.SerialLen(snap)))
-	if !params.NotBefore.IsZero() {
-		add("summary.validity", params.NotBefore.Format("2006-01-02")+" – "+params.NotAfter.Format("2006-01-02"))
-	}
-	out["Rows"] = rows
-	var shown []pkix.Extension
 	for _, e := range exts {
 		if !e.Id.Equal(oidSKI) && !e.Id.Equal(oidAKI) { // key identifiers: always there, never interesting
-			shown = append(shown, e)
+			out.Exts = append(out.Exts, pki.DecodeExtensions([]pkix.Extension{e})...)
 		}
 	}
-	out["Exts"] = pki.DecodeExtensions(shown)
-
-	var warns []string
-	v, _ := parseValidity(q.Validity)
-	if q.Profile.ID == "tls-server" && v.days() > 825 {
-		warns = append(warns, pr.T("summary.warn.apple"))
+	if f.Profile == "tls-server" && !f.NoExpiry && na.Sub(nb) > 825*24*time.Hour {
+		out.Warnings = append(out.Warnings, pr.T("summary.warn.apple"))
 	}
 	if signerCert != nil {
-		if info := pki.DescribeCert(signerCert.DER); !info.NoExpiry && info.NotAfter.Before(params.NotAfter) {
-			warns = append(warns, pr.T("summary.warn.outlives", info.NotAfter.UTC().Format("2006-01-02")))
+		if info := pki.DescribeCert(signerCert.DER); !info.NoExpiry && (f.NoExpiry || info.NotAfter.Before(na)) {
+			out.Warnings = append(out.Warnings, pr.T("summary.warn.outlives", info.NotAfter.UTC().Format("2006-01-02")))
 		}
 	}
-	out["Warnings"] = warns
 	return out
+}
+
+// durationText names the time between two instants in whole years,
+// months or days.
+func durationText(t func(string, ...any) string, from, to time.Time) string {
+	days := int(to.Sub(from).Hours()/24 + 0.5)
+	switch {
+	case days >= 365 && days%365 == 0:
+		return validityText(t, validity{days / 365, "y"})
+	case days >= 365 && to.Equal(from.AddDate(days/365, 0, 0)):
+		return validityText(t, validity{days / 365, "y"})
+	}
+	return validityText(t, validity{days, "d"})
 }
 
 func describeKey(spki []byte) string {
@@ -374,13 +402,13 @@ func describeKey(spki []byte) string {
 
 // signatureText names the signature algorithm a hash choice gives with
 // the signer's key (spki; nil: a key still to be generated).
-func (s *Server) signatureText(r *http.Request, hash string, spki []byte, q *quickForm) string {
+func (s *Server) signatureText(r *http.Request, hash string, spki []byte, newKey string) string {
 	pr := s.printer(r)
 	alg, auto := "", ""
 	if spki != nil {
 		alg = pki.DescribePublicKey(spki).Algorithm
 		auto = pki.AutoHashName(spki)
-	} else if spec, err := parseKeyChoice(q.NewKey); err == nil {
+	} else if spec, err := parseKeyChoice(newKey); err == nil {
 		alg = spec.Type
 		auto = pki.AutoHashNameForSpec(*spec)
 	}
@@ -421,13 +449,12 @@ func (s *Server) profilePage(w http.ResponseWriter, r *http.Request) {
 	}
 	q := &quickForm{Profile: p, Issuer: "self", PubCDP: s.published(), PubAIA: s.published()}
 	query := r.URL.Query()
-	if sg := query.Get("signer"); sg != "" && isSigner(snap, atoi64(sg)) {
+	signers := q.signers(snap)
+	if sg := query.Get("signer"); sg != "" && slices.ContainsFunc(signers, func(c choice) bool { return c.ID == atoi64(sg) }) {
 		q.Issuer = sg
-	} else if p.Issuer != "self" {
+	} else if p.Issuer != "self" && len(signers) > 0 {
 		// the newest CA that can sign, as most certificates come from it
-		if sg := choices(snap).Signers; len(sg) > 0 {
-			q.Issuer = strconv.FormatInt(sg[len(sg)-1].ID, 10)
-		}
+		q.Issuer = strconv.FormatInt(signers[len(signers)-1].ID, 10)
 	}
 	if id := atoi64(query.Get("req")); id != 0 {
 		for _, rq := range snap.Requests {
@@ -439,8 +466,8 @@ func (s *Server) profilePage(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	q.normalize()
-	s.renderQuick(w, r, http.StatusOK, snap, q, "")
+	q.normalize(snap)
+	s.renderQuick(w, r, http.StatusOK, snap, q, nil, "")
 }
 
 func atoi64(s string) int64 {
@@ -487,7 +514,7 @@ func chooserBack(r *http.Request, dbName string) string {
 	return back
 }
 
-func (s *Server) renderQuick(w http.ResponseWriter, r *http.Request, status int, snap *db.Snapshot, q *quickForm, errKey string, errArgs ...any) {
+func (s *Server) renderQuick(w http.ResponseWriter, r *http.Request, status int, snap *db.Snapshot, q *quickForm, confirm *certSummary, errKey string, errArgs ...any) {
 	ds := dbSession(r)
 	var vals []map[string]string
 	pr := s.printer(r)
@@ -495,11 +522,11 @@ func (s *Server) renderQuick(w http.ResponseWriter, r *http.Request, status int,
 		vals = append(vals, map[string]string{"Value": v.String(), "Label": validityText(pr.T, v)})
 	}
 	pg := &page{Title: "profile." + q.Profile.ID, Tab: "certs", Error: errKey, Data: map[string]any{
-		"Q": q, "C": choices(snap), "Validities": vals, "Summary": s.quickSummary(r, snap, q),
-		"Picker": newKeyPicker("newkey", q.NewKey, ds.DBName, store.Expert(snap)),
-		"Hosts":  q.Profile.has(fieldHosts), "CN": q.Profile.has(fieldCN), "Email": q.Profile.has(fieldEmail),
+		"Q": q, "C": choices(snap), "Signers": q.signers(snap), "Validities": vals, "Keys": presetKeys(snap.Settings),
+		"Hosts": q.Profile.has(fieldHosts), "CN": q.Profile.has(fieldCN), "Email": q.Profile.has(fieldEmail),
 		"Org": q.Profile.has(fieldOrg), "SelfOnly": q.Profile.Issuer == "self", "CAOnly": q.Profile.Issuer == "ca",
-		"Published": s.published(), "BaseURLs": s.store.BaseURLs, "Back": chooserBack(r, ds.DBName),
+		"Published": s.published(), "Back": chooserBack(r, ds.DBName),
+		"Confirm": confirm, "ConfirmForm": "quick",
 	}}
 	if len(errArgs) > 0 {
 		pg.ErrorArg = fmt.Sprint(errArgs[0])
@@ -507,8 +534,8 @@ func (s *Server) renderQuick(w http.ResponseWriter, r *http.Request, status int,
 	s.render(w, r, status, "profile", pg)
 }
 
-// profileSubmit refreshes the summary (htmx), opens the full editor with
-// the form's values, or creates the certificate.
+// profileSubmit opens the full editor with the form's values, shows what
+// would be created for confirmation, or creates the certificate.
 func (s *Server) profileSubmit(w http.ResponseWriter, r *http.Request) {
 	p := s.profileFor(w, r)
 	if p == nil {
@@ -519,24 +546,25 @@ func (s *Server) profileSubmit(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
-	q := parseQuick(r, p)
-	switch r.PostFormValue("action") {
-	case "summary":
-		s.render(w, r, http.StatusOK, "profile", &page{Data: map[string]any{"fragment": "summary", "Summary": s.quickSummary(r, snap, q)}})
-		return
-	case "editor":
+	q := parseQuick(r, p, snap)
+	action := r.PostFormValue("action")
+	if action == "editor" {
 		f, _ := q.editor(snap, false)
 		s.renderEditor(w, r, http.StatusOK, f, snap, "")
 		return
 	}
 	f, problem := q.editor(snap, true)
 	if problem != "" {
-		s.renderQuick(w, r, http.StatusUnprocessableEntity, snap, q, problem)
+		s.renderQuick(w, r, http.StatusUnprocessableEntity, snap, q, nil, problem)
 		return
 	}
 	f.NotBefore = time.Now().UTC().Format("2006-01-02T15:04")
+	if action == "review" {
+		s.renderQuick(w, r, http.StatusOK, snap, q, s.certSummary(r, snap, f), "")
+		return
+	}
 	s.issue(w, r, snap, f, func(errKey string, args ...any) {
 		q.NeedPass = errKey == "editor.error.keypass"
-		s.renderQuick(w, r, http.StatusUnprocessableEntity, snap, q, errKey, args...)
+		s.renderQuick(w, r, http.StatusUnprocessableEntity, snap, q, nil, errKey, args...)
 	})
 }

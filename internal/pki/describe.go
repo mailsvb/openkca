@@ -371,3 +371,26 @@ func sigAlgText(alg x509.SignatureAlgorithm, der []byte) string {
 
 // FormatBits renders a key size for lists, e.g. "2048 bit".
 func FormatBits(n int) string { return fmt.Sprintf("%d bit", n) }
+
+// CAPathLen reads a certificate's basic constraints: whether it is a CA
+// and its path length constraint (-1: none, or no basic constraints).
+func CAPathLen(der []byte) (ca bool, pathLen int) {
+	var cert struct{ TBS tbsFallback }
+	if _, err := asn1.Unmarshal(der, &cert); err != nil {
+		return false, -1
+	}
+	for _, e := range cert.TBS.Extensions {
+		if !e.Id.Equal(oidBC) {
+			continue
+		}
+		var bc struct {
+			CA      bool `asn1:"optional"`
+			PathLen int  `asn1:"optional,default:-1"`
+		}
+		if _, err := asn1.Unmarshal(e.Value, &bc); err != nil {
+			return false, -1
+		}
+		return bc.CA, bc.PathLen
+	}
+	return false, -1
+}
