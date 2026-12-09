@@ -765,6 +765,7 @@ type optionRow struct {
 	Default                 bool
 	Choices                 []string
 	Labels                  map[string]string // message keys of choices shown translated
+	Plain                   map[string]string // labels of choices shown as they are
 	Units                   []string
 	Min, Max                int    // number: bounds
 	Num                     string // expiry: number part
@@ -849,7 +850,18 @@ func (s *Server) options(w http.ResponseWriter, r *http.Request) {
 		}
 		rows = append(rows, row)
 	}
-	p := &page{Title: "options.title", Tab: "options", Data: map[string]any{"Options": rows, "Schema": snap.Schema}}
+	var keyRows []optionRow
+	for _, d := range keyDefaults {
+		_, set := snap.Settings[d.Option]
+		row := optionRow{Key: d.Option, Label: d.Group, Value: defaultKey(snap.Settings, d.Group), Default: !set,
+			Kind: "select", Plain: map[string]string{}}
+		for _, c := range groupChoices(d.Group) {
+			row.Choices = append(row.Choices, c.Value)
+			row.Plain[c.Value] = c.Label
+		}
+		keyRows = append(keyRows, row)
+	}
+	p := &page{Title: "options.title", Tab: "options", Data: map[string]any{"Options": rows, "KeyDefaults": keyRows, "Schema": snap.Schema}}
 	switch q := r.URL.Query(); {
 	case q.Get("notice") == "saved":
 		p.Notice = "options.saved"

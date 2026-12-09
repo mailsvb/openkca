@@ -352,7 +352,7 @@ func TestEditorFlow(t *testing.T) {
 		}
 		return strings.TrimSuffix(strings.Split(strings.Split(loc, "/item/")[1], "?")[0], "/")
 	}
-	ca := url.Values{"name": {"Web Root"}, "dn.C": {"DE"}, "dn.O": {"Web"}, "dn.CN": {"Web Root"},
+	ca := url.Values{"name": {"Web Root"}, "subj.0.key": {"C"}, "subj.0.val": {"DE"}, "subj.1.key": {"O"}, "subj.1.val": {"Web"}, "subj.2.key": {"CN"}, "subj.2.val": {"Web Root"},
 		"keymode": {"new"}, "newkey": {"EC:P-256"}, "signer": {"self"}, "hash": {"sha256"},
 		"notbefore": {"2026-01-01T00:00"}, "validn": {"10"}, "validunit": {"y"},
 		"ca": {"1"}, "bccritical": {"1"}, "subkey": {"1"}, "ku.5": {"1"}, "ku.6": {"1"}, "kucritical": {"1"}}
@@ -375,7 +375,7 @@ func TestEditorFlow(t *testing.T) {
 	rootID := itemFrom(post("/db/ed/new/cert", ca))
 
 	// CSR with a new key, then signed by the root from the request.
-	csr := url.Values{"dn.CN": {"svc.example.org"}, "keymode": {"new"}, "newkey": {"RSA:2048"}, "hash": {"sha256"},
+	csr := url.Values{"subj.0.key": {"CN"}, "subj.0.val": {"svc.example.org"}, "keymode": {"new"}, "newkey": {"RSA:2048"}, "hash": {"sha256"},
 		"san": {"DNS:copycn"}, "ku.0": {"1"}, "eku.serverAuth": {"1"}}
 	reqID := itemFrom(post("/db/ed/new/request", csr))
 	leaf := url.Values{"fromreq": {reqID}, "reqsubject": {"1"}, "copyreqext": {"1"}, "signer": {rootID}, "hash": {"sha256"},
@@ -418,7 +418,25 @@ func TestEditorFlow(t *testing.T) {
 	if r, _ := c.Get(ts.URL + "/db/ed/options"); !strings.Contains(body(t, r), `name="pkcs12_iterations" value="300000" min="2048" max="10000000"`) {
 		t.Fatal("pkcs12_iterations not shown")
 	}
-	r = post("/db/ed/new/cert", url.Values{"dn.CN": {"no org"}, "keymode": {"new"}, "newkey": {"EC:P-256"}, "signer": {rootID},
+	// default key types: only a family's variants, then used by the presets
+	opts.Set("default_key_rsa", "RSA:1024")
+	if loc := post("/db/ed/options", opts).Header.Get("Location"); !strings.Contains(loc, "key=default_key_rsa") {
+		t.Fatalf("RSA 1024 as default key: %s", loc)
+	}
+	opts.Set("default_key_rsa", "RSA:6144")
+	opts.Set("default_key_ec", "EC:P-521")
+	if loc := post("/db/ed/options", opts).Header.Get("Location"); !strings.Contains(loc, "notice=saved") {
+		t.Fatalf("default keys: %s", loc)
+	}
+	if r, _ := c.Get(ts.URL + "/db/ed/options"); !strings.Contains(body(t, r), `<option value="EC:P-521" selected>ECDSA P-521</option>`) {
+		t.Fatal("default ECDSA key not shown")
+	}
+	if r, _ := c.Get(ts.URL + "/db/ed/create/tls-server"); !regexp.MustCompile(`value="EC:P-521" checked>\s*<span><strong>ECDSA P-521`).MatchString(body(t, r)) {
+		t.Fatal("the preset does not preselect the database's ECDSA key")
+	}
+	delete(opts, "default_key_rsa")
+	delete(opts, "default_key_ec")
+	r = post("/db/ed/new/cert", url.Values{"subj.0.key": {"CN"}, "subj.0.val": {"no org"}, "keymode": {"new"}, "newkey": {"EC:P-256"}, "signer": {rootID},
 		"hash": {"sha384"}, "notbefore": {"2026-01-01T00:00"}, "validn": {"1"}, "validunit": {"y"}})
 	if r.StatusCode != http.StatusUnprocessableEntity || !strings.Contains(body(t, r), "mandatory subject entry O") {
 		t.Fatal("mandatory_dn not enforced")
@@ -553,7 +571,7 @@ func TestTemplatePages(t *testing.T) {
 	}
 	post("/db/sample.xdb/login", url.Values{"password": {"secret"}})
 	finishConversion(t, ts, c, "sample.xdb")
-	r := post("/db/sample/new/template", url.Values{"name": {"web tmpl"}, "dn.O": {"Web Org"}, "ca": {"2"}, "subkey": {"1"},
+	r := post("/db/sample/new/template", url.Values{"name": {"web tmpl"}, "subj.0.key": {"O"}, "subj.0.val": {"Web Org"}, "ca": {"2"}, "subkey": {"1"},
 		"ku.0": {"1"}, "eku.clientAuth": {"1"}, "san": {"email:copy"}, "validn": {"2"}, "validunit": {"y"},
 		"advext": {"certificatePolicies = 1.2.3.4"}})
 	loc := r.Header.Get("Location")
@@ -567,7 +585,7 @@ func TestTemplatePages(t *testing.T) {
 		t.Fatal("edit page not filled")
 	}
 	// Applying the template in the certificate editor fills the form.
-	r = post("/db/sample/new/cert", url.Values{"action": {"apply-all"}, "template": {tid}, "dn.CN": {"kept?"}})
+	r = post("/db/sample/new/cert", url.Values{"action": {"apply-all"}, "template": {tid}, "subj.0.key": {"CN"}, "subj.0.val": {"kept?"}})
 	b := body(t, r)
 	if !strings.Contains(b, `value="Web Org"`) || !strings.Contains(b, `name="eku.clientAuth" value="1" checked`) {
 		t.Fatal("apply-all did not fill the editor")

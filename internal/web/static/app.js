@@ -576,3 +576,27 @@
     menu.querySelector("summary").classList.toggle("active", on);
   });
 })();
+
+// Subject rows: as soon as the last row gets a value, an empty row is
+// added below it for the next attribute (the server reads subj.N.key and
+// subj.N.val and drops rows without a value).
+(function () {
+  "use strict";
+  document.addEventListener("input", function (ev) {
+    var input = ev.target;
+    if (!input.matches || !input.matches("[data-subjectrows] .subjectrow input")) { return; }
+    var row = input.closest(".subjectrow");
+    var list = row.parentNode;
+    if (row !== list.lastElementChild || input.value === "") { return; }
+    var n = list.children.length;
+    if (n >= 64) { return; }
+    var next = row.cloneNode(true);
+    var sel = next.querySelector("select");
+    var val = next.querySelector("input");
+    sel.name = "subj." + n + ".key";
+    sel.value = "";
+    val.name = "subj." + n + ".val";
+    val.value = "";
+    list.appendChild(next);
+  });
+})();

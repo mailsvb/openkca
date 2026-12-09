@@ -19,6 +19,19 @@
   {{end}}
   </tbody>
 </table>
+<h2 id="keydefaults">{{T "options.keydefaults"}}</h2>
+<p class="muted">{{T "options.keydefaults.help"}}</p>
+<table class="kv">
+  <thead><tr><th>{{T "options.keytype"}}</th><th>{{T "options.value"}}</th><th class="muted">{{T "options.key"}}</th></tr></thead>
+  <tbody>
+  {{range .Data.KeyDefaults}}{{$o := .}}
+    <tr><th><label for="opt-{{.Key}}">{{T .Label}}</label></th><td>
+    <select id="opt-{{.Key}}" name="{{.Key}}">{{range .Choices}}<option value="{{.}}"{{if eq . $o.Value}} selected{{end}}>{{index $o.Plain .}}</option>{{end}}</select>
+    {{if .Default}} <span class="muted small">{{T "options.default"}}</span>{{end}}
+    </td><td class="mono small muted">{{.Key}}</td></tr>
+  {{end}}
+  </tbody>
+</table>
 <div class="actions"><button type="submit">{{T "options.save"}}</button>
 <a href="/db/{{.DB.Name}}/methods">{{T "methods.link"}}</a></div>
 </form>

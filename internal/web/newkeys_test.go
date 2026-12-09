@@ -64,7 +64,7 @@ func TestNewKeyTypesUI(t *testing.T) {
 		t.Error("options lack the PSS hash choices")
 	}
 
-	ca := url.Values{"name": {"PQ Root"}, "dn.CN": {"PQ Root"}, "keymode": {"new"}, "newkey": {"Composite:MLDSA65-Ed25519-SHA512"},
+	ca := url.Values{"name": {"PQ Root"}, "subj.0.key": {"CN"}, "subj.0.val": {"PQ Root"}, "keymode": {"new"}, "newkey": {"Composite:MLDSA65-Ed25519-SHA512"},
 		"signer": {"self"}, "hash": {"sha256"}, "notbefore": {"2026-01-01T00:00"}, "validn": {"10"}, "validunit": {"y"},
 		"ca": {"1"}, "bccritical": {"1"}, "subkey": {"1"}, "ku.5": {"1"}, "ku.6": {"1"}}
 	rootID := itemFrom(post("/db/pq/new/cert", ca))
@@ -75,7 +75,7 @@ func TestNewKeyTypesUI(t *testing.T) {
 		}
 	}
 
-	kem := url.Values{"name": {"kem"}, "dn.CN": {"kem"}, "keymode": {"new"}, "newkey": {"ML-KEM:ML-KEM-768"},
+	kem := url.Values{"name": {"kem"}, "subj.0.key": {"CN"}, "subj.0.val": {"kem"}, "keymode": {"new"}, "newkey": {"ML-KEM:ML-KEM-768"},
 		"signer": {rootID}, "hash": {"sha256"}, "notbefore": {"2026-01-01T00:00"}, "validn": {"1"}, "validunit": {"y"},
 		"ca": {"2"}, "subkey": {"1"}, "authkey": {"1"}, "ku.4": {"1"}}
 	kemID := itemFrom(post("/db/pq/new/cert", kem))
@@ -95,7 +95,7 @@ func TestNewKeyTypesUI(t *testing.T) {
 		t.Errorf("self-signed X448 certificate: %d", r.StatusCode)
 	}
 
-	rsa := url.Values{"name": {"pss"}, "dn.CN": {"pss"}, "keymode": {"new"}, "newkey": {"RSA:2048"}, "signer": {"self"},
+	rsa := url.Values{"name": {"pss"}, "subj.0.key": {"CN"}, "subj.0.val": {"pss"}, "keymode": {"new"}, "newkey": {"RSA:2048"}, "signer": {"self"},
 		"hash": {"sha384-pss"}, "notbefore": {"2026-01-01T00:00"}, "validn": {"1"}, "validunit": {"y"}}
 	rsaID := itemFrom(post("/db/pq/new/cert", rsa))
 	if b := get("/db/pq/item/" + rsaID); !strings.Contains(b, "SHA384-RSAPSS") {

@@ -84,7 +84,7 @@ func TestKeyPageAndStatus(t *testing.T) {
 		t.Error("the certificates toolbar still has the full editor button, or lacks Create")
 	}
 
-	cert := url.Values{"name": {"Root"}, "dn.CN": {"Root CN"}, "keymode": {"new"}, "newkey": {"EC:P-256"},
+	cert := url.Values{"name": {"Root"}, "subj.0.key": {"CN"}, "subj.0.val": {"Root CN"}, "keymode": {"new"}, "newkey": {"EC:P-256"},
 		"signer": {"self"}, "hash": {"sha256"}, "notbefore": {"2026-01-01T00:00"}, "validn": {"10"}, "validunit": {"y"},
 		"ca": {"1"}, "bccritical": {"1"}, "subkey": {"1"}, "ku.5": {"1"}, "ku.6": {"1"}}
 	r := post("/db/kp/new/cert", cert)

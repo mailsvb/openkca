@@ -32,12 +32,21 @@
 {{template "foot" .}}
 
 {{define "purposecard"}}
+{{if .Off}}
+<div class="purpose purpose-off" aria-disabled="true">
+  {{template "picon" .ID}}
+  <span><strong>{{T .Title}}</strong>
+    <span class="muted small">{{T .Help}}</span>
+    <span class="warn small">{{T .Off}}</span></span>
+</div>
+{{else}}
 <a class="purpose" href="{{.Href}}">
   {{template "picon" .ID}}
   <span><strong>{{T .Title}}</strong>
     <span class="muted small">{{T .Help}}</span>
     <span class="muted small mono">{{.Summary}}</span></span>
 </a>
+{{end}}
 {{end}}
 
 {{define "picon"}}<svg class="picon" aria-hidden="true" width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">

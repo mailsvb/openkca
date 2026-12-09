@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 )
 
 // TestProfiles creates a hierarchy through the purpose forms and checks
@@ -48,7 +49,8 @@ func TestProfiles(t *testing.T) {
 
 	page := get("/db/p/new")
 	for _, want := range []string{"/db/p/create/root-ca", "/db/p/create/tls-server",
-		"ECDSA P-384 · 20 years · CA, pathlen 1", "ECDSA P-256 · 397 days · serverAuth",
+		"ECDSA P-384 · 20 years · CA, pathlen 1", "ECDSA P-384 · 1 year · serverAuth",
+		`<div class="purpose purpose-off" aria-disabled="true">`, "create a root CA first",
 		`class="back-button" href="/db/p/certs"`, "<h1>Create certificate</h1>", `<a class="purpose" href="/db/p/new/cert">`, "<strong>Manual</strong>"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("purpose page lacks %q", want)
@@ -65,13 +67,41 @@ func TestProfiles(t *testing.T) {
 		t.Error("the full editor has no back arrow to the chooser")
 	}
 
-	// the summary follows the form
-	r := post("/db/p/create/tls-server", url.Values{"action": {"summary"}, "hosts": {"a.example.org 10.1.2.3"}, "issuer": {"self"}})
-	sum := html.UnescapeString(body(t, r))
-	for _, want := range []string{"CN=a.example.org", "DNS:a.example.org", "IP:10.1.2.3", "random, 128 bit", "ECDSA with SHA-256 (from the key)"} {
-		if !strings.Contains(sum, want) {
-			t.Errorf("summary lacks %q", want)
+	// the form offers the database's default of three key types, every
+	// lifetime of the preset, and no key sources that do not exist yet
+	form := get("/db/p/create/tls-server")
+	for _, want := range []string{`value="RSA:3072"`, `value="EC:P-384" checked`, `value="ML-DSA:ML-DSA-65"`,
+		`<option value="45d">45 days</option>`, `<option value="1y" selected>1 year</option>`, `<option value="3y">3 years</option>`,
+		`value="existing" disabled`, `value="request" disabled`} {
+		if !strings.Contains(form, want) {
+			t.Errorf("TLS server form lacks %q", want)
 		}
+	}
+	if strings.Contains(form, `value="Ed25519"`) || strings.Contains(form, "What you will get") || strings.Contains(form, `<dialog class="dialog dialog-wide confirm"`) {
+		t.Error("TLS server form offers other key types, a summary panel or the confirmation")
+	}
+	if b := get("/db/p/create/root-ca"); !strings.Contains(b, `<option value="20y" selected>20 years</option>`) || !strings.Contains(b, `<option value="25y">`) {
+		t.Error("root CA lifetimes")
+	}
+
+	// Create first shows what would be created, for confirmation
+	r := post("/db/p/create/tls-server", url.Values{"action": {"review"}, "hosts": {"a.example.org 10.1.2.3"}, "issuer": {"self"}})
+	sum := html.UnescapeString(body(t, r))
+	for _, want := range []string{`<dialog class="dialog dialog-wide confirm" id="confirm"`, "data-autoopen", "<h2 id=\"confirm-h\">a.example.org</h2>",
+		"DNS:a.example.org", "IP:10.1.2.3", "random, 128 bit", "ECDSA with SHA-384 (from the key)", "new ECDSA P-384",
+		`form="quick" name="action" value="create"`, `>a.example.org 10.1.2.3</textarea>`} {
+		if !strings.Contains(sum, want) {
+			t.Errorf("confirmation lacks %q", want)
+		}
+	}
+	if r := post("/db/p/create/tls-server", url.Values{"action": {"review"}, "issuer": {"self"}}); r.StatusCode != http.StatusUnprocessableEntity ||
+		strings.Contains(body(t, r), `id="confirm"`) {
+		t.Error("an incomplete form was offered for confirmation")
+	}
+	// a key type the preset does not offer falls back to the default
+	r = post("/db/p/create/tls-server", url.Values{"action": {"review"}, "hosts": {"b.example.org"}, "issuer": {"self"}, "newkey": {"Ed25519"}})
+	if b := html.UnescapeString(body(t, r)); !strings.Contains(b, "new ECDSA P-384") {
+		t.Error("a key type outside the preset was taken")
 	}
 
 	root := created(post("/db/p/create/root-ca", url.Values{"action": {"create"}, "cn": {"P Root"}, "org": {"P GmbH"}, "country": {"de"}}))
@@ -89,9 +119,19 @@ func TestProfiles(t *testing.T) {
 	if r := post("/db/p/create/intermediate-ca", url.Values{"action": {"create"}, "cn": {"Sub"}, "issuer": {"self"}}); r.StatusCode != http.StatusUnprocessableEntity {
 		t.Errorf("self-signed intermediate: %d", r.StatusCode)
 	}
+	if b := get("/db/p/new"); strings.Contains(b, "purpose-off") || !strings.Contains(b, "/db/p/create/intermediate-ca") {
+		t.Error("the intermediate CA is still disabled with a root CA")
+	}
 	sub := created(post("/db/p/create/intermediate-ca", url.Values{"action": {"create"}, "cn": {"P Sub"}, "issuer": {root}}))
 	if b := get("/db/p/item/" + sub); !strings.Contains(b, "pathlen:0") || !strings.Contains(b, "ECDSA-SHA384") {
 		t.Error("intermediate lacks pathlen 0 or the root's SHA-384 signature")
+	}
+	// a CA with pathlen 0 cannot issue another CA
+	if r := post("/db/p/create/intermediate-ca", url.Values{"action": {"create"}, "cn": {"P Sub 2"}, "issuer": {sub}}); r.StatusCode != http.StatusUnprocessableEntity {
+		t.Errorf("intermediate under a pathlen 0 CA: %d", r.StatusCode)
+	}
+	if b := get("/db/p/create/intermediate-ca"); strings.Contains(b, `<option value="`+sub+`"`) {
+		t.Error("a pathlen 0 CA is offered as issuer of an intermediate")
 	}
 
 	// required fields
@@ -105,9 +145,9 @@ func TestProfiles(t *testing.T) {
 
 	// RSA keys also encipher
 	tls := created(post("/db/p/create/tls-server", url.Values{"action": {"create"}, "hosts": {"www.example.org\nexample.org"},
-		"issuer": {sub}, "validity": {"90d"}, "newkey": {"RSA:2048"}}))
+		"issuer": {sub}, "validity": {"90d"}, "newkey": {"RSA:3072"}}))
 	b = get("/db/p/item/" + tls)
-	for _, want := range []string{"TLS Web Server Authentication", "Key Encipherment", "DNS:example.org", "ECDSA-SHA256", "CA:FALSE"} {
+	for _, want := range []string{"TLS Web Server Authentication", "Key Encipherment", "DNS:example.org", "ECDSA-SHA384", "CA:FALSE"} {
 		if !strings.Contains(b, want) {
 			t.Errorf("TLS server lacks %q", want)
 		}
@@ -120,7 +160,7 @@ func TestProfiles(t *testing.T) {
 	// the full editor takes the form over, with its purpose
 	r = post("/db/p/create/tls-server", url.Values{"action": {"editor"}, "hosts": {"x.example.org"}, "issuer": {sub}, "validity": {"90d"}})
 	ed := html.UnescapeString(body(t, r))
-	for _, want := range []string{`value="p:tls-server" selected`, `value="DNS:x.example.org"`, "validity (purpose: 397 days)", `name="hash"`} {
+	for _, want := range []string{`value="p:tls-server" selected`, `value="DNS:x.example.org"`, "validity (purpose: 1 year)", `name="hash"`} {
 		if !strings.Contains(ed, want) {
 			t.Errorf("editor from the form lacks %q", want)
 		}
@@ -129,16 +169,44 @@ func TestProfiles(t *testing.T) {
 		t.Error("expert fields shown without the option")
 	}
 	// applying a purpose keeps the subject
-	r = post("/db/p/new/cert", url.Values{"action": {"apply-ext"}, "template": {"p:code-signing"}, "dn.CN": {"kept"}, "keymode": {"new"}})
+	r = post("/db/p/new/cert", url.Values{"action": {"apply-ext"}, "template": {"p:code-signing"}, "subj.0.key": {"CN"}, "subj.0.val": {"kept"}, "keymode": {"new"}})
 	ed = html.UnescapeString(body(t, r))
 	if !strings.Contains(ed, `value="kept"`) || !strings.Contains(ed, `name="eku.codeSigning" value="1" checked`) {
 		t.Error("applying a purpose lost the subject or did not set the usage")
 	}
 	// the expert switch in the editor keeps the form
-	r = post("/db/p/new/cert", url.Values{"action": {"expert-on"}, "dn.CN": {"still"}})
+	r = post("/db/p/new/cert", url.Values{"action": {"expert-on"}, "subj.0.key": {"CN"}, "subj.0.val": {"still"}})
 	ed = html.UnescapeString(body(t, r))
 	if !strings.Contains(ed, `value="still"`) || strings.Contains(ed, `class="card expert" hidden`) {
 		t.Error("expert switch lost the form or did not show the fields")
+	}
+
+	// the subject rows: C first on an empty form, every row kept in order,
+	// rows without a value dropped, and always one empty row to add another
+	ed = html.UnescapeString(body(t, post("/db/p/new/cert", url.Values{"action": {"expert-off"}})))
+	if !strings.Contains(ed, `name="subj.0.key"`) || !strings.Contains(ed, `<option value="C" selected>`) || strings.Contains(ed, `name="subj.1.key"`) {
+		t.Error("an empty editor does not start with one row for C")
+	}
+	r = post("/db/p/new/cert", url.Values{"action": {"expert-off"}, "subj.0.key": {"C"}, "subj.0.val": {"DE"},
+		"subj.1.key": {"O"}, "subj.1.val": {""}, "subj.2.key": {"OU"}, "subj.2.val": {"Ops"}})
+	ed = html.UnescapeString(body(t, r))
+	if !regexp.MustCompile(`(?s)name="subj.0.key".*value="C" selected.*name="subj.0.val" value="DE".*name="subj.1.key".*value="OU" selected.*name="subj.1.val" value="Ops".*name="subj.2.val" value=""`).MatchString(ed) ||
+		strings.Contains(ed, `name="subj.3.key"`) {
+		t.Error("subject rows not kept in order with one empty row after them")
+	}
+	// the manual editor also asks for confirmation, then creates
+	man := url.Values{"action": {"review"}, "subj.0.key": {"CN"}, "subj.0.val": {"Manual One"}, "keymode": {"new"}, "newkey": {"EC:P-256"},
+		"signer": {sub}, "validn": {"30"}, "validunit": {"d"}, "ca": {"2"}, "notbefore": {time.Now().UTC().Format("2006-01-02T15:04")}}
+	r = post("/db/p/new/cert", man)
+	ed = html.UnescapeString(body(t, r))
+	for _, want := range []string{`id="confirm"`, "<h2 id=\"confirm-h\">Manual One</h2>", "P Sub", "30 days", `form="editor" name="action" value="create"`} {
+		if !strings.Contains(ed, want) {
+			t.Errorf("manual confirmation lacks %q", want)
+		}
+	}
+	man.Set("action", "create")
+	if b := get("/db/p/item/" + created(post("/db/p/new/cert", man))); !strings.Contains(b, "Manual One") {
+		t.Error("the confirmed manual certificate was not created")
 	}
 
 	// CA and request pages lead to the purposes
