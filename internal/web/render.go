@@ -78,7 +78,7 @@ func (h *dbHeader) Level() string {
 	return lv
 }
 
-var tabs = []string{"certs", "keys", "requests", "crls", "templates", "connectors"}
+var tabs = []string{"certs", "keys", "requests", "templates", "connectors"}
 
 // dbTabs are the database's own pages, listed after the item tabs.
 var dbTabs = []string{"trash", "audit", "options"}

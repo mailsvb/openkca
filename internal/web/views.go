@@ -371,6 +371,8 @@ func (s *Server) list(w http.ResponseWriter, r *http.Request) {
 
 // detail is the data for an item page.
 type detail struct {
+	// Back is the item the page returns to instead of its list: a CRL's CA.
+	Back       string
 	History    []db.AuditEntry
 	Item       db.Item
 	Kind       string
@@ -594,10 +596,16 @@ func (s *Server) item(w http.ResponseWriter, r *http.Request) {
 	}
 	for _, c := range snap.CRLs {
 		if c.ID == id {
-			d.Item, d.Kind, d.CRL, tab = c.Item, "crl", c, "crls"
+			// Revocation lists belong to their CA's certificate.
+			d.Item, d.Kind, d.CRL, tab = c.Item, "crl", c, "certs"
 			d.CRLInfo = pki.DescribeCRL(c.DER)
 			if c.IssuerID != 0 {
 				d.Links["issuer"] = plk(c.IssuerID)
+				for _, ca := range snap.Certs {
+					if ca.ID == c.IssuerID {
+						d.Back = dbPath(ds.DBName) + "item/" + strconv.FormatInt(ca.ID, 10)
+					}
+				}
 			}
 			bySerial := map[string]int64{}
 			for _, cert := range snap.Certs {

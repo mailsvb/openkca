@@ -17,7 +17,7 @@ import (
 	"github.com/mailsvb/openkca/internal/store"
 )
 
-var typeTabs = map[int]string{db.TypeKey: "keys", db.TypeRequest: "requests", db.TypeCert: "certs", db.TypeCRL: "crls", db.TypeTemplate: "templates"}
+var typeTabs = map[int]string{db.TypeKey: "keys", db.TypeRequest: "requests", db.TypeCert: "certs", db.TypeCRL: "certs", db.TypeTemplate: "templates"}
 var typeKinds = map[int]string{db.TypeKey: "key", db.TypeRequest: "request", db.TypeCert: "cert", db.TypeCRL: "crl", db.TypeTemplate: "template"}
 
 func formIDs(vals []string) []int64 {

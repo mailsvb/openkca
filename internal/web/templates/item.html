@@ -1,7 +1,8 @@
 {{template "head" .}}
 {{$d := .Data.D}}{{$db := .DB.Name}}
 <div class="page-head page-head-back item-head">
-  <a class="back-button" href="/db/{{$db}}/{{.Tab}}" aria-label="{{T (print "nav.backto." .Tab)}}" title="{{T (print "nav.backto." .Tab)}}">{{template "icon" "back"}}</a>
+  {{if $d.Back}}<a class="back-button" href="{{$d.Back}}" aria-label="{{T "nav.backtoitem"}}" title="{{T "nav.backtoitem"}}">{{template "icon" "back"}}</a>
+  {{else}}<a class="back-button" href="/db/{{$db}}/{{.Tab}}" aria-label="{{T (print "nav.backto." .Tab)}}" title="{{T (print "nav.backto." .Tab)}}">{{template "icon" "back"}}</a>{{end}}
   <h1 title="{{$d.Item.Name}}">{{$d.Item.Name}}</h1>
   {{template "itemmenu" .}}
 </div>

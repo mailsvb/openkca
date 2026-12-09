@@ -59,6 +59,9 @@ func TestKeyPageAndStatus(t *testing.T) {
 			t.Errorf("keys toolbar lacks %s", want)
 		}
 	}
+	if strings.Contains(keys, `href="/db/kp/crls"`) {
+		t.Error("the menu still lists revocation lists")
+	}
 	if strings.Contains(keys, `class="nav-new"`) {
 		t.Error("the sidebar still has the New button")
 	}

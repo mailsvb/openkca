@@ -74,11 +74,32 @@ func (s *Server) deleteItem(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	tab := tabOf(snap, id)
+	// A revocation list is shown under its CA, so deleting one returns there.
+	var ca int64
+	if tab == "crls" {
+		tab = "certs"
+		for _, c := range snap.CRLs {
+			if c.ID == id {
+				ca = c.IssuerID
+			}
+		}
+		found := false
+		for _, c := range snap.Certs {
+			found = found || (ca != 0 && c.ID == ca)
+		}
+		if !found {
+			ca = 0
+		}
+	}
 	if err := ds.Handle.Delete(r.Context(), id); err != nil {
 		s.fail(w, r, err)
 		return
 	}
 	s.log.Info("deleted", "db", ds.DBName, "id", id)
+	if ca != 0 {
+		s.toItem(w, r, ca, "notice=deleted")
+		return
+	}
 	s.toList(w, r, tab, "notice=deleted")
 }
 

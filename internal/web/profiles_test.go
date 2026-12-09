@@ -199,6 +199,14 @@ func TestProfiles(t *testing.T) {
 		t.Fatal("no CRL after re-signing")
 	}
 	itemPage("CRL", "/db/p/item/"+m[1], `/item/`+sub+`/revocations"`, `revoked certificate`, `<dt>CRL number</dt>`)
+	// a CRL lives under its CA: back and delete lead there
+	if b := get("/db/p/item/" + m[1]); !strings.Contains(b, `class="back-button" href="/db/p/item/`+sub+`"`) ||
+		!strings.Contains(b, `href="/db/p/certs" aria-current="page"`) {
+		t.Error("the CRL page does not belong to its CA")
+	}
+	if r := post("/db/p/item/"+m[1]+"/delete", url.Values{"confirm": {"1"}}); r.Header.Get("Location") != "/db/p/item/"+sub+"?notice=deleted" {
+		t.Errorf("deleting a CRL leads to %q", r.Header.Get("Location"))
+	}
 
 	// every view reached from an item leads back to it
 	backTo := func(path, item string) {
