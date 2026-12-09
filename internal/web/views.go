@@ -394,8 +394,9 @@ type detail struct {
 	CRLs     []link
 	Entries  []crlEntry
 	// action availability
-	SSH        bool // a key SSH can use
-	PGP        bool // a key with an OpenPGP certificate, or one that can get one
+	SSH        bool     // a key SSH can use
+	PGP        bool     // a key with an OpenPGP certificate, or one that can get one
+	Uses       []string // message keys of what a key serves: certificates, SSH, OpenPGP
 	HasKey     bool
 	KeyPrivate bool
 	KeyOwnPass bool
@@ -477,6 +478,14 @@ func (s *Server) item(w http.ResponseWriter, r *http.Request) {
 				d.PGP = k.HasPrivate && !k.Token && (codec.PGPCompatible(pub, 4, false) || codec.PGPCompatible(pub, 6, false))
 			}
 			d.PGP = d.PGP || store.PGPOf(snap, id) != nil || store.PGPSubkeyOf(snap, id) != nil
+			// Every stored key can be the key of a certificate or request.
+			d.Uses = []string{"keyuse.cert"}
+			if d.SSH {
+				d.Uses = append(d.Uses, "keyuse.ssh")
+			}
+			if d.PGP {
+				d.Uses = append(d.Uses, "keyuse.pgp")
+			}
 			now := time.Now()
 			for _, c := range snap.Certs {
 				if c.KeyID != id {

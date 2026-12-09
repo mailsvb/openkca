@@ -2,7 +2,7 @@
 {{$d := .Data.D}}{{$db := .DB.Name}}
 <div class="page-head page-head-back item-head">
   <a class="back-button" href="/db/{{$db}}/{{.Tab}}" aria-label="{{T (print "nav.backto." .Tab)}}" title="{{T (print "nav.backto." .Tab)}}">{{template "icon" "back"}}</a>
-  <h1>{{$d.Item.Name}}</h1>
+  <h1 title="{{$d.Item.Name}}">{{$d.Item.Name}}</h1>
   {{if eq $d.Kind "key"}}{{template "keyactions" .}}{{end}}
 </div>
 {{if ne $d.Kind "key"}}
@@ -81,7 +81,7 @@
 <section class="card">
   <h2>{{T "overview.heading"}}</h2>
   <dl class="props">
-    <dt>{{T "item.type"}}</dt><dd>{{T (print "kind." $d.Kind)}}</dd>
+    <dt>{{T "item.type"}}</dt><dd>{{T (print "kind." $d.Kind)}}{{range $i, $u := $d.Uses}}{{if $i}}, {{else}} · {{end}}{{T $u}}{{end}}</dd>
     <dt>{{T "item.source"}}</dt><dd>{{T $d.Source}}</dd>
     <dt>{{T "item.date"}}</dt><dd>{{time $d.Item.Date}}</dd>
     <dt>{{T "item.uuid"}}</dt><dd class="mono">{{$d.Item.UUID}}</dd>
@@ -170,15 +170,19 @@
      take input open a dialog (keydialogs); without JavaScript the link
      opens the page with that dialog shown. */}}
 {{define "keyactions"}}{{$d := .Data.D}}{{$db := .DB.Name}}{{$id := $d.Item.ID}}{{$k := $d.Key}}
-<div class="head-actions">
-  {{if $d.Export}}<a class="button secondary" href="?dialog=export" data-open-dialog="dlg-export">{{T "actions.export"}}</a>{{end}}
-  <a class="button secondary" href="?dialog=rename" data-open-dialog="dlg-rename">{{T "actions.rename.short"}}</a>
-  {{if and $k.HasPrivate (ne $k.Protection 3)}}<a class="button secondary" href="?dialog=password" data-open-dialog="dlg-password">{{T "actions.password"}}</a>{{end}}
-  {{if $k.HasPrivate}}<a class="button secondary" href="?dialog=check" data-open-dialog="dlg-check">{{T "actions.check"}}</a>{{end}}
-  {{if $d.SSH}}<a class="button secondary" href="/db/{{$db}}/item/{{$id}}/ssh">{{T "actions.sshkey"}}</a>{{end}}
-  {{if $d.PGP}}<a class="button secondary" href="/db/{{$db}}/item/{{$id}}/pgp">{{T "actions.pgpkey"}}</a>{{end}}
-  <a class="button secondary danger-outline" href="?dialog=delete" data-open-dialog="dlg-delete">{{T "actions.delete.short"}}</a>
-</div>
+<details class="menu keymenu">
+  <summary class="button secondary" title="{{T "actions.options"}}" aria-label="{{T "actions.options"}}">{{template "icon" "options"}}<span class="btn-label">{{T "actions.options"}}</span></summary>
+  <div class="menu-panel">
+    {{if $d.Export}}<a class="menu-item" href="?dialog=export" data-open-dialog="dlg-export">{{template "icon" "download"}}{{T "actions.export"}}</a>{{end}}
+    <a class="menu-item" href="?dialog=rename" data-open-dialog="dlg-rename">{{template "icon" "templates"}}{{T "actions.rename.short"}}</a>
+    {{if and $k.HasPrivate (ne $k.Protection 3)}}<a class="menu-item" href="?dialog=password" data-open-dialog="dlg-password">{{template "icon" "lock"}}{{T "actions.password"}}</a>{{end}}
+    {{if $k.HasPrivate}}<a class="menu-item" href="?dialog=check" data-open-dialog="dlg-check">{{template "icon" "check-circle"}}{{T "actions.check"}}</a>{{end}}
+    {{if $d.SSH}}<a class="menu-item" href="/db/{{$db}}/item/{{$id}}/ssh">{{template "icon" "connectors"}}{{T "actions.sshkey"}}</a>{{end}}
+    {{if $d.PGP}}<a class="menu-item" href="/db/{{$db}}/item/{{$id}}/pgp">{{template "icon" "keys"}}{{T "actions.pgpkey"}}</a>{{end}}
+    <hr class="menu-sep">
+    <a class="menu-item danger" href="?dialog=delete" data-open-dialog="dlg-delete">{{template "icon" "trash"}}{{T "actions.delete.short"}}</a>
+  </div>
+</details>
 {{end}}
 
 {{/* keydialogs: the dialogs of keyactions. ?dialog= renders one open,

@@ -532,6 +532,8 @@
     if (a.classList.contains("nav-disabled")) { ev.preventDefault(); return; }
     if (show(document.getElementById(a.getAttribute("data-open-dialog")))) {
       ev.preventDefault();
+      var menu = a.closest("details.menu");
+      if (menu) { menu.removeAttribute("open"); }
       document.documentElement.classList.remove("sidebar-open");
     }
   });

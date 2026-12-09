@@ -113,6 +113,13 @@ func TestKeyPageAndStatus(t *testing.T) {
 	if strings.Contains(page, `<h2>Actions</h2>`) {
 		t.Error("key page still has the actions card")
 	}
+	if strings.Contains(page, `class="head-actions"`) || !strings.Contains(page, `<details class="menu keymenu">`) ||
+		strings.Index(page, `data-open-dialog="dlg-delete"`) < strings.Index(page, `<details class="menu keymenu">`) {
+		t.Error("the key actions are not in the Options menu")
+	}
+	if !strings.Contains(page, `<dt>Type</dt><dd>Key · Certificates, SSH, OpenPGP</dd>`) {
+		t.Error("the type of an EC P-256 key does not list certificates, SSH and OpenPGP")
+	}
 
 	r = post(keyPath+"/rename", url.Values{"name": {" "}})
 	if loc := r.Header.Get("Location"); !strings.Contains(loc, "dialog=rename") {

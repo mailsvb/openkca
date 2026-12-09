@@ -568,8 +568,21 @@ main { padding: 1.6rem 1.75rem 3rem; width: 100%; max-width: 1680px; }
 /* New database: back button, choice cards. */
 .page-head-back { justify-content: flex-start; }
 .page-head-back h1 { flex: 0 1 auto; min-width: 0; }
-.head-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .5rem; margin-left: auto; }
-.head-actions form { margin: 0; }
+/* Item title row: back arrow, name (cut with "…" when long) and the
+   Options menu always share one row; narrow, Options shows its icon only. */
+.item-head { flex-wrap: nowrap; container-type: inline-size; }
+.item-head h1 { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.keymenu { flex: none; margin-left: auto; }
+.keymenu > summary { display: inline-flex; align-items: center; gap: .45rem; cursor: pointer; }
+.keymenu > summary svg.icon { width: 18px; height: 18px; flex: none; }
+.keymenu[open] > summary { border-color: var(--accent); color: var(--accent); }
+.keymenu .menu-panel { width: max-content; min-width: 13rem; max-width: calc(100vw - 2rem); }
+.menu-panel .menu-item.danger, .menu-panel .menu-item.danger svg.icon, .menu-panel .menu-item.danger:hover svg.icon { color: var(--bad); }
+.menu-panel .menu-item.danger:hover { background: var(--bad-bg); color: var(--bad); }
+@container (max-width: 560px) {
+  .keymenu .btn-label { display: none; }
+  .keymenu > summary { padding-left: 0; padding-right: 0; aspect-ratio: 1; justify-content: center; }
+}
 .button.secondary.danger-outline { color: var(--bad); }
 .button.secondary.danger-outline:hover { border-color: var(--bad); color: var(--bad); background: var(--bad-bg); }
 .back-button {
