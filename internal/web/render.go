@@ -118,7 +118,8 @@ func (s *Server) parseTemplates() error {
 
 func funcs(pr *i18n.Printer) template.FuncMap {
 	return template.FuncMap{
-		"T": pr.T,
+		"T":     pr.T,
+		"asset": assetURL,
 		"time": func(t time.Time) string {
 			if t.IsZero() {
 				return ""

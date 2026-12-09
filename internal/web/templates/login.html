@@ -1,6 +1,6 @@
 {{template "head" .}}
 <section class="login">
-  <img class="login-logo" src="/static/logo.svg" alt="" width="64" height="64">
+  <img class="login-logo" src="{{asset "logo.svg"}}" alt="" width="64" height="64">
   <h1>{{T "app.brand.a"}}<span class="accent">{{T "app.brand.b"}}</span></h1>
   <p class="subtitle">{{T "login.subtitle"}}</p>
   {{if .Data.Insecure}}<p class="warn small" role="note" data-insecure-note hidden>{{T "login.insecure"}}</p>{{end}}

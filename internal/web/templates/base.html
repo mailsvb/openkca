@@ -9,19 +9,19 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="htmx-config" content='{"includeIndicatorStyles":false,"allowEval":false,"allowScriptTags":false}'>
 <title>{{T .Title}} · {{T "app.name"}}</title>
-<link rel="icon" href="/static/logo.svg" type="image/svg+xml">
-<script src="/static/theme.js"></script>
+<link rel="icon" href="{{asset "logo.svg"}}" type="image/svg+xml">
+<script src="{{asset "theme.js"}}"></script>
 <link rel="preload" href="/static/fonts/InterVariable.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="/static/style.css">
-<script src="/static/htmx.min.js" defer></script>
-<script src="/static/app.js" defer></script>
+<link rel="stylesheet" href="{{asset "style.css"}}">
+<script src="{{asset "htmx.min.js"}}" defer></script>
+<script src="{{asset "app.js"}}" defer></script>
 </head>
 {{if .CSRF}}
 <body class="app" hx-headers='{"X-CSRF-Token":"{{.CSRF}}"}'>
 <a class="skip-link" href="#main">{{T "nav.skip"}}</a>
 <aside class="sidebar" id="sidebar">
   <a class="sidebar-head" href="/" title="{{T "app.name"}}">
-    <img class="brand-logo" src="/static/logo.svg" alt="" width="32" height="32">
+    <img class="brand-logo" src="{{asset "logo.svg"}}" alt="" width="32" height="32">
     <span class="brand">{{T "app.brand.a"}}<span class="accent">{{T "app.brand.b"}}</span></span>
   </a>
   {{if .DB}}{{template "nav_db" .}}{{else}}{{template "nav_databases" .}}{{end}}

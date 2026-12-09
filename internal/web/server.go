@@ -302,13 +302,6 @@ func (s *Server) routes() {
 	s.mux = m
 }
 
-func staticHandler(h http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Cache-Control", "public, max-age=3600")
-		h.ServeHTTP(w, r)
-	})
-}
-
 // withPeer records the request's client in its context.
 func (s *Server) withPeer(r *http.Request) *http.Request {
 	ip, secure := s.peer(r)
