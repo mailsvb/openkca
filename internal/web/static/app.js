@@ -81,9 +81,27 @@
 
 // Export selected: a button with data-needs-selection stays disabled until
 // a row of its form is checked. Without JavaScript it is always enabled.
+// A header checkbox with data-select-all="<form>" checks every shown row of
+// that form; data-selection-count="<form>" shows how many are checked.
 (function () {
   "use strict";
+  function rowBoxes(form) {
+    return Array.prototype.filter.call(
+      document.querySelectorAll('input[type=checkbox][name=id][form="' + form + '"]'),
+      function (box) { return !box.closest("tr[hidden]"); });
+  }
   function sync() {
+    document.querySelectorAll("input[data-select-all]").forEach(function (all) {
+      var boxes = rowBoxes(all.getAttribute("data-select-all"));
+      var n = boxes.filter(function (b) { return b.checked; }).length;
+      all.checked = boxes.length > 0 && n === boxes.length;
+      all.indeterminate = n > 0 && n < boxes.length;
+      all.disabled = boxes.length === 0;
+    });
+    document.querySelectorAll("[data-selection-count]").forEach(function (el) {
+      var form = el.getAttribute("data-selection-count");
+      el.textContent = String(document.querySelectorAll('input[type=checkbox][form="' + form + '"]:checked').length);
+    });
     document.querySelectorAll("button[data-needs-selection]").forEach(function (btn) {
       var form = btn.getAttribute("form");
       var any = form && document.querySelector('input[type=checkbox][form="' + form + '"]:checked');
@@ -97,8 +115,19 @@
     });
     sync();
   });
-  document.addEventListener("change", sync);
-  document.addEventListener("click", sync); // after the tree folds rows, which unchecks them
+  document.addEventListener("change", function (ev) {
+    var all = ev.target;
+    if (all.matches && all.matches("input[data-select-all]")) {
+      rowBoxes(all.getAttribute("data-select-all")).forEach(function (b) { b.checked = all.checked; });
+    }
+    sync();
+  });
+  // After the tree folds rows, which unchecks them. A select-all box is
+  // left to its change event: syncing first would undo the click.
+  document.addEventListener("click", function (ev) {
+    if (ev.target.matches && ev.target.matches("input[data-select-all]")) { return; }
+    sync();
+  });
   document.addEventListener("htmx:afterSwap", sync);
 })();
 
@@ -531,7 +560,7 @@
     return true;
   }
   document.addEventListener("click", function (ev) {
-    var a = ev.target.closest ? ev.target.closest("a[data-open-dialog], a.nav-disabled, tr[data-open-dialog]") : null;
+    var a = ev.target.closest ? ev.target.closest("a[data-open-dialog], button[data-confirm-dialog], a.nav-disabled, tr[data-open-dialog]") : null;
     if (a && a.tagName === "TR" && ev.target.closest("a, button, input, select, label, summary")) { return; }
     if (!a) {
       // A click on the backdrop (outside the box) closes the dialog.
@@ -539,7 +568,9 @@
       return;
     }
     if (a.classList.contains("nav-disabled")) { ev.preventDefault(); return; }
-    if (show(document.getElementById(a.getAttribute("data-open-dialog")))) {
+    // A submit button with data-confirm-dialog asks in that dialog first;
+    // without JavaScript the server shows the same dialog.
+    if (show(document.getElementById(a.getAttribute("data-open-dialog") || a.getAttribute("data-confirm-dialog")))) {
       ev.preventDefault();
       var menu = a.closest("details.menu");
       if (menu) { menu.removeAttribute("open"); }

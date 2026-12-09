@@ -1,35 +1,49 @@
 {{template "head" .}}
 {{$db := .DB.Name}}
-<h1>{{T "tab.connectors"}}</h1>
-<p class="muted">{{T "connector.intro"}}</p>
 {{if not .Data.Served}}<p class="warn" role="note">{{T "connector.notbackground"}}</p>{{end}}
 {{if not .Data.CAs}}<p class="warn small" role="note">{{T "connector.nocas"}}</p>{{end}}
 <div class="toolbar listbar">
+  <form id="connfilters" class="filters" method="get" action="/db/{{$db}}/connectors" hx-get="/db/{{$db}}/connectors" hx-target="#rows" hx-push-url="true" hx-trigger="input changed delay:250ms from:input[type=search], change, change from:(.listopts input), submit">
+    <input type="hidden" name="f" value="1">
+    <label class="sr-only" for="q">{{T "list.search"}}</label>
+    <input type="search" id="q" name="q" value="{{.Data.Q}}" placeholder="{{T "list.search"}}">
+  </form>
   <div class="newbuttons">
     <a class="button" href="/db/{{$db}}/connectors/new/est" aria-label="{{T "connector.new.est"}}" title="{{T "connector.new.est"}}">{{template "icon" "plus"}}<span class="btn-label">{{T "list.create"}}</span></a>
   </div>
+  <details class="menu settings">
+    <summary class="button secondary icon-only{{if .Data.Filtered}} active{{end}}" title="{{T "list.settings"}}" aria-label="{{T "list.settings"}}">{{template "icon" "options"}}</summary>
+    <div class="menu-panel colmenu" data-table="tbl-connectors">
+      <div class="menu-label">{{T "connector.col.type"}}</div>
+      {{range .Data.Types}}<label class="menu-item listopts"><input type="checkbox" form="connfilters" name="type" value="{{.Key}}"{{if .On}} checked{{end}}> {{T (print "connector.type." .Key)}}</label>{{end}}
+      <hr class="menu-sep">
+      <div class="menu-label">{{T "list.columns"}}</div>
+      {{range .Data.Columns}}<label class="menu-item"><input type="checkbox" data-col="{{.Key}}" checked> {{T .Label}}</label>{{end}}
+    </div>
+  </details>
 </div>
 <div class="tablewrap">
 <table class="list" id="tbl-connectors">
   <thead><tr>
-    <th>{{T "connector.name"}}</th><th>{{T "connector.col.type"}}</th><th>{{T "connector.col.url"}}</th>
-    <th>{{T "connector.col.ca"}}</th><th>{{T "connector.col.status"}}</th><th>{{T "connector.col.issued"}}</th><th>{{T "connector.col.lastused"}}</th>
+    <th class="col-name">{{T "connector.name"}}</th>{{range .Data.Columns}}<th class="col-{{.Key}}">{{T .Label}}</th>{{end}}
   </tr></thead>
-  <tbody>
-  {{range .Data.Rows}}
-  <tr>
-    <td><a href="/db/{{$db}}/connectors/{{.C.ID}}">{{.C.Name}}</a></td>
-    <td>{{T (print "connector.type." .C.Type)}}</td>
-    <td class="mono">{{.URL}}</td>
-    <td>{{.CA}}</td>
-    <td>{{if .Problem}}<span class="warn">{{T (print "connector.problem." .Problem)}}</span>{{else}}{{T "connector.active"}}{{end}}</td>
-    <td>{{.Issued}}</td>
-    <td>{{time .C.LastUsed}}</td>
-  </tr>
-  {{else}}
-  <tr><td colspan="7" class="muted">{{T "connector.none"}}</td></tr>
-  {{end}}
-  </tbody>
+  <tbody id="rows">{{template "connectorrows" .}}</tbody>
 </table>
 </div>
 {{template "foot" .}}
+
+{{define "connectorrows"}}{{$db := .DB.Name}}
+{{range .Data.Rows}}
+<tr>
+  <td class="col-name"><a href="/db/{{$db}}/connectors/{{.C.ID}}">{{.C.Name}}</a></td>
+  <td class="col-type">{{T (print "connector.type." .C.Type)}}</td>
+  <td class="col-url mono">{{.URL}}</td>
+  <td class="col-ca">{{.CA}}</td>
+  <td class="col-status">{{if .Problem}}<span class="warn">{{T (print "connector.problem." .Problem)}}</span>{{else}}{{T "connector.active"}}{{end}}</td>
+  <td class="col-issued">{{.Issued}}</td>
+  <td class="col-lastused">{{time .C.LastUsed}}</td>
+</tr>
+{{else}}
+<tr><td colspan="7" class="muted">{{if .Data.Total}}{{T "list.none"}}{{else}}{{T "connector.none"}}{{end}}</td></tr>
+{{end}}
+{{end}}

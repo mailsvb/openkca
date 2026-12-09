@@ -379,7 +379,7 @@ body.app {
   -webkit-backdrop-filter: saturate(1.6) blur(12px); backdrop-filter: saturate(1.6) blur(12px);
   border-bottom: 1px solid var(--border);
 }
-.appbar-section { font-weight: 650; color: var(--heading); font-size: 1rem; letter-spacing: -.01em; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.appbar-section { font-weight: 700; color: var(--heading); font-size: 1.65rem; letter-spacing: -.02em; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .appbar-db { color: var(--muted); font-weight: 500; }
 .icon-button {
   display: inline-flex; align-items: center; justify-content: center;
@@ -502,6 +502,7 @@ details.menu > summary::-webkit-details-marker { display: none; }
   .sidebar-collapse { display: none; }
   .icon-button.sidebar-toggle { display: inline-flex; margin-left: -.5rem; }
   .appbar { padding: 0 1rem; }
+  .appbar-section { font-size: 1.3rem; }
   .user-name { display: none; }
 }
 
@@ -717,6 +718,9 @@ dialog.dialog .dialog-content { max-height: calc(100vh - 12rem); overflow: auto;
 .dialog-content .error { margin: 0; }
 .dialog-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: .6rem; margin-top: .3rem; }
 .dialog-actions button { min-width: 6.5rem; }
+/* A Cancel placed after the action in the form (so that Enter in a field
+   sends the action) still shows first. */
+.dialog-actions > .dialog-cancel { order: -1; }
 .dialog-content details > summary { cursor: pointer; color: var(--accent); font-size: .88rem; }
 .dialog-content details[open] > summary { margin-bottom: .6rem; }
 @media (max-width: 480px) {
@@ -777,7 +781,7 @@ table.hide-key .col-key, table.hide-sigalg .col-sigalg, table.hide-ca .col-ca, t
 table.hide-notbefore .col-notbefore, table.hide-notafter .col-notafter, table.hide-status .col-status,
 table.hide-crlexpire .col-crlexpire, table.hide-version .col-version, table.hide-issuer .col-issuer,
 table.hide-number .col-number, table.hide-thisupdate .col-thisupdate, table.hide-nextupdate .col-nextupdate,
-table.hide-revoked .col-revoked { display: none; }
+table.hide-revoked .col-revoked, table.hide-url .col-url, table.hide-issued .col-issued, table.hide-lastused .col-lastused { display: none; }
 @media (max-width: 640px) {
   dl.props { grid-template-columns: 1fr; gap: 2px; }
   dl.props dd { margin-bottom: 8px; }

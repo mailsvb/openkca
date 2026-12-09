@@ -54,24 +54,62 @@ func (s *Server) connectorProblem(r *http.Request, snap *db.Snapshot, c *db.Conn
 	return s.est.Problem(r.Context(), dbSession(r).DBName, snap, c)
 }
 
+// connectorTypes are the kinds of connector, in the order the list's
+// filter offers them.
+var connectorTypes = []string{db.ConnectorEST}
+
+// connectorType is a connector type in the list's filter.
+type connectorType struct {
+	Key string
+	On  bool
+}
+
+// connectorColumns are the list's columns the column chooser can hide.
+var connectorColumns = []Column{
+	{"type", "connector.col.type"}, {"url", "connector.col.url"}, {"ca", "connector.col.ca"},
+	{"status", "connector.col.status"}, {"issued", "connector.col.issued"}, {"lastused", "connector.col.lastused"},
+}
+
 func (s *Server) connectorList(w http.ResponseWriter, r *http.Request) {
 	snap, err := dbSession(r).Handle.Snapshot(r.Context())
 	if err != nil {
 		s.fail(w, r, err)
 		return
 	}
+	query := r.URL.Query()
+	q := strings.ToLower(strings.TrimSpace(query.Get("q")))
+	// A sent filter form lists the checked types; without one, every type.
+	var types []connectorType
+	filtered := false
+	for _, t := range connectorTypes {
+		on := query.Get("f") == "" || slices.Contains(query["type"], t)
+		filtered = filtered || !on
+		types = append(types, connectorType{t, on})
+	}
 	var rows []connectorRow
 	for _, c := range snap.Connectors {
+		if query.Get("f") != "" && !slices.Contains(query["type"], c.Type) {
+			continue
+		}
 		row := connectorRow{C: c, URL: estserver.PathPrefix + c.Label + "/", Problem: s.connectorProblem(r, snap, c),
 			Issued: len(store.IssuedBy(snap, c.ID))}
 		if ca := certByID(snap, c.CAID); ca != nil {
 			row.CA = ca.Name
 		}
+		if !matches(q, c.Name, c.Label, row.URL, row.CA) {
+			continue
+		}
 		rows = append(rows, row)
 	}
-	s.render(w, r, http.StatusOK, "connectors", &page{Title: "tab.connectors", Tab: "connectors", Data: map[string]any{
-		"Rows": rows, "Served": s.est.Served(dbSession(r).DBName), "CAs": len(store.ConnectorCAs(snap, time.Now())),
-	}})
+	p := &page{Title: "tab.connectors", Tab: "connectors", Data: map[string]any{
+		"Rows": rows, "Total": len(snap.Connectors), "Q": query.Get("q"), "Types": types, "Filtered": filtered,
+		"Columns": connectorColumns, "Served": s.est.Served(dbSession(r).DBName), "CAs": len(store.ConnectorCAs(snap, time.Now())),
+		"fragment": "connectorrows",
+	}}
+	if r.Header.Get("HX-Target") != "rows" {
+		delete(p.Data, "fragment")
+	}
+	s.render(w, r, http.StatusOK, "connectors", p)
 }
 
 func certByID(snap *db.Snapshot, id int64) *db.Cert {
@@ -451,10 +489,19 @@ func (s *Server) renderConnector(w http.ResponseWriter, r *http.Request, id int6
 	ca := certByID(snap, c.CAID)
 	host := r.Host
 	scheme := "https"
-	s.render(w, r, http.StatusOK, "connector", &page{Title: "connector.title", Tab: "connectors", Data: map[string]any{
+	data := map[string]any{
 		"C": c, "Cfg": cfg, "CA": ca, "Problem": s.connectorProblem(r, snap, c), "Issued": issued, "Password": password,
 		"URL": scheme + "://" + host + estserver.PathPrefix + c.Label + "/",
-	}})
+	}
+	// ?dialog=delete shows the delete dialog open, with the error of a
+	// failed attempt inside it.
+	if r.Method == http.MethodGet && r.URL.Query().Get("dialog") == "delete" {
+		data["Dialog"] = "delete"
+		if e := r.URL.Query().Get("error"); e == "connector.err.confirm" {
+			data["DialogError"] = e
+		}
+	}
+	s.render(w, r, http.StatusOK, "connector", &page{Title: "connector.title", Tab: "connectors", Data: data})
 }
 
 func (s *Server) connectorToggle(w http.ResponseWriter, r *http.Request) {
@@ -529,7 +576,7 @@ func (s *Server) connectorDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.PostFormValue("confirm") != c.Label {
-		s.renderConnectorTest(w, r, c, nil, nil, "connector.err.confirm")
+		s.redirect(w, r, s.connectorPath(r, "/"+strconv.FormatInt(c.ID, 10)+"?dialog=delete&error=connector.err.confirm"))
 		return
 	}
 	if err := ds.Handle.DeleteConnector(r.Context(), c.ID); err != nil {

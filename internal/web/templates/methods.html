@@ -1,10 +1,8 @@
 {{template "head" .}}
 {{$db := .DB.Name}}{{$csrf := .CSRF}}{{$min := .Data.MinLen}}{{$maxl := .Data.MaxLabel}}{{$dlg := .Data.Dialog}}{{$derr := .Data.DialogError}}{{$pws := .Data.Passwords}}
-<div class="page-head">
-  <h1>{{T "methods.heading"}}</h1>
+<div class="toolbar listbar">
   <div class="newbuttons"><a class="button" href="/db/{{$db}}/methods/new" aria-label="{{T "methods.create"}}" title="{{T "methods.create"}}">{{template "icon" "plus"}}<span class="btn-label">{{T "list.create"}}</span></a></div>
 </div>
-<p class="muted">{{T "methods.intro"}}</p>
 
 {{if .Data.NewCode}}
 <section class="card backupcode-card" aria-labelledby="newcode-h">

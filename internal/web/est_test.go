@@ -312,3 +312,72 @@ func TestESTReenroll(t *testing.T) {
 		t.Fatalf("reenroll through the proxy: %v %v", r.StatusCode, err)
 	}
 }
+
+// The connector list searches and filters by type; the connector page's
+// delete dialog asks for the label.
+func TestConnectorListAndDelete(t *testing.T) {
+	fx := newESTFixture(t)
+	fx.createConnector(t, nil)
+	c := client(t, fx.ts)
+	csrf := login(t, fx.ts, c)
+	post := func(path string, v url.Values) *http.Response {
+		t.Helper()
+		v.Set("csrf", csrf)
+		r, err := c.PostForm(fx.ts.URL+path, v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	get := func(path string) string {
+		t.Helper()
+		r, err := c.Get(fx.ts.URL + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b := body(t, r)
+		if r.StatusCode != http.StatusOK {
+			t.Fatalf("%s: %d", path, r.StatusCode)
+		}
+		if m := regexp.MustCompile(`\[[a-z]+\.[a-z_.]+\]`).FindString(b); m != "" {
+			t.Fatalf("%s: untranslated key %s", path, m)
+		}
+		return b
+	}
+	post("/db/dev/login", url.Values{"password": {"password1"}})
+	for q, want := range map[string]bool{"?q=devi": true, "?q=device+ca": true, "?q=zzz": false,
+		"?f=1&type=est": true, "?f=1": false} {
+		if b := get("/db/dev/connectors" + q); strings.Contains(b, ">Devices<") != want {
+			t.Errorf("list %s: listed %v", q, !want)
+		}
+	}
+	if b := get("/db/dev/connectors?f=1"); !strings.Contains(b, "icon-only active") {
+		t.Error("filter not marked")
+	}
+	b := get("/db/dev/connectors")
+	m := regexp.MustCompile(`/db/dev/connectors/(\d+)"`).FindStringSubmatch(b)
+	if m == nil {
+		t.Fatal("no connector link")
+	}
+	page := "/db/dev/connectors/" + m[1]
+	b = get(page)
+	if !strings.Contains(b, `class="back-button" href="/db/dev/connectors"`) || !strings.Contains(b, `data-open-dialog="dlg-delete"`) ||
+		strings.Contains(b, `id="dlg-delete" aria-labelledby="dlg-delete-h" open`) {
+		t.Fatal("connector page head or menu")
+	}
+	r := post(page+"/delete", url.Values{"confirm": {"wrong"}})
+	if loc := r.Header.Get("Location"); loc != page+"?dialog=delete&error=connector.err.confirm" {
+		t.Fatalf("wrong label: %s", loc)
+	}
+	b = get(page + "?dialog=delete&error=connector.err.confirm")
+	if !strings.Contains(b, `id="dlg-delete" aria-labelledby="dlg-delete-h" open`) || !strings.Contains(b, "Type the connector&#39;s label") {
+		t.Fatal("delete dialog not open with its error")
+	}
+	r = post(page+"/delete", url.Values{"confirm": {fx.label}})
+	if loc := r.Header.Get("Location"); loc != "/db/dev/connectors" {
+		t.Fatalf("delete: %s", loc)
+	}
+	if b := get("/db/dev/connectors"); strings.Contains(b, ">Devices<") {
+		t.Fatal("connector still listed")
+	}
+}

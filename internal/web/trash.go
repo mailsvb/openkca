@@ -3,7 +3,9 @@ package web
 import (
 	"errors"
 	"net/http"
+	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/mailsvb/openkca/internal/db"
@@ -11,25 +13,19 @@ import (
 
 type trashRow struct {
 	db.Item
-	Kind string
+	Kind     string
+	Selected bool
 }
 
 // trashPage lists the items in the trash.
 func (s *Server) trashPage(w http.ResponseWriter, r *http.Request) {
-	ds := dbSession(r)
-	items, err := ds.Handle.Trash(r.Context())
-	if err != nil {
-		s.fail(w, r, err)
+	p, ok := s.trashData(w, r, "", nil)
+	if !ok {
 		return
 	}
-	rows := make([]trashRow, len(items))
-	for i, it := range items {
-		rows[i] = trashRow{it, db.TypeName(it.Type)}
-	}
-	p := &page{Title: "trash.title", Tab: "trash", Data: map[string]any{"Rows": rows}}
 	switch r.URL.Query().Get("notice") {
 	case "restored":
-		p.Notice = "trash.notice.restored"
+		p.Notice, p.NoticeArg = "trash.notice.restored", r.URL.Query().Get("n")
 	case "purged":
 		p.Notice, p.NoticeArg = "trash.notice.purged", r.URL.Query().Get("n")
 	}
@@ -37,7 +33,39 @@ func (s *Server) trashPage(w http.ResponseWriter, r *http.Request) {
 	case "trash.error", "trash.error.authority":
 		p.Error = e
 	}
+	if r.URL.Query().Get("dialog") == "empty" {
+		p.Data["Dialog"] = "empty"
+	}
 	s.render(w, r, http.StatusOK, "trash", p)
+}
+
+// trashData lists the trash, narrowed by the search q, with the dialog
+// to show open and the items to show checked.
+func (s *Server) trashData(w http.ResponseWriter, r *http.Request, dialog string, selected []int64) (*page, bool) {
+	ds := dbSession(r)
+	items, err := ds.Handle.Trash(r.Context())
+	if err != nil {
+		s.fail(w, r, err)
+		return nil, false
+	}
+	pr := s.printer(r)
+	q := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("q")))
+	rows := []trashRow{}
+	for _, it := range items {
+		kind := db.TypeName(it.Type)
+		if !matches(q, it.Name, pr.T("kind."+kind)) {
+			continue
+		}
+		rows = append(rows, trashRow{Item: it, Kind: kind, Selected: slices.Contains(selected, it.ID)})
+	}
+	p := &page{Title: "trash.title", Tab: "trash", Data: map[string]any{
+		"Rows": rows, "Total": len(items), "Q": r.URL.Query().Get("q"), "Dialog": dialog,
+		"Selected": len(selected), "fragment": "trashrows",
+	}}
+	if r.Header.Get("HX-Target") != "rows" {
+		delete(p.Data, "fragment")
+	}
+	return p, true
 }
 
 func (s *Server) toTrash(w http.ResponseWriter, r *http.Request, query string) {
@@ -45,38 +73,78 @@ func (s *Server) toTrash(w http.ResponseWriter, r *http.Request, query string) {
 	s.redirect(w, r, target)
 }
 
-// restoreItem takes an item out of the trash.
-func (s *Server) restoreItem(w http.ResponseWriter, r *http.Request) {
-	id, ok := itemID(r)
-	if !ok {
-		http.NotFound(w, r)
-		return
-	}
-	ds := dbSession(r)
-	if err := ds.Handle.Restore(r.Context(), id); err != nil {
-		s.log.Warn("restore failed", "db", ds.DBName, "id", id, "err", err)
-		if errors.Is(err, db.ErrAuthorityInUse) {
-			s.toTrash(w, r, "error=trash.error.authority")
-			return
+// trashIDs reads the selected items of the trash form.
+func trashIDs(r *http.Request) []int64 {
+	var ids []int64
+	for _, v := range r.PostForm["id"] {
+		if id, err := strconv.ParseInt(v, 10, 64); err == nil && id > 0 && !slices.Contains(ids, id) {
+			ids = append(ids, id)
 		}
-		s.toTrash(w, r, "error=trash.error")
-		return
 	}
-	s.log.Info("restored", "db", ds.DBName, "id", id)
-	s.toTrash(w, r, "notice=restored")
+	return ids
 }
 
-// purgeItems deletes one item in the trash for good, or all of them.
+// confirmTrash shows the trash with the dialog that confirms an action on
+// the selected items, for a form sent without JavaScript.
+func (s *Server) confirmTrash(w http.ResponseWriter, r *http.Request, dialog string, ids []int64) {
+	if p, ok := s.trashData(w, r, dialog, ids); ok {
+		s.render(w, r, http.StatusOK, "trash", p)
+	}
+}
+
+// restoreItems takes the selected items out of the trash.
+func (s *Server) restoreItems(w http.ResponseWriter, r *http.Request) {
+	r.ParseForm()
+	ids := trashIDs(r)
+	if len(ids) == 0 {
+		s.toTrash(w, r, "")
+		return
+	}
+	if r.PostFormValue("confirm") != "1" {
+		s.confirmTrash(w, r, "restore", ids)
+		return
+	}
+	ds := dbSession(r)
+	n, failed := 0, ""
+	for _, id := range ids {
+		if err := ds.Handle.Restore(r.Context(), id); err != nil {
+			s.log.Warn("restore failed", "db", ds.DBName, "id", id, "err", err)
+			if errors.Is(err, db.ErrAuthorityInUse) {
+				failed = "trash.error.authority"
+			} else if failed == "" {
+				failed = "trash.error"
+			}
+			continue
+		}
+		s.log.Info("restored", "db", ds.DBName, "id", id)
+		n++
+	}
+	q := "notice=restored&n=" + strconv.Itoa(n)
+	if failed != "" {
+		q = "error=" + failed
+	}
+	s.toTrash(w, r, q)
+}
+
+// purgeItems deletes the selected items in the trash for good, or all of
+// them (POST .../trash/empty).
 func (s *Server) purgeItems(w http.ResponseWriter, r *http.Request) {
+	r.ParseForm()
 	ds := dbSession(r)
 	var ids []int64
-	if r.PathValue("id") != "" {
-		id, ok := itemID(r)
-		if !ok {
-			http.NotFound(w, r)
+	if !strings.HasSuffix(r.URL.Path, "/empty") {
+		if ids = trashIDs(r); len(ids) == 0 {
+			s.toTrash(w, r, "")
 			return
 		}
-		ids = []int64{id}
+	}
+	if r.PostFormValue("confirm") != "1" {
+		if ids == nil {
+			s.toTrash(w, r, "dialog=empty")
+			return
+		}
+		s.confirmTrash(w, r, "purge", ids)
+		return
 	}
 	n, err := ds.Handle.Purge(r.Context(), ids)
 	if err != nil {

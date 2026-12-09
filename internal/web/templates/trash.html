@@ -1,43 +1,66 @@
 {{template "head" .}}
-<h1>{{T "trash.heading"}}</h1>
-<p class="muted">{{T "trash.intro"}}</p>
 {{$db := .DB.Name}}{{$csrf := .CSRF}}
-{{if .Data.Rows}}
+<div class="toolbar listbar">
+  <form id="trashfilters" class="filters" method="get" action="/db/{{$db}}/trash" hx-get="/db/{{$db}}/trash" hx-target="#rows" hx-push-url="true" hx-trigger="input changed delay:250ms from:input[type=search], submit">
+    <label class="sr-only" for="q">{{T "list.search"}}</label>
+    <input type="search" id="q" name="q" value="{{.Data.Q}}" placeholder="{{T "list.search"}}">
+  </form>
+  <div class="newbuttons">
+    <form id="trashsel" method="post" action="/db/{{$db}}/trash/restore" class="inline"><input type="hidden" name="csrf" value="{{$csrf}}"></form>
+    <button type="submit" form="trashsel" formaction="/db/{{$db}}/trash/restore" class="secondary" data-needs-selection data-confirm-dialog="dlg-restore" aria-label="{{T "trash.restore"}}" title="{{T "trash.select.none"}}">{{template "icon" "refresh"}}<span class="btn-label">{{T "trash.restore"}}</span></button>
+    <button type="submit" form="trashsel" formaction="/db/{{$db}}/trash/purge" class="secondary" data-needs-selection data-confirm-dialog="dlg-purge" aria-label="{{T "trash.purge"}}" title="{{T "trash.select.none"}}">{{template "icon" "trash"}}<span class="btn-label">{{T "trash.delete"}}</span></button>
+    {{if .Data.Total}}<a class="button danger" href="?dialog=empty" data-open-dialog="dlg-empty" aria-label="{{T "trash.empty"}}" title="{{T "trash.empty"}}">{{template "icon" "trash"}}<span class="btn-label">{{T "trash.empty"}}</span></a>
+    {{else}}<button type="button" class="danger" disabled aria-label="{{T "trash.empty"}}" title="{{T "trash.none"}}">{{template "icon" "trash"}}<span class="btn-label">{{T "trash.empty"}}</span></button>{{end}}
+  </div>
+</div>
 <div class="tablewrap">
-<table class="list">
-  <thead><tr><th>{{T "col.name"}}</th><th>{{T "trash.col.kind"}}</th><th>{{T "trash.col.trashed"}}</th><th><span class="sr-only">{{T "trash.col.actions"}}</span></th></tr></thead>
-  <tbody>
-  {{range .Data.Rows}}
-  <tr>
-    <td>{{.Name}}</td>
-    <td>{{T (print "kind." .Kind)}}</td>
-    <td>{{time .Trashed}}</td>
-    <td class="actions">
-      <form method="post" action="/db/{{$db}}/trash/{{.ID}}/restore" class="inline"><input type="hidden" name="csrf" value="{{$csrf}}"><button type="submit" class="secondary">{{T "trash.restore"}}</button></form>
-      <details class="inline">
-        <summary>{{T "trash.purge"}}</summary>
-        <form method="post" action="/db/{{$db}}/trash/{{.ID}}/purge" class="stack">
-          <input type="hidden" name="csrf" value="{{$csrf}}">
-          <label><input type="checkbox" name="confirm" value="1" required> {{T "trash.purge.confirm"}}</label>
-          <button type="submit" class="danger">{{T "trash.purge"}}</button>
-        </form>
-      </details>
-    </td>
-  </tr>
-  {{end}}
-  </tbody>
+<table class="list" id="tbl-trash">
+  <thead><tr>
+    <th class="col-sel"><input type="checkbox" data-select-all="trashsel" aria-label="{{T "trash.selectall"}}" title="{{T "trash.selectall"}}"></th>
+    <th class="col-name">{{T "col.name"}}</th><th class="col-type">{{T "trash.col.kind"}}</th><th class="col-trashed">{{T "trash.col.trashed"}}</th>
+  </tr></thead>
+  <tbody id="rows">{{template "trashrows" .}}</tbody>
 </table>
 </div>
-<details class="card">
-  <summary>{{T "trash.empty"}}</summary>
-  <form method="post" action="/db/{{$db}}/trash/empty" class="stack">
-    <input type="hidden" name="csrf" value="{{$csrf}}">
-    <p class="muted">{{T "trash.empty.warn"}}</p>
-    <label><input type="checkbox" name="confirm" value="1" required> {{T "trash.purge.confirm"}}</label>
-    <button type="submit" class="danger">{{T "trash.empty"}}</button>
-  </form>
-</details>
-{{else}}
-<p class="muted">{{T "trash.none"}}</p>
+
+{{$d := dict "Dialog" .Data.Dialog "Item" (dict "Name" "")}}
+{{template "dialoghead" (dict "ID" "restore" "D" $d "Icon" "refresh" "Title" "trash.restore.heading")}}
+      <p>{{T "trash.restore.text"}}</p>
+      <p class="muted small">{{T "trash.selected"}} <strong data-selection-count="trashsel">{{.Data.Selected}}</strong></p>
+      <form method="dialog"><div class="dialog-actions">
+        <button type="submit" class="secondary">{{T "dialog.cancel"}}</button>
+        <button type="submit" form="trashsel" formaction="/db/{{$db}}/trash/restore" formmethod="post" name="confirm" value="1">{{T "trash.restore"}}</button>
+      </div></form>
+{{template "dialogfoot"}}
+{{template "dialoghead" (dict "ID" "purge" "D" $d "Icon" "trash" "Title" "trash.purge.heading" "Danger" true)}}
+      <p>{{T "trash.purge.text"}}</p>
+      <p class="muted small">{{T "trash.selected"}} <strong data-selection-count="trashsel">{{.Data.Selected}}</strong></p>
+      <form method="dialog"><div class="dialog-actions">
+        <button type="submit" class="secondary">{{T "dialog.cancel"}}</button>
+        <button type="submit" form="trashsel" formaction="/db/{{$db}}/trash/purge" formmethod="post" name="confirm" value="1" class="danger">{{T "trash.purge"}}</button>
+      </div></form>
+{{template "dialogfoot"}}
+{{if .Data.Total}}
+{{template "dialoghead" (dict "ID" "empty" "D" $d "Icon" "trash" "Title" "trash.empty" "Danger" true)}}
+      <form method="post" action="/db/{{$db}}/trash/empty">
+        <input type="hidden" name="csrf" value="{{$csrf}}">
+        <input type="hidden" name="confirm" value="1">
+        <p>{{T "trash.empty.warn"}}</p>
+        <div class="dialog-actions"><button type="submit" class="secondary" formmethod="dialog">{{T "dialog.cancel"}}</button><button type="submit" class="danger">{{T "trash.empty"}}</button></div>
+      </form>
+{{template "dialogfoot"}}
 {{end}}
 {{template "foot" .}}
+
+{{define "trashrows"}}
+{{range .Data.Rows}}
+<tr data-id="{{.ID}}">
+  <td class="col-sel"><input type="checkbox" name="id" value="{{.ID}}" form="trashsel" aria-label="{{T "list.select"}}"{{if .Selected}} checked{{end}}></td>
+  <td class="col-name">{{.Name}}</td>
+  <td class="col-type">{{T (print "kind." .Kind)}}</td>
+  <td class="col-trashed">{{time .Trashed}}</td>
+</tr>
+{{else}}
+<tr><td></td><td colspan="3" class="muted">{{if .Data.Total}}{{T "list.none"}}{{else}}{{T "trash.none"}}{{end}}</td></tr>
+{{end}}
+{{end}}

@@ -1,7 +1,7 @@
 {{template "head" .}}
 {{$tab := .Tab}}
 <div class="toolbar listbar">
-  <form id="listfilters" class="filters" method="get" action="/db/{{.DB.Name}}/{{.Tab}}" hx-get="/db/{{.DB.Name}}/{{.Tab}}" hx-target="#rows" hx-push-url="true" hx-trigger="input changed delay:250ms from:input[type=search], change, change from:.listopts input, submit">
+  <form id="listfilters" class="filters" method="get" action="/db/{{.DB.Name}}/{{.Tab}}" hx-get="/db/{{.DB.Name}}/{{.Tab}}" hx-target="#rows" hx-push-url="true" hx-trigger="input changed delay:250ms from:input[type=search], change, change from:(.listopts input), submit">
     <input type="hidden" name="f" value="1">
     <label class="sr-only" for="q">{{T "list.search"}}</label>
     <input type="search" id="q" name="q" value="{{.Data.Q}}" placeholder="{{T "list.search"}}">

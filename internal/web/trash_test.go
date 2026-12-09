@@ -57,14 +57,58 @@ func TestTrashAuditPages(t *testing.T) {
 	if b := get("/db/tr/trash"); !strings.Contains(b, "spare") {
 		t.Fatal("key not in the trash")
 	}
-	r = post("/db/tr/trash/"+id+"/restore", url.Values{})
-	if loc := r.Header.Get("Location"); !strings.Contains(loc, "notice=restored") {
+	// search narrows the trash; htmx gets only the rows
+	if b := get("/db/tr/trash?q=spa"); !strings.Contains(b, "spare") {
+		t.Fatal("search lost the key")
+	}
+	if b := get("/db/tr/trash?q=nothing"); strings.Contains(b, ">spare<") || !strings.Contains(b, "Nothing found.") {
+		t.Fatal("search did not narrow the trash")
+	}
+	req, _ := http.NewRequest("GET", ts.URL+"/db/tr/trash?q=spa", nil)
+	req.Header.Set("HX-Request", "true")
+	req.Header.Set("HX-Target", "rows")
+	hr, _ := c.Do(req)
+	if b := body(t, hr); strings.Contains(b, "<html") || !strings.Contains(b, `value="`+id+`"`) {
+		t.Fatal("htmx search did not answer with the rows")
+	}
+	// without confirm the page asks in the dialog, and nothing changes
+	r = post("/db/tr/trash/restore", url.Values{"id": {id}})
+	if b := body(t, r); r.StatusCode != http.StatusOK || !strings.Contains(b, `id="dlg-restore"`) ||
+		!regexp.MustCompile(`id="dlg-restore"[^>]* open`).MatchString(b) || !strings.Contains(b, `value="`+id+`" form="trashsel" aria-label="Select" checked`) {
+		t.Fatal("restore without confirm: no open dialog")
+	}
+	if b := get("/db/tr/trash"); !strings.Contains(b, "spare") {
+		t.Fatal("restored without confirm")
+	}
+	r = post("/db/tr/trash/restore", url.Values{"id": {id}, "confirm": {"1"}})
+	if loc := r.Header.Get("Location"); !strings.Contains(loc, "notice=restored&n=1") {
 		t.Fatalf("restore: %s", loc)
 	}
 	if b := get("/db/tr/keys"); !strings.Contains(b, "spare") {
 		t.Fatal("restored key not listed")
 	}
 	post("/db/tr/item/"+id+"/delete", url.Values{"confirm": {"1"}})
+	r = post("/db/tr/new/key", url.Values{"name": {"other"}, "type": {"EC:P-256"}})
+	loc = r.Header.Get("Location")
+	id2 := loc[strings.LastIndex(loc, "/")+1:]
+	if i := strings.Index(id2, "?"); i >= 0 {
+		id2 = id2[:i]
+	}
+	post("/db/tr/item/"+id2+"/delete", url.Values{"confirm": {"1"}})
+	r = post("/db/tr/trash/purge", url.Values{"id": {id}})
+	if b := body(t, r); !regexp.MustCompile(`id="dlg-purge"[^>]* open`).MatchString(b) {
+		t.Fatal("purge without confirm: no open dialog")
+	}
+	r = post("/db/tr/trash/purge", url.Values{"id": {id}, "confirm": {"1"}})
+	if loc := r.Header.Get("Location"); !strings.Contains(loc, "notice=purged&n=1") {
+		t.Fatalf("purge: %s", loc)
+	}
+	if b := get("/db/tr/trash"); strings.Contains(b, ">spare<") || !strings.Contains(b, ">other<") {
+		t.Fatal("purge took the wrong items")
+	}
+	if b := get("/db/tr/trash?dialog=empty"); !regexp.MustCompile(`id="dlg-empty"[^>]* open`).MatchString(b) {
+		t.Fatal("empty dialog not shown")
+	}
 	r = post("/db/tr/trash/empty", url.Values{"confirm": {"1"}})
 	if loc := r.Header.Get("Location"); !strings.Contains(loc, "notice=purged&n=1") {
 		t.Fatalf("empty: %s", loc)

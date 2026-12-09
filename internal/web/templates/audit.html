@@ -1,6 +1,4 @@
 {{template "head" .}}
-<h1>{{T "audit.heading"}}</h1>
-<p class="muted">{{T "audit.intro"}}</p>
 {{$db := .DB.Name}}
 {{if .Data.Entries}}
 {{template "auditrows" .Data.Entries}}

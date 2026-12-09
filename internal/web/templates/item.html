@@ -312,7 +312,7 @@
     <span class="dialog-icon{{if .Danger}} dialog-icon-danger{{end}}" aria-hidden="true">{{template "icon" .Icon}}</span>
     <div class="dialog-body">
       <h2 id="dlg-{{.ID}}-h">{{T .Title}}</h2>
-      <p>{{$d.Item.Name}}</p>
+      {{with $d.Item.Name}}<p>{{.}}</p>{{end}}
     </div>
     <form method="dialog" class="dialog-close"><button type="submit" class="icon-button" aria-label="{{T "dialog.close"}}" title="{{T "dialog.close"}}">{{template "icon" "close"}}</button></form>
     <div class="dialog-content">
