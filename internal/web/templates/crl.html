@@ -1,7 +1,6 @@
 {{template "head" .}}
 {{$ca := .Data.CA}}{{$o := .Data.O}}{{$db := .DB.Name}}
-<p class="crumbs"><a href="/db/{{$db}}/item/{{$ca.ID}}">{{$ca.Name}}</a></p>
-<h1>{{T "crlgen.heading" $ca.Name}}</h1>
+{{template "backhead" (dict "Back" (print "/db/" $db "/item/" $ca.ID) "BackT" "nav.backtoitem" "Title" (T "crlgen.heading" $ca.Name))}}
 <section class="card">
   <p class="muted">{{T "crlgen.count" .Data.Count}}</p>
   <form method="post" class="grid-form">

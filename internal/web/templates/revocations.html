@@ -1,7 +1,6 @@
 {{template "head" .}}
 {{$ca := .Data.CA}}{{$db := .DB.Name}}{{$csrf := .CSRF}}{{$reasons := .Data.Reasons}}
-<p class="crumbs"><a href="/db/{{$db}}/item/{{$ca.ID}}">{{$ca.Name}}</a></p>
-<h1>{{T "rev.heading" $ca.Name}}</h1>
+{{template "backhead" (dict "Back" (print "/db/" $db "/item/" $ca.ID) "BackT" "nav.backtoitem" "Title" (T "rev.heading" $ca.Name))}}
 <div class="tablewrap">
 <table class="list">
   <thead><tr><th>{{T "cert.serial"}}</th><th>{{T "crl.certificate"}}</th><th>{{T "crl.date"}}</th><th>{{T "rev.invaldate"}}</th><th>{{T "crl.reason"}}</th><th>{{T "rev.crlno"}}</th><th>{{T "rev.expires"}}</th><th>{{T "rev.status"}}</th></tr></thead>

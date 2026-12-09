@@ -5,6 +5,7 @@
 <input type="hidden" name="csrf" value="{{.CSRF}}">
 <input type="hidden" name="source" value="{{$f.Source}}">
 <input type="hidden" name="id" value="{{$f.ID}}">
+{{with .Data.Origin}}<input type="hidden" name="back" value="{{.}}">{{end}}
 
 <section class="card">
   <h2>{{T "editor.start"}}</h2>

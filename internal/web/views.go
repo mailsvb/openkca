@@ -431,8 +431,11 @@ type usedRow struct {
 // itemDialogs are the overlays of a key or certificate page that ?dialog=
 // can open.
 var itemDialogs = map[string][]string{
-	"key":  {"export", "rename", "password", "check", "delete"},
-	"cert": {"export", "rename", "delete", "revoke", "torequest", "crlnow", "caprops"},
+	"key":      {"export", "rename", "password", "check", "delete"},
+	"cert":     {"export", "rename", "delete", "revoke", "torequest", "crlnow", "caprops"},
+	"request":  {"export", "rename", "delete"},
+	"crl":      {"export", "rename", "delete"},
+	"template": {"export", "rename", "delete"},
 }
 
 // hasDialog reports whether the page renders the dialog, so that an error
@@ -540,9 +543,6 @@ func (s *Server) item(w http.ResponseWriter, r *http.Request) {
 						SubjectCN: cnOf(pki.DescribeRequest(rq.DER).Subject)})
 				}
 			}
-			if f, ok := s.exportForm(r, snap, []int64{id}); ok {
-				d.Export = f
-			}
 		}
 	}
 	for _, c := range snap.Certs {
@@ -579,9 +579,6 @@ func (s *Server) item(w http.ResponseWriter, r *http.Request) {
 					d.CRLRows = append(d.CRLRows, usedRow{ID: crl.ID, Name: ix.names[crl.ID], Kind: "crl",
 						IssuerCN: caCN, NotAfter: info.NextUpdate})
 				}
-			}
-			if f, ok := s.exportForm(r, snap, []int64{id}); ok {
-				d.Export = f
 			}
 		}
 	}
@@ -620,6 +617,13 @@ func (s *Server) item(w http.ResponseWriter, r *http.Request) {
 	for _, t := range snap.Templates {
 		if t.ID == id {
 			d.Item, d.Kind, tab = t.Item, "template", "templates"
+			// The CAs that issue with this template by default.
+			now := time.Now()
+			for _, c := range snap.Certs {
+				if c.Authority != nil && c.Authority.TemplateID == t.ID {
+					d.UsedBy = append(d.UsedBy, certRow(c, ix, snap, now))
+				}
+			}
 			if tp := t.Data; tp != nil {
 				d.Template = tp
 				d.Subject, _ = pki.ParseName(tp.Subject)
@@ -635,6 +639,9 @@ func (s *Server) item(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	d.Source = "source." + db.SourceName(d.Item.Source)
+	if f, ok := s.exportForm(r, snap, []int64{id}); ok {
+		d.Export = f
+	}
 	if d.Cert != nil && d.Cert.KeyID != 0 {
 		d.HasKey = true
 		if k := ix.keys[d.Cert.KeyID]; k != nil {

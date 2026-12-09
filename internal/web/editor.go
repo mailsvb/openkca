@@ -491,12 +491,26 @@ func (s *Server) renderEditor(w http.ResponseWriter, r *http.Request, status int
 	}
 	pr := s.printer(r)
 	expert := store.Expert(snap)
-	back, backT := chooserBack(r, dbSession(r).DBName), "nav.backto.create"
+	// Back leads to the item the editor was opened from (an item's
+	// Options menu passes back=, kept through a failed submit), to the
+	// template being edited, or else to the chooser or the list.
+	dbn := dbSession(r).DBName
+	back, backT := chooserBack(r, dbn), "nav.backto.create"
 	if tab != "certs" {
-		back, backT = dbPath(dbSession(r).DBName)+tab, "nav.backto."+tab
+		back, backT = dbPath(dbn)+tab, "nav.backto."+tab
+	}
+	origin := ""
+	if b := backPath(r.FormValue("back"), dbn); strings.HasPrefix(b, dbPath(dbn)+"item/") {
+		origin = b
+	}
+	if f.Kind == "template" && f.ID != 0 {
+		origin = dbPath(dbn) + "item/" + strconv.FormatInt(f.ID, 10)
+	}
+	if origin != "" {
+		back, backT = origin, "nav.backtoitem"
 	}
 	p := &page{Title: title, Tab: tab, Error: errKey, Data: map[string]any{
-		"Back": back, "BackT": backT,
+		"Back": back, "BackT": backT, "Origin": origin,
 		"Published": s.published(), "BaseURLs": s.store.BaseURLs,
 		"F": f, "C": choices(snap), "Hashes": pki.HashChoices, "ExtraAttrs": extraAttrs,
 		"KU": pki.KeyUsageNames, "EKU": pki.EKUNames, "NS": pki.NSCertTypeNames,

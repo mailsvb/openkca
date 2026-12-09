@@ -1,7 +1,6 @@
 {{template "head" .}}
 {{$c := .Data.C}}{{$db := .DB.Name}}
-<p class="crumbs"><a href="/db/{{$db}}/item/{{$c.ID}}">{{$c.Name}}</a></p>
-<h1>{{T "renew.heading" $c.Name}}</h1>
+{{template "backhead" (dict "Back" (print "/db/" $db "/item/" $c.ID) "BackT" "nav.backtoitem" "Title" (T "renew.heading" $c.Name))}}
 <section class="card">
   <form method="post" class="grid-form">
     <input type="hidden" name="csrf" value="{{.CSRF}}">

@@ -183,6 +183,7 @@
   "reason.AACompromise": "AA compromise",
   "tmpl.heading": "Template",
   "tmpl.settings": "Stored values",
+  "tmpl.usedby": "Default template of",
   "subject.heading": "Subject",
   "ext.heading": "Extensions",
   "ext.critical": "critical",

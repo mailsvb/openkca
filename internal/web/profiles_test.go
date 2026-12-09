@@ -170,6 +170,67 @@ func TestProfiles(t *testing.T) {
 	if strings.Contains(ca, `<h2>Actions</h2>`) || strings.Contains(ca, `<h2>Fingerprints</h2>`) {
 		t.Error("the CA page still has the actions or fingerprints card")
 	}
+	// request, template and CRL pages share the layout
+	itemPage := func(kind, path string, wants ...string) {
+		t.Helper()
+		b := get(path)
+		for _, want := range append([]string{`<details class="menu keymenu">`, `data-open-dialog="dlg-rename"`,
+			`data-open-dialog="dlg-delete"`, `id="dlg-delete"`, `<h2>Overview</h2>`}, wants...) {
+			if !strings.Contains(b, want) {
+				t.Errorf("%s page lacks %s", kind, want)
+			}
+		}
+		for _, gone := range []string{`<h2>Actions</h2>`, `<h2>Fingerprints</h2>`, `<h2>Certificate signing request</h2>`} {
+			if strings.Contains(b, gone) {
+				t.Errorf("%s page still has %s", kind, gone)
+			}
+		}
+	}
+	req := created(post("/db/p/item/"+sub+"/to-request", url.Values{}))
+	itemPage("request", "/db/p/item/"+req, `/signed"`, `/to-template"`, `/db/p/new?req=`+req, `<dt>MD5</dt>`, `data-open-dialog="dlg-export"`)
+	tpl := created(post("/db/p/item/"+sub+"/to-template", url.Values{}))
+	itemPage("template", "/db/p/item/"+tpl, `/item/`+tpl+`/edit"`, `/duplicate"`, `<h2>Stored values</h2>`)
+	if b := get("/db/p/item/" + tpl + "?dialog=rename"); !regexp.MustCompile(`id="dlg-rename"[^>]* open data-autoopen`).MatchString(b) {
+		t.Error("?dialog=rename does not open the template's rename dialog")
+	}
+	post("/db/p/item/"+sub+"/crl/now", url.Values{})
+	m := regexp.MustCompile(`/db/p/item/(\d+)"`).FindStringSubmatch(get("/db/p/crls"))
+	if m == nil {
+		t.Fatal("no CRL after re-signing")
+	}
+	itemPage("CRL", "/db/p/item/"+m[1], `/item/`+sub+`/revocations"`, `revoked certificate`, `<dt>CRL number</dt>`)
+
+	// every view reached from an item leads back to it
+	backTo := func(path, item string) {
+		t.Helper()
+		b := get(path)
+		if !strings.Contains(b, `class="back-button" href="/db/p/item/`+item+`"`) || strings.Contains(b, `class="crumbs`) {
+			t.Errorf("%s does not lead back to item %s", path, item)
+		}
+	}
+	backTo("/db/p/item/"+sub+"/revocations", sub)
+	backTo("/db/p/item/"+sub+"/renew", sub)
+	backTo("/db/p/item/"+sub+"/crl", sub)
+	backTo("/db/p/item/"+tpl+"/edit", tpl)
+	backTo("/db/p/new/cert?similar="+sub+"&back=/db/p/item/"+sub, sub)
+	backTo("/db/p/new/request?similar="+req+"&back=/db/p/item/"+req, req)
+	backTo("/db/p/new/request?template="+tpl+"&back=/db/p/item/"+tpl, tpl)
+	for id, want := range map[string]string{sub: "similar=" + sub + "&back=/db/p/item/" + sub, tpl: "template=" + tpl + "&back=/db/p/item/" + tpl} {
+		if !strings.Contains(get("/db/p/item/"+id), want) {
+			t.Errorf("item %s's menu does not pass itself as back", id)
+		}
+	}
+	if b := get("/db/p/new/cert?template=" + tpl); !strings.Contains(b, `class="back-button" href="/db/p/new"`) {
+		t.Error("a template card of the chooser does not lead back to the chooser")
+	}
+	if b := get("/db/p/new/cert?back=https://evil.example/"); !strings.Contains(b, `class="back-button" href="/db/p/new"`) || strings.Contains(b, "evil.example") {
+		t.Error("a foreign back target is not ignored")
+	}
+	r = post("/db/p/new/cert", url.Values{"back": {"/db/p/item/" + sub}, "name": {""}})
+	if b := html.UnescapeString(body(t, r)); !strings.Contains(b, `class="back-button" href="/db/p/item/`+sub+`"`) || !strings.Contains(b, `name="back" value="/db/p/item/`+sub+`"`) {
+		t.Error("a failed submit loses the editor's origin")
+	}
+
 	r = post("/db/p/item/"+sub+"/revoke", url.Values{"reason": {"x"}})
 	if loc := r.Header.Get("Location"); !strings.Contains(loc, "dialog=revoke") {
 		t.Errorf("a failed revoke does not reopen its dialog: %q", loc)
