@@ -906,23 +906,19 @@ fieldset.keytabs > legend { color: var(--fg); font-weight: 600; padding: 0; marg
 }
 .keytab {
   position: relative; display: flex; align-items: center; justify-content: center; gap: 8px;
-  min-height: 44px; padding: 8px 12px; border: 1px solid transparent; border-radius: 10px;
+  min-height: 44px; padding: 8px 16px 8px 44px; border: 1px solid transparent; border-radius: 10px;
   color: var(--muted); font-weight: 600; line-height: 1.25; text-align: center; cursor: pointer; user-select: none;
   transition: color var(--dur) var(--ease), background var(--dur) var(--ease), border-color var(--dur) var(--ease), box-shadow var(--dur) var(--ease);
 }
-.keytab input { position: absolute; opacity: 0; width: 1px; height: 1px; margin: 0; pointer-events: none; }
-.keytab svg.icon { width: 18px; height: 18px; transition: transform var(--dur) var(--ease); }
+/* The radio shows at the tab's left edge, as on the key cards; the label
+   takes the click. */
+.keytab input {
+  position: absolute; left: 16px; top: 50%; transform: translateY(-50%);
+  width: 18px; height: 18px; margin: 0; background: none; pointer-events: none;
+}
+.keytab svg.icon { width: 18px; height: 18px; }
 .keytab:hover:not(.disabled) { color: var(--text); background: color-mix(in srgb, var(--soft) 70%, transparent); }
-.keytab:has(input:checked) {
-  color: var(--accent); background: var(--card);
-  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
-  box-shadow: var(--elev-1), 0 0 0 3px color-mix(in srgb, var(--accent) 13%, transparent), 0 8px 20px -10px var(--accent);
-}
-.keytab:has(input:checked)::after {
-  content: ""; position: absolute; left: 24%; right: 24%; bottom: -1px; height: 2px; border-radius: 2px;
-  background: var(--accent-grad);
-}
-.keytab:has(input:checked) svg.icon { transform: scale(1.1); }
+.keytab:has(input:checked) { color: var(--accent); background: var(--card); border-color: var(--accent); }
 .keytab:has(input:focus-visible) { box-shadow: var(--ring); }
 .keytab.disabled { opacity: .5; cursor: not-allowed; }
 .keypanel { display: none; gap: 10px; min-width: 0; }
@@ -934,7 +930,8 @@ fieldset.keytabs > legend { color: var(--fg); font-weight: 600; padding: 0; marg
 .keypanel select { width: 100%; max-width: none; }
 .keypass-row { margin-top: 14px; }
 @media (max-width: 640px) {
-  .keytab { flex-direction: column; gap: 4px; padding: 8px 6px; font-size: .82rem; }
+  .keytab { flex-direction: column; gap: 4px; padding: 26px 6px 8px; font-size: .82rem; }
+  .keytab input { top: 8px; left: 8px; transform: none; width: 16px; height: 16px; }
 }
 .editorhint { flex: 1 1 260px; }
 .actions.spread { justify-content: space-between; border-top: 1px solid var(--line); padding-top: 16px; margin: 0; }
