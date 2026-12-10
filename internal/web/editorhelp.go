@@ -33,7 +33,9 @@ type helpOptions struct {
 // the page's language.
 func editorHelp(t func(string, ...any) string, o helpOptions) []helpSection {
 	cert, req, tmpl := o.Kind == "cert", o.Kind == "request", o.Kind == "template"
-	item := func(label, text string, args ...any) helpItem { return helpItem{Label: upperFirst(label), Text: t(text, args...)} }
+	item := func(label, text string, args ...any) helpItem {
+		return helpItem{Label: upperFirst(label), Text: t(text, args...)}
+	}
 	var out []helpSection
 	add := func(s helpSection, ok bool) {
 		if ok {
