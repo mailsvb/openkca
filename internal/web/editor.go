@@ -110,6 +110,102 @@ func parseSubjectRows(r *http.Request) []pki.DNAttr {
 	return out
 }
 
+// sanTypes are the name types a SAN row offers, with an example value
+// each (the value field's placeholder).
+var sanTypes = []sanType{{"DNS", "www.example.org"}, {"IP", "192.0.2.1"}, {"email", "user@example.org"},
+	{"URI", "https://example.org/"}, {"RID", "1.2.3.4"}, {"UPN", "user@example.org"}, {"otherName", "1.2.3.4;UTF8:value"}}
+
+type sanType struct{ Name, Example string }
+
+// maxSANRows bounds the SAN rows read from a form.
+const maxSANRows = 64
+
+// sanRows is the data of the "sanrows" template: the subject alternative
+// names as rows of type and value, then an empty one for the next name
+// (of the last row's type), and the switches that copy the common name
+// and the e-mail address of the subject.
+type sanRows struct {
+	Rows      []pki.DNAttr // Name is the type, e.g. "DNS"
+	Types     []sanType
+	CopyCN    bool
+	CopyEmail bool
+}
+
+// newSANRows splits an OpenSSL name list ("DNS:copycn, IP:192.0.2.1")
+// into rows.
+func newSANRows(list string) sanRows {
+	sr := sanRows{Types: sanTypes}
+	for _, item := range splitList(list) {
+		switch strings.ToLower(strings.ReplaceAll(item, " ", "")) {
+		case "dns:copycn":
+			sr.CopyCN = true
+			continue
+		case "email:copy", "email:move":
+			sr.CopyEmail = true
+			continue
+		}
+		typ, val, ok := strings.Cut(item, ":")
+		if !ok { // no type: kept as it is, building reports it
+			typ, val = "", item
+		}
+		typ, val = strings.TrimSpace(typ), strings.TrimSpace(val)
+		known := false
+		for _, t := range sanTypes {
+			if strings.EqualFold(t.Name, typ) {
+				typ, known = t.Name, true
+			}
+		}
+		if !known && typ != "" && !slices.ContainsFunc(sr.Types, func(t sanType) bool { return t.Name == typ }) {
+			sr.Types = append(slices.Clip(sr.Types), sanType{Name: typ})
+		}
+		sr.Rows = append(sr.Rows, pki.DNAttr{Name: typ, Value: val})
+	}
+	next := "DNS"
+	if n := len(sr.Rows); n > 0 && sr.Rows[n-1].Name != "" {
+		next = sr.Rows[n-1].Name
+	}
+	sr.Rows = append(sr.Rows, pki.DNAttr{Name: next})
+	return sr
+}
+
+// Example is the placeholder of a row's value field.
+func (sr sanRows) Example(typ string) string {
+	for _, t := range sr.Types {
+		if t.Name == typ {
+			return t.Example
+		}
+	}
+	return ""
+}
+
+// parseSANRows reads the rows san.N.type / san.N.val and the copy
+// switches into an OpenSSL name list; rows without a value are dropped.
+// A plain "san" list, if sent, is added as it is.
+func parseSANRows(r *http.Request) string {
+	var items []string
+	if r.PostFormValue("sancopycn") != "" {
+		items = append(items, "DNS:copycn")
+	}
+	if r.PostFormValue("sancopyemail") != "" {
+		items = append(items, "email:copy")
+	}
+	for i := 0; i < maxSANRows; i++ {
+		t := strings.TrimSpace(r.PostFormValue("san." + strconv.Itoa(i) + ".type"))
+		v := strings.TrimSpace(r.PostFormValue("san." + strconv.Itoa(i) + ".val"))
+		switch {
+		case v == "":
+		case t == "":
+			items = append(items, v)
+		default:
+			items = append(items, t+":"+v)
+		}
+	}
+	if v := strings.TrimSpace(r.PostFormValue("san")); v != "" {
+		items = append(items, v)
+	}
+	return strings.Join(items, ", ")
+}
+
 func bitsFromForm(r *http.Request, prefix string, n int) int {
 	v := 0
 	for i := 0; i < n; i++ {
@@ -169,7 +265,7 @@ func parseEditor(r *http.Request, kind string, snap *db.Snapshot) *editorForm {
 		}
 	}
 	e.EKUCrit = on("ekucritical")
-	e.SubAltName, e.IssAltName, e.CRLDist = g("san"), g("ian"), g("crldist")
+	e.SubAltName, e.IssAltName, e.CRLDist = parseSANRows(r), g("ian"), g("crldist")
 	e.AuthInfAcc, e.NameCons, e.OCSPStaple = g("aia"), g("namecons"), on("ocspstaple")
 	e.PubCDP, e.PubAIA = on("pubcdp"), on("pubaia")
 	e.NSCertType = bitsFromForm(r, "ns.", len(pki.NSCertTypeNames))
@@ -549,11 +645,34 @@ func (s *Server) renderEditor(w http.ResponseWriter, r *http.Request, status int
 		"NoNetscape": snap.Settings["disable_netscape"] == "yes", "ErrArgs": errArgs, "Templates": templates,
 		"Profiles": profileIDs, "Expert": expert, "Picker": newKeyPicker("newkey", f.NewKey, snap.Settings, expert),
 		"Sum": f.summaries(pr.T, snap), "Diff": f.profileDiff(pr.T, snap), "ExpertUsed": f.expertUsed(pr.T, snap),
+		"SANRows": newSANRows(f.Ext.SubAltName), "Folds": foldState(r, expert),
+		"Help": editorHelp(pr.T, helpOptions{Kind: f.Kind, Published: s.published(), BaseURLs: s.store.BaseURLs,
+			NoNetscape: snap.Settings["disable_netscape"] == "yes"}),
 	}}
 	if len(errArgs) > 0 {
 		p.ErrorArg = fmt.Sprint(errArgs[0])
 	}
 	s.render(w, r, status, "editor", p)
+}
+
+// foldNames are the editor's folded sections ([data-fold]).
+var foldNames = []string{"key", "validity", "ext"}
+
+// foldState tells which folded sections are open: as the form reports
+// them (fold.<name>, kept up to date by app.js), so that reloading the
+// form with the expert switch or Apply leaves them as they were; on a
+// fresh form they are open in expert mode.
+func foldState(r *http.Request, expert bool) map[string]bool {
+	m := map[string]bool{}
+	for _, n := range foldNames {
+		m[n] = expert
+		if r.Method == http.MethodPost {
+			if v := r.PostFormValue("fold." + n); v != "" {
+				m[n] = v == "1"
+			}
+		}
+	}
+	return m
 }
 
 // published reports whether CRLs and CA certificates are published (base

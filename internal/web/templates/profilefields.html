@@ -1,8 +1,9 @@
 {{define "profilefields"}}{{/* validity, extensions and expert fields of the editor; also the certificate properties of a connector */}}
-{{$f := .Data.F}}{{$e := $f.Ext}}{{$sum := .Data.Sum}}{{$open := .Data.Expert}}
+{{$f := .Data.F}}{{$e := $f.Ext}}{{$sum := .Data.Sum}}{{$folds := .Data.Folds}}
 {{if ne $f.Kind "request"}}
-<details class="card fold"{{if $open}} open{{end}}>
-  <summary><h2 class="inline-h">{{T "editor.validity"}}</h2> <span class="foldsum" data-sum="validity">{{$sum.Validity}}</span></summary>
+<details class="card fold" data-fold="validity"{{if index $folds "validity"}} open{{end}}>
+  <summary><h2 class="inline-h">{{T "editor.validity"}}{{template "infobtn" "validity"}}</h2> <span class="foldsum" data-sum="validity">{{$sum.Validity}}</span></summary>
+  <input type="hidden" name="fold.validity" value="{{if index $folds "validity"}}1{{else}}0{{end}}">
   <div class="grid-form">
     {{if eq $f.Kind "cert"}}
     <label for="notbefore">{{T "cert.notbefore"}}</label>
@@ -27,22 +28,22 @@
       <label><input type="checkbox" name="noexpiry" value="1"{{if $f.NoExpiry}} checked{{end}}> {{T "cert.noexpiry"}}</label>
     </div>
   </div>
-  <p class="muted small">{{T "editor.utc"}}</p>
 </details>
 {{end}}
 
-<details class="card fold"{{if $open}} open{{end}}>
-  <summary><h2 class="inline-h">{{T "editor.extensions"}}</h2> <span class="foldsum" data-sum="ext">{{$sum.Ext}}</span></summary>
+<details class="card fold" data-fold="ext"{{if index $folds "ext"}} open{{end}}>
+  <summary><h2 class="inline-h">{{T "editor.extensions"}}{{template "infobtn" "ext"}}</h2> <span class="foldsum" data-sum="ext">{{$sum.Ext}}</span></summary>
+  <input type="hidden" name="fold.ext" value="{{if index $folds "ext"}}1{{else}}0{{end}}">
   <div class="grid-form">
     <label for="ca">{{T "editor.bc"}}</label>
     <div class="inline-fields">
-      <select id="ca" name="ca">
+      <select id="ca" name="ca" data-bc>
         <option value="0"{{if eq $e.CA 0}} selected{{end}}>{{T "editor.bc.none"}}</option>
         <option value="1"{{if eq $e.CA 1}} selected{{end}}>{{T "editor.bc.ca"}}</option>
         <option value="2"{{if eq $e.CA 2}} selected{{end}}>{{T "editor.bc.ee"}}</option>
       </select>
-      <input type="text" name="pathlen" value="{{$e.PathLen}}" size="4" placeholder="{{T "editor.pathlen"}}" aria-label="{{T "editor.pathlen"}}">
-      <label><input type="checkbox" name="bccritical" value="1"{{if $e.BCCritical}} checked{{end}}> {{T "ext.critical"}}</label>
+      <input type="text" name="pathlen" value="{{$e.PathLen}}" size="4" placeholder="{{T "editor.pathlen"}}" aria-label="{{T "editor.pathlen"}}" data-bc-pathlen{{if ne $e.CA 1}} disabled{{end}}>
+      <label><input type="checkbox" name="bccritical" value="1"{{if $e.BCCritical}} checked{{end}} data-bc-critical{{if eq $e.CA 0}} disabled{{end}}> {{T "ext.critical"}}</label>
     </div>
     <span>{{T "editor.keyids"}}</span>
     <div class="checks">
@@ -54,7 +55,6 @@
     <div class="checks">
       <label><input type="checkbox" name="pubcdp" value="1"{{if $e.PubCDP}} checked{{end}}> {{T "editor.pubcdp"}}</label>
       <label><input type="checkbox" name="pubaia" value="1"{{if $e.PubAIA}} checked{{end}}> {{T "editor.pubaia"}}</label>
-      <span class="muted small">{{T "editor.published.help" (join $.Data.BaseURLs ", ")}}</span>
     </div>
     {{else}}{{/* kept for templates while nothing is published */}}
     {{if $e.PubCDP}}<input type="hidden" name="pubcdp" value="1">{{end}}{{if $e.PubAIA}}<input type="hidden" name="pubaia" value="1">{{end}}
@@ -78,11 +78,10 @@
       <label class="crit"><input type="checkbox" name="ekucritical" value="1"{{if $e.EKUCrit}} checked{{end}}> {{T "ext.critical"}}</label>
     </fieldset>
   </div>
-  <p class="muted small">{{T "editor.syntaxhelp"}}</p>
 </details>
 
 <section class="card expert"{{if not .Data.Expert}} hidden{{end}}>
-  <h2>{{T "editor.expert"}}</h2>
+  <h2>{{T "editor.expert"}}{{template "infobtn" "expert"}}</h2>
   <div class="grid-form">
     {{if ne $f.Kind "template"}}
     <label for="hash">{{T "editor.hash"}}</label>
@@ -98,12 +97,10 @@
     <label><input type="checkbox" name="ocspstaple" value="1"{{if $e.OCSPStaple}} checked{{end}}> {{T "editor.ocspstaple"}}</label>
   </div>
   <h3>{{T "editor.advanced"}}</h3>
-  <textarea name="advext" rows="5" class="mono" aria-label="{{T "editor.advanced"}}" placeholder="{{T "editor.ph.advanced"}}">{{$e.AdvExt}}</textarea>
-  <p class="muted small">{{T "editor.advancedhelp"}}</p>
+  <textarea name="advext" rows="10" class="mono" aria-label="{{T "editor.advanced"}}" placeholder="{{T "editor.ph.advanced"}}">{{$e.AdvExt}}</textarea>
   {{if not .Data.NoNetscape}}
   <details>
     <summary>{{T "editor.netscape"}} <span class="badge">{{T "editor.obsolete"}}</span></summary>
-    <p class="muted small">{{T "editor.netscape.help"}}</p>
     <div class="cols2">
       <fieldset>
         <legend>{{T "editor.nstype"}}</legend>
@@ -123,4 +120,17 @@
   {{end}}
 </section>
 {{if not .Data.Expert}}{{with .Data.ExpertUsed}}<p class="warn small">{{T "editor.expert.used" .}}</p>{{end}}{{end}}
+{{end}}
+
+{{define "infobtn"}}{{/* the info button next to a section's heading; opens its "sectionhelp" overlay (app.js) */}}<a href="#help-{{.}}" class="info-btn" data-open-dialog="help-{{.}}" role="button" aria-label="{{T "editor.info.open"}}" title="{{T "editor.info.open"}}">{{template "icon" "info"}}</a>{{end}}
+
+{{define "sectionhelp"}}{{/* the info overlays of the editor's sections (.Data.Help); outside the editor's form, as their close button is a form */}}
+{{range .Data.Help}}
+{{template "dlg" (dict "ID" (print "help-" .ID) "Icon" "info" "H" .Title "Wide" true)}}
+      <div class="helptext">
+        {{range .Intro}}<p>{{.}}</p>{{end}}
+        {{with .Items}}<dl class="helplist">{{range .}}<dt>{{.Label}}</dt><dd>{{.Text}}</dd>{{end}}</dl>{{end}}
+      </div>
+{{template "dialogfoot"}}
+{{end}}
 {{end}}

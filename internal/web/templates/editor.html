@@ -1,5 +1,5 @@
 {{template "head" .}}
-{{$f := .Data.F}}{{$c := .Data.C}}{{$db := .DB.Name}}{{$e := $f.Ext}}{{$sum := .Data.Sum}}{{$open := .Data.Expert}}
+{{$f := .Data.F}}{{$c := .Data.C}}{{$db := .DB.Name}}{{$sum := .Data.Sum}}{{$folds := .Data.Folds}}
 {{template "backhead" (dict "Back" .Data.Back "BackT" .Data.BackT "Title" (T (print "editor.heading." $f.Kind)))}}
 <form method="post" action="/db/{{$db}}/new/{{$f.Kind}}" class="editor" id="editor">
 <input type="hidden" name="csrf" value="{{.CSRF}}">
@@ -8,8 +8,8 @@
 {{with .Data.Origin}}<input type="hidden" name="back" value="{{.}}">{{end}}
 
 <section class="card">
-  <h2>{{T "editor.start"}}</h2>
-  <div class="inline-fields">
+  <h2>{{T "editor.start"}}{{template "infobtn" "start"}}</h2>
+  <div class="startfrom">
     <select name="template" aria-label="{{T "editor.start"}}">
       <option value="0"></option>
       <optgroup label="{{T "editor.profiles"}}">
@@ -19,11 +19,12 @@
         {{range .Data.Templates}}<option value="{{.ID}}"{{if and (not $f.Profile) (eq $f.TemplateID .ID)}} selected{{end}}>{{.Label}}</option>{{end}}
       </optgroup>{{end}}
     </select>
-    <button type="submit" name="action" value="apply-all" class="secondary">{{T "editor.apply.all"}}</button>
-    <button type="submit" name="action" value="apply-subject" class="secondary">{{T "editor.apply.subject"}}</button>
-    <button type="submit" name="action" value="apply-ext" class="secondary">{{T "editor.apply.ext"}}</button>
+    <div class="startfrom-buttons">
+      <button type="submit" name="action" value="apply-all" class="secondary">{{T "editor.apply.all"}}</button>
+      <button type="submit" name="action" value="apply-subject" class="secondary">{{T "editor.apply.subject"}}</button>
+      <button type="submit" name="action" value="apply-ext" class="secondary">{{T "editor.apply.ext"}}</button>
+    </div>
   </div>
-  <p class="muted small">{{T "editor.start.help"}}</p>
   {{with .Data.Diff}}
   <div class="diff">
     <strong>{{T "editor.diff" (T (print "profile." $f.Profile))}}</strong>
@@ -35,7 +36,7 @@
 
 {{if eq $f.Kind "cert"}}
 <section class="card">
-  <h2>{{T "editor.source"}}</h2>
+  <h2>{{T "editor.source"}}{{template "infobtn" "source"}}</h2>
   <div class="grid-form">
     <label for="signer">{{T "editor.signing"}}</label>
     <select id="signer" name="signer">
@@ -47,22 +48,21 @@
 {{end}}
 
 <section class="card">
-  <h2>{{T "editor.subject"}}</h2>
+  <h2>{{T "editor.subject"}}{{template "infobtn" "subject"}}</h2>
   <div class="grid-form">
     <label for="name">{{T "col.name"}}</label>
     <input type="text" id="name" name="name" value="{{$f.Name}}" placeholder="{{T "editor.namehelp"}}">
     <span>{{T "editor.subjectrows"}}</span>
     {{template "subjectrows" .Data.SubjectRows}}
-    <label for="san">{{T "editor.san"}}</label>
-    <input type="text" id="san" name="san" value="{{$e.SubAltName}}" placeholder="{{T "editor.ph.san"}}">
+    <span>{{T "editor.san"}}</span>
+    {{template "sanrows" .Data.SANRows}}
   </div>
-  {{if eq $f.Kind "cert"}}<p class="muted small">{{T "editor.subjecthelp"}}</p>{{end}}
-  {{if eq $f.Kind "template"}}<p class="muted small">{{T "editor.templatesubject"}}</p>{{end}}
 </section>
 
 {{if ne $f.Kind "template"}}
-<details class="card fold"{{if $open}} open{{end}}>
-  <summary><h2 class="inline-h">{{T "editor.key"}}</h2> <span class="foldsum" data-sum="key">{{$sum.Key}}</span></summary>
+<details class="card fold" data-fold="key"{{if index $folds "key"}} open{{end}}>
+  <summary><h2 class="inline-h">{{T "editor.key"}}{{template "infobtn" "key"}}</h2> <span class="foldsum" data-sum="key">{{$sum.Key}}</span></summary>
+  <input type="hidden" name="fold.key" value="{{if index $folds "key"}}1{{else}}0{{end}}">
   <fieldset class="keytabs">
     <legend class="sr-only">{{T "editor.keysource"}}</legend>
     {{template "keytabs" (dict "Mode" $f.KeyTab "NoKeys" (not $c.Keys) "NoReqs" (not $c.Requests) "Request" (eq $f.Kind "cert"))}}
@@ -97,7 +97,6 @@
     <label for="keypass">{{T "editor.keypass"}}</label>
     <input type="password" id="keypass" name="keypass" autocomplete="off">
   </div>
-  <p class="muted small">{{T "editor.keyhelp"}}</p>
 </details>
 {{end}}
 
@@ -105,7 +104,7 @@
 
 <section class="card">
   <h2>{{T "item.comment"}}</h2>
-  <textarea name="comment" rows="3" aria-label="{{T "item.comment"}}">{{$f.Comment}}</textarea>
+  <textarea name="comment" rows="6" aria-label="{{T "item.comment"}}">{{$f.Comment}}</textarea>
 </section>
 
 <div class="actions">
@@ -115,11 +114,12 @@
 </div>
 <div id="preview" aria-live="polite"></div>
 </form>
+{{template "sectionhelp" .}}
 {{template "confirm" .}}
 {{template "foot" .}}
 
 {{define "subjectrows"}}{{/* subject attributes, one row each; typing into the last row adds another (app.js) */}}
-<div class="subjectrows" data-subjectrows>
+<div class="subjectrows" data-rows>
   {{range $i, $r := .Rows}}
   <div class="subjectrow">
     <select name="subj.{{$i}}.key" aria-label="{{T "editor.attr"}}">
@@ -129,6 +129,25 @@
     <input type="text" name="subj.{{$i}}.val" value="{{$r.Value}}" aria-label="{{T "editor.value"}}">
   </div>
   {{end}}
+</div>
+{{end}}
+
+{{define "sanrows"}}{{/* subject alternative names, one row each; typing into the last row adds another of the same type (app.js) */}}
+<div class="sanblock">
+  <div class="subjectrows" data-rows data-rows-keep-type>
+    {{range $i, $r := .Rows}}
+    <div class="subjectrow">
+      <select name="san.{{$i}}.type" aria-label="{{T "editor.santype"}}" data-ph-select>
+        {{range $.Types}}<option value="{{.Name}}"{{if .Example}} data-ph="{{.Example}}"{{end}}{{if eq .Name $r.Name}} selected{{end}}>{{.Name}}</option>{{end}}
+      </select>
+      <input type="text" name="san.{{$i}}.val" value="{{$r.Value}}" placeholder="{{$.Example $r.Name}}" aria-label="{{T "editor.value"}}">
+    </div>
+    {{end}}
+  </div>
+  <div class="checks">
+    <label class="toggle"><input type="checkbox" name="sancopycn" value="1"{{if .CopyCN}} checked{{end}}><span class="toggle-track" aria-hidden="true"></span><span>{{T "editor.sancopycn"}}</span></label>
+    <label class="toggle"><input type="checkbox" name="sancopyemail" value="1"{{if .CopyEmail}} checked{{end}}><span class="toggle-track" aria-hidden="true"></span><span>{{T "editor.sancopyemail"}}</span></label>
+  </div>
 </div>
 {{end}}
 

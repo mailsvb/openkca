@@ -165,7 +165,7 @@ func TestProfiles(t *testing.T) {
 	// the full editor takes the form over, with its purpose
 	r = post("/db/p/create/tls-server", url.Values{"action": {"editor"}, "hosts": {"x.example.org"}, "issuer": {sub}, "validity": {"90d"}})
 	ed := html.UnescapeString(body(t, r))
-	for _, want := range []string{`value="p:tls-server" selected`, `value="DNS:x.example.org"`, "validity (purpose: 1 year)", `name="hash"`} {
+	for _, want := range []string{`value="p:tls-server" selected`, `<option value="DNS" data-ph="www.example.org" selected>DNS</option>`, `name="san.0.val" value="x.example.org"`, "validity (purpose: 1 year)", `name="hash"`} {
 		if !strings.Contains(ed, want) {
 			t.Errorf("editor from the form lacks %q", want)
 		}

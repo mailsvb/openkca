@@ -123,7 +123,7 @@
 <section class="card">
   <h2>{{T "connector.profile"}}</h2>
   <p class="muted small">{{T "connector.profile.help"}}</p>
-  <div class="inline-fields">
+  <div class="startfrom">
     <select name="template" aria-label="{{T "editor.start"}}">
       <option value="0"></option>
       <optgroup label="{{T "editor.profiles"}}">
@@ -133,7 +133,9 @@
         {{range .Data.Templates}}<option value="{{.ID}}">{{.Label}}</option>{{end}}
       </optgroup>{{end}}
     </select>
-    <button type="submit" name="action" value="apply" class="secondary" formnovalidate>{{T "editor.apply.ext"}}</button>
+    <div class="startfrom-buttons">
+      <button type="submit" name="action" value="apply" class="secondary" formnovalidate>{{T "editor.apply.ext"}}</button>
+    </div>
   </div>
 </section>
 {{template "profilefields" .}}
@@ -144,4 +146,5 @@
   <button type="submit" name="action" value="save">{{T "connector.save"}}</button>
 </div>
 </form>
+{{template "sectionhelp" .}}
 {{template "foot" .}}

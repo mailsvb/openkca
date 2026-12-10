@@ -804,14 +804,22 @@
   });
 })();
 
-// Subject rows: as soon as the last row gets a value, an empty row is
-// added below it for the next attribute (the server reads subj.N.key and
-// subj.N.val and drops rows without a value).
+// Rows of name and value ([data-rows]: subject attributes, alternative
+// names): as soon as the last row gets a value, an empty row is added
+// below it for the next one (the server reads prefix.N.* and drops rows
+// without a value). With data-rows-keep-type the new row keeps the type
+// of the one above. A select with data-ph-select sets the placeholder of
+// the value field from its option's data-ph.
 (function () {
   "use strict";
+  function placeholder(sel) {
+    var opt = sel.options[sel.selectedIndex];
+    var val = sel.closest(".subjectrow").querySelector("input");
+    if (val) { val.placeholder = (opt && opt.getAttribute("data-ph")) || ""; }
+  }
   document.addEventListener("input", function (ev) {
     var input = ev.target;
-    if (!input.matches || !input.matches("[data-subjectrows] .subjectrow input")) { return; }
+    if (!input.matches || !input.matches("[data-rows] .subjectrow input")) { return; }
     var row = input.closest(".subjectrow");
     var list = row.parentNode;
     if (row !== list.lastElementChild || input.value === "") { return; }
@@ -820,12 +828,43 @@
     var next = row.cloneNode(true);
     var sel = next.querySelector("select");
     var val = next.querySelector("input");
-    sel.name = "subj." + n + ".key";
-    sel.value = "";
-    val.name = "subj." + n + ".val";
+    [sel, val].forEach(function (el) { el.name = el.name.replace(/\.\d+\./, "." + n + "."); });
+    sel.value = list.hasAttribute("data-rows-keep-type") ? row.querySelector("select").value : "";
     val.value = "";
     list.appendChild(next);
+    if (sel.hasAttribute("data-ph-select")) { placeholder(sel); }
   });
+  document.addEventListener("change", function (ev) {
+    var sel = ev.target;
+    if (sel.matches && sel.matches("select[data-ph-select]")) { placeholder(sel); }
+  });
+})();
+
+// Basic constraints: the path length counts only for a CA, the critical
+// flag only when the extension is defined at all.
+(function () {
+  "use strict";
+  document.addEventListener("change", function (ev) {
+    var sel = ev.target;
+    if (!sel.matches || !sel.matches("select[data-bc]")) { return; }
+    var box = sel.closest(".inline-fields");
+    var pl = box.querySelector("[data-bc-pathlen]"), crit = box.querySelector("[data-bc-critical]");
+    if (pl) { pl.disabled = sel.value !== "1"; }
+    if (crit) { crit.disabled = sel.value === "0"; }
+  });
+})();
+
+// Folded editor sections ([data-fold]) report whether they are open in
+// their hidden fold.* field, so that a reload of the form (the expert
+// switch, Apply) keeps them as they are.
+(function () {
+  "use strict";
+  document.addEventListener("toggle", function (ev) {
+    var d = ev.target;
+    if (!d.matches || !d.matches("details[data-fold]")) { return; }
+    var input = d.querySelector('input[name="fold.' + d.getAttribute("data-fold") + '"]');
+    if (input) { input.value = d.open ? "1" : "0"; }
+  }, true);
 })();
 
 // Changes to the options and unlock methods (forms with data-auth) need a
