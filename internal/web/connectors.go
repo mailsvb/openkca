@@ -20,11 +20,12 @@ import (
 
 // connectorRow is a connector in the list.
 type connectorRow struct {
-	C       *db.Connector
-	CA      string // the CA's name
-	URL     string // path of the connector
-	Problem string // reason code, "" = active
-	Issued  int
+	C        *db.Connector
+	CA       string // the CA's name
+	URL      string // path of the connector
+	Problem  string // reason code, "" = active
+	Issued   int
+	Selected bool // checked, when the delete dialog is shown without JavaScript
 }
 
 // Subject rule modes in the form.
@@ -71,10 +72,27 @@ var connectorColumns = []Column{
 }
 
 func (s *Server) connectorList(w http.ResponseWriter, r *http.Request) {
+	p, ok := s.connectorListData(w, r, "", nil)
+	if !ok {
+		return
+	}
+	switch r.URL.Query().Get("notice") {
+	case "deleted":
+		p.Notice, p.NoticeArg = "connector.notice.deleted", r.URL.Query().Get("n")
+	}
+	if r.URL.Query().Get("error") == "connector.error.delete" {
+		p.Error, p.ErrorArg = "connector.error.delete", r.URL.Query().Get("n")
+	}
+	s.render(w, r, http.StatusOK, "connectors", p)
+}
+
+// connectorListData builds the connector list, with the dialog to show
+// open and the connectors to show checked.
+func (s *Server) connectorListData(w http.ResponseWriter, r *http.Request, dialog string, selected []int64) (*page, bool) {
 	snap, err := dbSession(r).Handle.Snapshot(r.Context())
 	if err != nil {
 		s.fail(w, r, err)
-		return
+		return nil, false
 	}
 	query := r.URL.Query()
 	q := strings.ToLower(strings.TrimSpace(query.Get("q")))
@@ -92,7 +110,7 @@ func (s *Server) connectorList(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		row := connectorRow{C: c, URL: estserver.PathPrefix + c.Label + "/", Problem: s.connectorProblem(r, snap, c),
-			Issued: len(store.IssuedBy(snap, c.ID))}
+			Issued: len(store.IssuedBy(snap, c.ID)), Selected: slices.Contains(selected, c.ID)}
 		if ca := certByID(snap, c.CAID); ca != nil {
 			row.CA = ca.Name
 		}
@@ -104,12 +122,46 @@ func (s *Server) connectorList(w http.ResponseWriter, r *http.Request) {
 	p := &page{Title: "tab.connectors", Tab: "connectors", Data: map[string]any{
 		"Rows": rows, "Total": len(snap.Connectors), "Q": query.Get("q"), "Types": types, "Filtered": filtered,
 		"Columns": connectorColumns, "Served": s.est.Served(dbSession(r).DBName), "CAs": len(store.ConnectorCAs(snap, time.Now())),
-		"fragment": "connectorrows",
+		"fragment": "connectorrows", "Dialog": dialog, "Selected": len(selected),
 	}}
 	if r.Header.Get("HX-Target") != "rows" {
 		delete(p.Data, "fragment")
 	}
-	s.render(w, r, http.StatusOK, "connectors", p)
+	return p, true
+}
+
+// connectorsDelete deletes the connectors selected in the list. Sent
+// without confirm (a form sent without JavaScript), it shows the list with
+// the confirmation dialog open instead.
+func (s *Server) connectorsDelete(w http.ResponseWriter, r *http.Request) {
+	r.ParseForm()
+	ids := trashIDs(r)
+	if len(ids) == 0 {
+		s.redirect(w, r, s.connectorPath(r, ""))
+		return
+	}
+	if r.PostFormValue("confirm") != "1" {
+		if p, ok := s.connectorListData(w, r, "delete", ids); ok {
+			s.render(w, r, http.StatusOK, "connectors", p)
+		}
+		return
+	}
+	ds := dbSession(r)
+	n, failed := 0, 0
+	for _, id := range ids {
+		if err := ds.Handle.DeleteConnector(r.Context(), id); err != nil {
+			s.log.Warn("connector delete failed", "db", ds.DBName, "id", id, "err", err)
+			failed++
+			continue
+		}
+		s.log.Info("connector deleted", "db", ds.DBName, "id", id)
+		n++
+	}
+	if failed > 0 {
+		s.redirect(w, r, s.connectorPath(r, "?error=connector.error.delete&n="+strconv.Itoa(failed)))
+		return
+	}
+	s.redirect(w, r, s.connectorPath(r, "?notice=deleted&n="+strconv.Itoa(n)))
 }
 
 func certByID(snap *db.Snapshot, id int64) *db.Cert {

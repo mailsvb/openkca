@@ -7,8 +7,9 @@
     <input type="search" id="q" name="q" value="{{.Data.Q}}" placeholder="{{T "list.search"}}">
   </form>
   <div class="newbuttons">
-    <form id="selform" method="get" action="/db/{{.DB.Name}}/export" class="inline"></form>
-    <button type="submit" form="selform" class="secondary" data-needs-selection aria-label="{{T "list.exportselected"}}" title="{{T "list.exportselected.none"}}">{{template "icon" "download"}}<span class="btn-label">{{T "list.export"}}</span></button>
+    <form id="selform" method="post" action="/db/{{.DB.Name}}/export" class="inline"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="tab" value="{{.Tab}}"></form>
+    <button type="submit" form="selform" formaction="/db/{{.DB.Name}}/export" class="secondary" data-needs-selection aria-label="{{T "list.exportselected"}}" title="{{T "list.exportselected.none"}}">{{template "icon" "download"}}<span class="btn-label">{{T "list.export"}}</span></button>
+    <button type="submit" form="selform" formaction="/db/{{.DB.Name}}/delete" class="secondary" data-needs-selection data-confirm-dialog="dlg-delete" aria-label="{{T "list.deleteselected"}}" title="{{T "list.deleteselected.none"}}">{{template "icon" "trash"}}<span class="btn-label">{{T "list.delete"}}</span></button>
     {{$create := ""}}{{$createT := ""}}
     {{if eq .Tab "keys"}}{{$create = "new/keytype"}}{{$createT = "newkey.button"}}{{end}}
     {{if eq .Tab "requests"}}{{$create = "new/request"}}{{$createT = "editor.button.request"}}{{end}}
@@ -32,17 +33,27 @@
 </div>
 <div class="tablewrap">
 <table class="list" id="tbl-{{.Tab}}">
-  <thead><tr><th class="col-sel"><span class="sr-only">{{T "list.select"}}</span></th>{{range .Data.Columns}}<th class="col-{{.Key}}">{{T .Label}}</th>{{end}}</tr></thead>
+  <thead><tr><th class="col-sel"><input type="checkbox" data-select-all="selform" aria-label="{{T "list.selectall"}}" title="{{T "list.selectall"}}"></th>{{range .Data.Columns}}<th class="col-{{.Key}}">{{T .Label}}</th>{{end}}</tr></thead>
   <tbody id="rows">{{template "rows" .}}</tbody>
 </table>
 </div>
 {{if .Data.Trashed}}<p class="muted small"><a href="/db/{{.DB.Name}}/trash">{{T "list.trashed" .Data.Trashed}}</a></p>{{end}}
+
+{{$d := dict "Dialog" .Data.Dialog "Item" (dict "Name" "")}}
+{{template "dialoghead" (dict "ID" "delete" "D" $d "Icon" "trash" "Title" "list.delete.heading" "Danger" true)}}
+      <p>{{T "list.delete.text"}}</p>
+      <p class="muted small">{{T "trash.selected"}} <strong data-selection-count="selform">{{.Data.Selected}}</strong></p>
+      <form method="dialog"><div class="dialog-actions">
+        <button type="submit" class="secondary">{{T "dialog.cancel"}}</button>
+        <button type="submit" form="selform" formaction="/db/{{.DB.Name}}/delete" formmethod="post" name="confirm" value="1" class="danger">{{T "list.delete"}}</button>
+      </div></form>
+{{template "dialogfoot"}}
 {{template "foot" .}}
 
 {{define "rows"}}{{$cols := .Data.Columns}}{{$db := .DB.Name}}{{$certs := eq .Tab "certs"}}
 {{range .Data.Rows}}{{$row := .}}
 <tr class="{{if .Unusable}}unusable{{end}}" data-id="{{.ID}}"{{if .ParentID}} data-parent="{{.ParentID}}" hidden{{end}}>
-<td class="col-sel"><input type="checkbox" name="id" value="{{$row.ID}}" form="selform" aria-label="{{T "list.select"}}"></td>
+<td class="col-sel"><input type="checkbox" name="id" value="{{$row.ID}}" form="selform" aria-label="{{T "list.select"}}"{{if $row.Selected}} checked{{end}}></td>
 {{range $cols}}{{$v := index $row.Cells .Key}}
   <td class="col-{{.Key}} {{index $row.Classes .Key}}">
   {{- if eq .Key "name"}}<span class="tree">

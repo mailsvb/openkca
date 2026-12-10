@@ -41,6 +41,7 @@
     <button type="button" class="icon-button sidebar-toggle" data-sidebar-open aria-controls="sidebar" aria-expanded="false" aria-label="{{T "nav.menu"}}">{{template "icon" "menu"}}</button>
     <span class="appbar-section">{{T .Title}}</span>
     {{with .DB}}{{template "dbstatus_menu" .}}{{end}}
+    {{if .DB}}{{template "expert_switch" .}}{{end}}
     <details class="menu user-menu">
       <summary class="user-chip" aria-label="{{T "user.menu"}}">
         <span class="avatar" aria-hidden="true">{{template "icon" "account"}}</span>
@@ -98,6 +99,23 @@
     {{end}}
   </div>
 </details>
+{{end}}
+
+{{/* expert_switch: the app bar's switch for the open database's expert
+     fields; it shows whether they are on. On a page whose form keeps typed
+     input (ExpertForm), it submits that form with action expert-on or
+     expert-off; elsewhere its own form, which returns to this page. */}}
+{{define "expert_switch"}}{{$on := .DB.Expert}}{{$label := T "expert.switch.off"}}{{if $on}}{{$label = T "expert.switch.on"}}{{end}}
+{{if .ExpertForm}}
+<button type="submit" form="{{.ExpertForm}}" formnovalidate name="action" value="{{if $on}}expert-off{{else}}expert-on{{end}}" class="icon-button expert-switch" aria-pressed="{{$on}}" aria-label="{{$label}}" title="{{$label}}">{{template "icon" "expert"}}</button>
+{{else}}
+<form method="post" action="/db/{{.DB.Name}}/expert" class="expert-switch-form">
+  <input type="hidden" name="csrf" value="{{.CSRF}}">
+  <input type="hidden" name="back" value="{{.DB.HereURI}}">
+  <input type="hidden" name="expert" value="{{if $on}}no{{else}}yes{{end}}">
+  <button type="submit" class="icon-button expert-switch" aria-pressed="{{$on}}" aria-label="{{$label}}" title="{{$label}}">{{template "icon" "expert"}}</button>
+</form>
+{{end}}
 {{end}}
 
 {{/* backhead: a page's title row with a back arrow, as on the item pages.

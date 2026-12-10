@@ -33,6 +33,9 @@ type page struct {
 	Data      map[string]any
 	Lang      string
 	Side      *sideNav // the sidebar's database list, when no database is shown
+	// ExpertForm names the page's form that the app bar's expert switch
+	// submits (so that typed input is kept), "" for its own form.
+	ExpertForm string
 }
 
 // sideNav is what the sidebar lists while no database is shown: every
@@ -58,6 +61,8 @@ type dbHeader struct {
 	// The database menu's dialogs and the authentication dialog.
 	Keys        bool          // security keys or passkeys can confirm (WebAuthn on and some added)
 	Here        string        // this page's address, where the dialogs return to
+	HereURI     string        // the same with its query, where the expert switch returns to
+	Expert      bool          // the database shows expert fields
 	Reauth      bool          // open the authentication dialog on load
 	ReauthError string        // its error, a message key
 	Dialog      string        // the database menu dialog open on load: "dump", "rekey", "import" or "import-review"
@@ -249,6 +254,9 @@ func (s *Server) header(r *http.Request, ds *session.Session) *dbHeader {
 	if ds.Handle != nil && ds.Ready() {
 		h.NoBackup = !ds.Handle.HasBackupCode(r.Context())
 		h.Alerts = s.dbAlerts(r.Context(), ds, h.NoBackup)
+		if snap, err := ds.Handle.Snapshot(r.Context()); err == nil {
+			h.Expert = store.Expert(snap)
+		}
 		if s.webauthn != nil {
 			if ms, err := ds.Handle.Methods(r.Context()); err == nil {
 				h.Keys = slices.ContainsFunc(ms, func(m db.UnlockMethod) bool {
@@ -259,9 +267,11 @@ func (s *Server) header(r *http.Request, ds *session.Session) *dbHeader {
 	}
 	q := r.URL.Query()
 	h.Here = r.URL.EscapedPath()
+	h.HereURI = hereURI(r)
 	if r.Method != http.MethodGet {
 		// A page rendered from a form has no address to return to.
 		h.Here = dbPath(ds.DBName)
+		h.HereURI = h.Here
 	}
 	if q.Get("reauth") != "" {
 		h.Reauth = true
@@ -287,6 +297,19 @@ func (s *Server) header(r *http.Request, ds *session.Session) *dbHeader {
 		}
 	}
 	return h
+}
+
+// hereURI is the request's path and query without the one-time
+// parameters (notices, errors, open dialogs).
+func hereURI(r *http.Request) string {
+	q := r.URL.Query()
+	for _, k := range []string{"notice", "n", "error", "dialog", "reauth", "reauth_error"} {
+		q.Del(k)
+	}
+	if len(q) == 0 {
+		return r.URL.EscapedPath()
+	}
+	return r.URL.EscapedPath() + "?" + q.Encode()
 }
 
 // dbAlerts collects what the database status menu reports: a missing

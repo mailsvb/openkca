@@ -49,7 +49,11 @@
   deleted, so no copy with XCA's encryption remains.
 - Deleting an item moves it to the trash: it disappears from the lists,
   links to it read as unknown and come back when it is restored. Items are
-  deleted for good, private keys included, only from the trash.
+  deleted for good, private keys included, only from the trash. The lists
+  of certificates, keys, requests, templates and connectors have check
+  boxes with "select all" in the header and a Delete button that acts on
+  the selection after a confirmation (connectors have no trash and are
+  deleted for good).
 - An append-only audit log records every change (keys generated, imported
   and exported, certificates issued, renewed and revoked, CRLs, options,
   unlock method changes, trash, failed and successful logins) with time and
@@ -75,8 +79,9 @@
 - "New…" starts from the purpose: root CA, intermediate CA, TLS server,
   TLS client, S/MIME, code signing, SSH key or OpenPGP key. Each purpose
   asks only for what it needs (host names, a name or an e-mail address,
-  the issuing CA, the lifetime) and fills in the rest: ECDSA P-256 keys
-  (P-384 for a root CA, RSA 3072 for S/MIME, Ed25519 for SSH and OpenPGP),
+  the issuing CA, the lifetime) and fills in the rest: keys of the
+  database's default variant of each family (ECDSA P-384 unless changed in
+  the options; RSA for S/MIME, Ed25519 for SSH and OpenPGP),
   key usage and extended key usage, basic constraints. A side panel shows
   the resulting certificate as it is typed, with warnings (a TLS server
   certificate longer than Apple accepts, a certificate that outlives its
@@ -84,12 +89,14 @@
   "Issue" and a request's "Sign" lead to the purposes too. The database's
   own templates are offered next to them.
 - Simple by default, deep for experts: the key type picker offers three
-  recommended types first and folds the others by family; post-quantum
-  keys, RSA-PSS and key agreement keys, the signature hash, issuer
-  alternative names, name constraints, OCSP must-staple, further
-  extensions and Netscape extensions are shown when the database's
-  "Show expert fields" option is on (values they hold are kept and
-  pointed out while hidden). Composite keys are marked as drafts.
+  recommended families first (ECDSA, EdDSA, RSA), each with the database's
+  default variant preselected for new keys, and folds the others by
+  family; post-quantum keys, RSA-PSS and key agreement keys, the signature
+  hash, issuer alternative names, name constraints, OCSP must-staple,
+  further extensions and Netscape extensions are shown when the
+  database's expert fields are on, switched with the flask in the app bar
+  (values they hold are kept and pointed out while hidden). Composite keys
+  are marked as drafts.
 - The signature hash follows the signing key by default (SHA-256 for
   P-256 and RSA up to 4096 bit, SHA-384 for P-384, SHA-512 for P-521);
   serial numbers are 128 bit random. Databases imported with XCA's

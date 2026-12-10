@@ -103,6 +103,45 @@ func (s *Server) deleteItem(w http.ResponseWriter, r *http.Request) {
 	s.toList(w, r, tab, "notice=deleted")
 }
 
+// deleteItems moves the items selected in a list to the trash. Sent
+// without confirm (a form sent without JavaScript), it shows the list
+// with the confirmation dialog open instead.
+func (s *Server) deleteItems(w http.ResponseWriter, r *http.Request) {
+	r.ParseForm()
+	tab := r.PostFormValue("tab")
+	if _, ok := columns[tab]; !ok {
+		http.NotFound(w, r)
+		return
+	}
+	ids := trashIDs(r)
+	if len(ids) == 0 {
+		s.toList(w, r, tab, "")
+		return
+	}
+	if r.PostFormValue("confirm") != "1" {
+		if p, ok := s.listData(w, r, tab, "delete", ids); ok {
+			s.render(w, r, http.StatusOK, "list", p)
+		}
+		return
+	}
+	ds := dbSession(r)
+	n, failed := 0, 0
+	for _, id := range ids {
+		if err := ds.Handle.Delete(r.Context(), id); err != nil {
+			s.log.Warn("delete failed", "db", ds.DBName, "id", id, "err", err)
+			failed++
+			continue
+		}
+		s.log.Info("deleted", "db", ds.DBName, "id", id)
+		n++
+	}
+	if failed > 0 {
+		s.toList(w, r, tab, "error=list.error.delete&n="+strconv.Itoa(failed))
+		return
+	}
+	s.toList(w, r, tab, "notice=deleted.n&n="+strconv.Itoa(n))
+}
+
 func (s *Server) markSigned(w http.ResponseWriter, r *http.Request) {
 	id, ok := itemID(r)
 	if !ok {

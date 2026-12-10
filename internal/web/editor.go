@@ -52,7 +52,7 @@ type editorForm struct {
 }
 
 func defaultEditor(kind string, snap *db.Snapshot) *editorForm {
-	f := &editorForm{Kind: kind, KeyMode: "new", NewKey: "EC:P-256", Signer: "self", Hash: store.Hash(snap),
+	f := &editorForm{Kind: kind, KeyMode: "new", NewKey: certKeys.preselected(snap.Settings), Signer: "self", Hash: store.Hash(snap),
 		NotBefore: time.Now().UTC().Format("2006-01-02T15:04"), ValidN: 365, ValidUnit: "d",
 		ReqSubject: true, CopyReqExt: true, Ext: pki.ExtSpec{SubKey: true, AuthKey: true}}
 	return f
@@ -540,14 +540,14 @@ func (s *Server) renderEditor(w http.ResponseWriter, r *http.Request, status int
 	if origin != "" {
 		back, backT = origin, "nav.backtoitem"
 	}
-	p := &page{Title: title, Tab: tab, Error: errKey, Data: map[string]any{
+	p := &page{Title: title, Tab: tab, Error: errKey, ExpertForm: "editor", Data: map[string]any{
 		"Back": back, "BackT": backT, "Origin": origin,
 		"Published": s.published(), "BaseURLs": s.store.BaseURLs,
 		"F": f, "C": choices(snap), "Hashes": pki.HashChoices, "SubjectRows": newSubjectRows(f.Subject, subjectKeys),
 		"Confirm": f.confirm, "ConfirmForm": "editor",
 		"KU": pki.KeyUsageNames, "EKU": pki.EKUNames, "NS": pki.NSCertTypeNames,
 		"NoNetscape": snap.Settings["disable_netscape"] == "yes", "ErrArgs": errArgs, "Templates": templates,
-		"Profiles": profileIDs, "Expert": expert, "Picker": newKeyPicker("newkey", f.NewKey, dbSession(r).DBName, expert),
+		"Profiles": profileIDs, "Expert": expert, "Picker": newKeyPicker("newkey", f.NewKey, dbSession(r).DBName, snap.Settings, expert),
 		"Sum": f.summaries(pr.T, snap), "Diff": f.profileDiff(pr.T, snap), "ExpertUsed": f.expertUsed(pr.T, snap),
 	}}
 	if len(errArgs) > 0 {
@@ -712,11 +712,17 @@ func (s *Server) issue(w http.ResponseWriter, r *http.Request, snap *db.Snapshot
 // keyTypePage lets the user pick the kind of key before its form: a key
 // for certificates, an SSH key or an OpenPGP key.
 func (s *Server) keyTypePage(w http.ResponseWriter, r *http.Request) {
-	base := dbPath(dbSession(r).DBName)
+	ds := dbSession(r)
+	snap, err := ds.Handle.Snapshot(r.Context())
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	base := dbPath(ds.DBName)
 	cards := []purposeCard{
-		{ID: "key", Title: "profile.certkey", Help: "profile.certkey.help", Summary: "ECDSA P-256 · Ed25519 · RSA 3072", Href: base + "new/key"},
-		{ID: "ssh", Title: "profile.ssh", Help: "profile.ssh.help", Summary: "Ed25519 · ECDSA P-256 · RSA 3072", Href: base + "new/sshkey"},
-		{ID: "openpgp", Title: "profile.openpgp", Help: "profile.openpgp.help", Summary: "Ed25519 + X25519 · RSA 3072 · P-256", Href: base + "new/pgpkey"},
+		{ID: "key", Title: "profile.certkey", Help: "profile.certkey.help", Summary: certKeys.summary(snap.Settings), Href: base + "new/key"},
+		{ID: "ssh", Title: "profile.ssh", Help: "profile.ssh.help", Summary: sshKeys.summary(snap.Settings), Href: base + "new/sshkey"},
+		{ID: "openpgp", Title: "profile.openpgp", Help: "profile.openpgp.help", Summary: pgpKeys.summary(snap.Settings), Href: base + "new/pgpkey"},
 	}
 	s.render(w, r, http.StatusOK, "newkeytype", &page{Title: "newkeytype.title", Tab: "keys", Data: map[string]any{"Cards": cards}})
 }
@@ -728,13 +734,12 @@ func (s *Server) newKeyPage(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
-	typ := "EC:P-256"
+	typ := certKeys.preselected(snap.Settings)
 	if t := r.URL.Query().Get("type"); offeredKey(t) {
 		typ = t
 	}
 	s.render(w, r, http.StatusOK, "newkey", &page{Title: "newkey.title", Tab: "keys",
-		Data: map[string]any{"Picker": newKeyPicker("type", typ, ds.DBName, store.Expert(snap)),
-			"Expert": store.Expert(snap), "Back": r.URL.RequestURI()}})
+		Data: map[string]any{"Picker": newKeyPicker("type", typ, ds.DBName, snap.Settings, store.Expert(snap))}})
 }
 
 func (s *Server) newKey(w http.ResponseWriter, r *http.Request) {
@@ -746,8 +751,7 @@ func (s *Server) newKey(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
-	data := map[string]any{"Picker": newKeyPicker("type", typ, ds.DBName, store.Expert(snap)), "Name": name,
-		"Expert": store.Expert(snap), "Back": dbPath(ds.DBName) + "new/key"}
+	data := map[string]any{"Picker": newKeyPicker("type", typ, ds.DBName, snap.Settings, store.Expert(snap)), "Name": name}
 	spec, err := parseKeyChoice(typ)
 	if err != nil || !offeredKey(typ) || name == "" {
 		s.render(w, r, http.StatusUnprocessableEntity, "newkey", &page{Title: "newkey.title", Tab: "keys",

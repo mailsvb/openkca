@@ -398,6 +398,15 @@ details.menu > summary::-webkit-details-marker { display: none; }
 /* Database status: a check or an exclamation mark left of the user menu. */
 .status-menu { margin-left: auto; flex: none; }
 .status-menu + .user-menu { margin-left: 0; }
+.status-menu + .expert-switch-form, .status-menu + .expert-switch { margin-left: 0; }
+
+/* Expert fields switch: a flask, filled with the accent colour when on. */
+.expert-switch-form { display: contents; }
+.expert-switch { cursor: pointer; color: var(--muted); }
+.expert-switch svg.icon { width: 22px; height: 22px; }
+.expert-switch[aria-pressed="true"] { color: var(--accent); background: color-mix(in srgb, var(--accent) 16%, transparent); border-color: color-mix(in srgb, var(--accent) 45%, transparent); }
+.expert-switch[aria-pressed="true"] svg.icon path:first-child { fill: color-mix(in srgb, var(--accent) 30%, transparent); }
+.expert-switch[aria-pressed="true"]:hover { background: color-mix(in srgb, var(--accent) 24%, transparent); }
 .appbar-section + .user-menu { margin-left: auto; }
 .status-button { cursor: pointer; }
 .status-button svg.icon { width: 24px; height: 24px; }

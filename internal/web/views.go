@@ -46,6 +46,7 @@ type Row struct {
 	// level) and whether rows are nested under this one.
 	ParentID    int64
 	HasChildren bool
+	Selected    bool // checked, when the delete dialog is shown without JavaScript
 }
 
 // certStatus classifies a certificate like XCA's list colours.
@@ -195,16 +196,41 @@ func boolKey(b bool) string {
 
 func (s *Server) list(w http.ResponseWriter, r *http.Request) {
 	tab := r.PathValue("tab")
-	cols, ok := columns[tab]
-	if !ok {
+	if _, ok := columns[tab]; !ok {
 		http.NotFound(w, r)
 		return
 	}
+	p, ok := s.listData(w, r, tab, "", nil)
+	if !ok {
+		return
+	}
+	switch r.URL.Query().Get("notice") {
+	case "imported":
+		p.Notice, p.NoticeArg = "importitems.done", r.URL.Query().Get("n")
+	case "deleted":
+		p.Notice = "list.deleted.notice"
+	case "deleted.n":
+		p.Notice, p.NoticeArg = "list.notice.deleted", r.URL.Query().Get("n")
+	case "converted":
+		p.Notice, p.NoticeArg = "converted.done", r.URL.Query().Get("name")
+	case "converted.ownpass":
+		p.Notice, p.NoticeArg = "converted.ownpass", r.URL.Query().Get("n")
+	}
+	if r.URL.Query().Get("error") == "list.error.delete" {
+		p.Error, p.ErrorArg = "list.error.delete", r.URL.Query().Get("n")
+	}
+	s.render(w, r, http.StatusOK, "list", p)
+}
+
+// listData builds the page of an item list (tab one of columns), with
+// the dialog to show open and the rows to show checked.
+func (s *Server) listData(w http.ResponseWriter, r *http.Request, tab, dialog string, selected []int64) (*page, bool) {
+	cols := columns[tab]
 	ds := dbSession(r)
 	snap, err := ds.Handle.Snapshot(r.Context())
 	if err != nil {
 		s.fail(w, r, err)
-		return
+		return nil, false
 	}
 	ix := newIndex(snap)
 	q := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("q")))
@@ -349,24 +375,18 @@ func (s *Server) list(w http.ResponseWriter, r *http.Request) {
 			rows = append(rows, row)
 		}
 	}
+	for i := range rows {
+		rows[i].Selected = slices.Contains(selected, rows[i].ID)
+	}
 	p := &page{Title: "tab." + tab, Tab: tab, Data: map[string]any{
 		"Columns": cols, "Rows": rows, "Q": r.URL.Query().Get("q"), "Plain": plain,
 		"HideUnusable": hideUnusable, "Trashed": snap.Trashed, "Legacy": legacyKeys(snap, tab), "fragment": "rows",
+		"Dialog": dialog, "Selected": len(selected),
 	}}
 	if r.Header.Get("HX-Target") != "rows" {
 		delete(p.Data, "fragment")
 	}
-	switch r.URL.Query().Get("notice") {
-	case "imported":
-		p.Notice, p.NoticeArg = "importitems.done", r.URL.Query().Get("n")
-	case "deleted":
-		p.Notice = "list.deleted.notice"
-	case "converted":
-		p.Notice, p.NoticeArg = "converted.done", r.URL.Query().Get("name")
-	case "converted.ownpass":
-		p.Notice, p.NoticeArg = "converted.ownpass", r.URL.Query().Get("n")
-	}
-	s.render(w, r, http.StatusOK, "list", p)
+	return p, true
 }
 
 // detail is the data for an item page.

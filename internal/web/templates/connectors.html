@@ -9,6 +9,8 @@
     <input type="search" id="q" name="q" value="{{.Data.Q}}" placeholder="{{T "list.search"}}">
   </form>
   <div class="newbuttons">
+    <form id="connsel" method="post" action="/db/{{$db}}/connectors/delete" class="inline"><input type="hidden" name="csrf" value="{{.CSRF}}"></form>
+    <button type="submit" form="connsel" class="secondary" data-needs-selection data-confirm-dialog="dlg-delete" aria-label="{{T "connector.deleteselected"}}" title="{{T "connector.deleteselected.none"}}">{{template "icon" "trash"}}<span class="btn-label">{{T "list.delete"}}</span></button>
     <a class="button" href="/db/{{$db}}/connectors/new/est" aria-label="{{T "connector.new.est"}}" title="{{T "connector.new.est"}}">{{template "icon" "plus"}}<span class="btn-label">{{T "list.create"}}</span></a>
   </div>
   <details class="menu settings">
@@ -25,16 +27,28 @@
 <div class="tablewrap">
 <table class="list" id="tbl-connectors">
   <thead><tr>
+    <th class="col-sel"><input type="checkbox" data-select-all="connsel" aria-label="{{T "list.selectall"}}" title="{{T "list.selectall"}}"></th>
     <th class="col-name">{{T "connector.name"}}</th>{{range .Data.Columns}}<th class="col-{{.Key}}">{{T .Label}}</th>{{end}}
   </tr></thead>
   <tbody id="rows">{{template "connectorrows" .}}</tbody>
 </table>
 </div>
+
+{{$d := dict "Dialog" .Data.Dialog "Item" (dict "Name" "")}}
+{{template "dialoghead" (dict "ID" "delete" "D" $d "Icon" "trash" "Title" "connector.bulkdelete.heading" "Danger" true)}}
+      <p>{{T "connector.bulkdelete.text"}}</p>
+      <p class="muted small">{{T "trash.selected"}} <strong data-selection-count="connsel">{{.Data.Selected}}</strong></p>
+      <form method="dialog"><div class="dialog-actions">
+        <button type="submit" class="secondary">{{T "dialog.cancel"}}</button>
+        <button type="submit" form="connsel" formaction="/db/{{$db}}/connectors/delete" formmethod="post" name="confirm" value="1" class="danger">{{T "list.delete"}}</button>
+      </div></form>
+{{template "dialogfoot"}}
 {{template "foot" .}}
 
 {{define "connectorrows"}}{{$db := .DB.Name}}
 {{range .Data.Rows}}
 <tr>
+  <td class="col-sel"><input type="checkbox" name="id" value="{{.C.ID}}" form="connsel" aria-label="{{T "list.select"}}"{{if .Selected}} checked{{end}}></td>
   <td class="col-name"><a href="/db/{{$db}}/connectors/{{.C.ID}}">{{.C.Name}}</a></td>
   <td class="col-type">{{T (print "connector.type." .C.Type)}}</td>
   <td class="col-url mono">{{.URL}}</td>
@@ -44,6 +58,6 @@
   <td class="col-lastused">{{time .C.LastUsed}}</td>
 </tr>
 {{else}}
-<tr><td colspan="7" class="muted">{{if .Data.Total}}{{T "list.none"}}{{else}}{{T "connector.none"}}{{end}}</td></tr>
+<tr><td></td><td colspan="7" class="muted">{{if .Data.Total}}{{T "list.none"}}{{else}}{{T "connector.none"}}{{end}}</td></tr>
 {{end}}
 {{end}}

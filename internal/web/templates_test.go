@@ -175,6 +175,15 @@ func TestMessageKeys(t *testing.T) {
 	for e := range methodErrors {
 		keys = append(keys, "methods.error."+e)
 	}
+	for _, ps := range []pickerSpec{certKeys, sshKeys, pgpKeys} {
+		for _, k := range ps.Recommended {
+			keys = append(keys, k.Note, k.Works)
+		}
+		for _, w := range ps.Works {
+			keys = append(keys, w)
+		}
+	}
+	keys = append(keys, "list.notice.deleted", "list.error.delete", "expert.switch.on", "expert.switch.off")
 	keys = append(keys, "trash.notice.restored", "trash.notice.purged", "trash.error", "converted.done",
 		"keypw.error.mismatch", "keypw.error.current", "list.deleted.notice",
 		"converted.ownpass", "dump.error.password", "converting.title")

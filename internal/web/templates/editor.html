@@ -109,8 +109,6 @@
 </section>
 
 <div class="actions">
-  {{if .Data.Expert}}<button type="submit" name="action" value="expert-off" class="link">{{T "expert.off"}}</button>
-  {{else}}<button type="submit" name="action" value="expert-on" class="link">{{T "expert.on"}}</button>{{end}}
   <span class="right"></span>
   <button type="submit" name="action" value="validate" class="secondary" hx-post="/db/{{$db}}/new/{{$f.Kind}}" hx-target="#preview" hx-vals='{"action":"validate"}'>{{T "editor.validate"}}</button>
   <button type="submit" name="action" value="{{if eq $f.Kind "cert"}}review{{else}}create{{end}}">{{T (print "editor.create." $f.Kind)}}</button>

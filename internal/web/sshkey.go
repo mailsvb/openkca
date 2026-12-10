@@ -21,13 +21,16 @@ import (
 // OpenSSH and PuTTY both use, the usual ones first.
 var sshKeys = pickerSpec{
 	Recommended: []recommendedKey{
-		{"Ed25519", "Ed25519", "keypick.note.ssh.ed25519", "keypick.works.ssh.ed25519"},
-		{"EC:P-256", "ECDSA P-256", "keypick.note.ssh.p256", "keypick.works.ssh.p256"},
-		{"RSA:3072", "RSA 3072", "keypick.note.ssh.rsa3072", "keypick.works.rsa3072"},
+		{"Ed25519", "Ed25519", "newkey.group.edwards", "keypick.note.ssh.ed25519", "keypick.works.ssh.ed25519"},
+		{"EC:P-256", "ECDSA P-256", "newkey.group.ec", "keypick.note.ssh.ec", "keypick.works.ssh.ec"},
+		{"RSA:3072", "RSA 3072", "newkey.group.rsa", "keypick.note.ssh.rsa", "keypick.works.rsa3072"},
 	},
+	// Each family lists every variant, so that one a database default
+	// moves off its card is still offered below.
 	Groups: []keyGroup{
-		{"newkey.group.ec", []keyChoice{{"EC:P-384", "ECDSA P-384"}, {"EC:P-521", "ECDSA P-521"}}},
-		{"newkey.group.rsa", []keyChoice{{"RSA:4096", "RSA 4096"}}},
+		{"newkey.group.edwards", []keyChoice{{"Ed25519", "Ed25519"}}},
+		{"newkey.group.ec", []keyChoice{{"EC:P-256", "ECDSA P-256"}, {"EC:P-384", "ECDSA P-384"}, {"EC:P-521", "ECDSA P-521"}}},
+		{"newkey.group.rsa", []keyChoice{{"RSA:3072", "RSA 3072"}, {"RSA:4096", "RSA 4096"}}},
 	},
 }
 
@@ -36,8 +39,13 @@ var sshFlavors = []string{"openssh", "putty", "putty2"}
 
 func (s *Server) newSSHKeyPage(w http.ResponseWriter, r *http.Request) {
 	ds := dbSession(r)
+	snap, err := ds.Handle.Snapshot(r.Context())
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
 	s.render(w, r, http.StatusOK, "newsshkey", &page{Title: "newsshkey.title", Tab: "keys",
-		Data: map[string]any{"Picker": newPicker(sshKeys, "type", sshKeys.Recommended[0].Value, ds.DBName, false)}})
+		Data: map[string]any{"Picker": newPicker(sshKeys, "type", sshKeys.preselected(snap.Settings), ds.DBName, snap.Settings, false)}})
 }
 
 func (s *Server) newSSHKey(w http.ResponseWriter, r *http.Request) {
@@ -45,7 +53,11 @@ func (s *Server) newSSHKey(w http.ResponseWriter, r *http.Request) {
 	name := strings.TrimSpace(r.PostFormValue("name"))
 	comment := codec.SSHComment(r.PostFormValue("comment"))
 	typ := r.PostFormValue("type")
-	data := map[string]any{"Picker": newPicker(sshKeys, "type", typ, ds.DBName, false), "Name": name, "Comment": comment}
+	var settings map[string]string
+	if snap, err := ds.Handle.Snapshot(r.Context()); err == nil {
+		settings = snap.Settings
+	}
+	data := map[string]any{"Picker": newPicker(sshKeys, "type", typ, ds.DBName, settings, false), "Name": name, "Comment": comment}
 	spec, err := parseKeyChoice(typ)
 	if err != nil || !sshKeys.offers(typ) || name == "" {
 		s.render(w, r, http.StatusUnprocessableEntity, "newsshkey", &page{Title: "newsshkey.title", Tab: "keys",

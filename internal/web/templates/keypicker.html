@@ -26,20 +26,8 @@
       </div>
     </details>
     {{end}}
-    {{if .Hidden}}<p class="muted small">{{T "keypick.hidden" .Hidden}} <a href="/db/{{.DB}}/options?edit=expert">{{T "keypick.hidden.link"}}</a></p>{{end}}
   </div>
 </div>
-{{end}}
-
-{{define "expertswitch"}}
-<form method="post" action="/db/{{.DB.Name}}/expert" class="expertswitch">
-  <input type="hidden" name="csrf" value="{{.CSRF}}">
-  <input type="hidden" name="back" value="{{.Data.Back}}">
-  {{if .Data.Expert}}<input type="hidden" name="expert" value="no">
-  <button type="submit" class="link">{{T "expert.off"}}</button>
-  {{else}}<input type="hidden" name="expert" value="yes">
-  <button type="submit" class="link">{{T "expert.on"}}</button>{{end}}
-</form>
 {{end}}
 
 {{/* keytabs: the tab bar that picks where a certificate's key comes

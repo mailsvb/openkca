@@ -6,6 +6,7 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -93,6 +94,12 @@ func (s *Server) exportSubmit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	r.ParseForm()
+	if _, set := r.PostForm["format"]; !set {
+		// The list's selection, sent with its delete form: the export page.
+		q := url.Values{"id": r.PostForm["id"]}
+		http.Redirect(w, r, dbPath(ds.DBName)+"export?"+q.Encode(), http.StatusSeeOther)
+		return
+	}
 	f, ok := s.exportForm(r, snap, formIDs(r.PostForm["id"]))
 	if !ok {
 		s.render(w, r, http.StatusBadRequest, "error", &page{Title: "export.title", Error: "export.error.selection"})

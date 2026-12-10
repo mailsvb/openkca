@@ -26,13 +26,17 @@ import (
 // first. Each gets an encryption subkey of the matching kind.
 var pgpKeys = pickerSpec{
 	Recommended: []recommendedKey{
-		{"Ed25519", "Ed25519 / X25519", "keypick.note.pgp.ed25519", "keypick.works.pgp.ed25519"},
-		{"RSA:3072", "RSA 3072", "keypick.note.pgp.rsa3072", "keypick.works.rsa3072"},
-		{"EC:P-256", "ECDSA / ECDH P-256", "keypick.note.pgp.p256", "keypick.works.pgp.p256"},
+		{"Ed25519", "Ed25519 / X25519", "newkey.group.edwards", "keypick.note.pgp.ed25519", "keypick.works.pgp.ed25519"},
+		{"RSA:3072", "RSA 3072", "newkey.group.rsa", "keypick.note.pgp.rsa", "keypick.works.rsa3072"},
+		{"EC:P-256", "ECDSA / ECDH P-256", "newkey.group.ec", "keypick.note.pgp.ec", "keypick.works.pgp.ec"},
 	},
+	// Each family lists every variant, so that one a database default
+	// moves off its card is still offered below. Ed448 stays for experts,
+	// so its card keeps Ed25519 even where Ed448 is the default.
 	Groups: []keyGroup{
-		{"newkey.group.ec", []keyChoice{{"EC:P-384", "ECDSA / ECDH P-384"}, {"EC:P-521", "ECDSA / ECDH P-521"}}},
-		{"newkey.group.rsa", []keyChoice{{"RSA:4096", "RSA 4096"}}},
+		{"newkey.group.edwards", []keyChoice{{"Ed25519", "Ed25519 / X25519"}}},
+		{"newkey.group.ec", []keyChoice{{"EC:P-256", "ECDSA / ECDH P-256"}, {"EC:P-384", "ECDSA / ECDH P-384"}, {"EC:P-521", "ECDSA / ECDH P-521"}}},
+		{"newkey.group.rsa", []keyChoice{{"RSA:3072", "RSA 3072"}, {"RSA:4096", "RSA 4096"}}},
 		{"pgpkey.group.ed448", []keyChoice{{"Ed448", "Ed448 / X448"}}},
 		{"pgpkey.group.brainpool", []keyChoice{{"EC:brainpoolP256r1", "ECDSA / ECDH brainpoolP256r1"},
 			{"EC:brainpoolP384r1", "ECDSA / ECDH brainpoolP384r1"}, {"EC:brainpoolP512r1", "ECDSA / ECDH brainpoolP512r1"}}},
@@ -134,8 +138,8 @@ func (s *Server) newPGPKeyPage(w http.ResponseWriter, r *http.Request) {
 	}
 	expert := store.Expert(snap)
 	s.render(w, r, http.StatusOK, "newpgpkey", &page{Title: "newpgpkey.title", Tab: "keys", Data: map[string]any{
-		"Picker": newPicker(pgpKeys, "type", pgpKeys.Recommended[0].Value, dbSession(r).DBName, expert),
-		"Expert": expert, "Back": r.URL.RequestURI(), "Versions": pgpVersions, "Version": pgpVersions[0],
+		"Picker": newPicker(pgpKeys, "type", pgpKeys.preselected(snap.Settings), dbSession(r).DBName, snap.Settings, expert),
+		"Expert": expert, "Versions": pgpVersions, "Version": pgpVersions[0],
 		"Expiries": pgpExpiries, "Expiry": pgpExpiries[0], "Subkey": true}})
 }
 
@@ -145,11 +149,11 @@ func (s *Server) newPGPKey(w http.ResponseWriter, r *http.Request) {
 	typ := r.PostFormValue("type")
 	p, uids, ok := pgpParams(r)
 	subkey := r.PostFormValue("subkey") != ""
-	expert := false
+	expert, settings := false, map[string]string(nil)
 	if snap, err := ds.Handle.Snapshot(r.Context()); err == nil {
-		expert = store.Expert(snap)
+		expert, settings = store.Expert(snap), snap.Settings
 	}
-	data := map[string]any{"Picker": newPicker(pgpKeys, "type", typ, ds.DBName, expert), "Expert": expert, "Back": dbPath(ds.DBName) + "new/pgpkey", "Versions": pgpVersions, "Version": r.PostFormValue("version"),
+	data := map[string]any{"Picker": newPicker(pgpKeys, "type", typ, ds.DBName, settings, expert), "Expert": expert, "Versions": pgpVersions, "Version": r.PostFormValue("version"),
 		"Expiries": pgpExpiries, "Expiry": r.PostFormValue("expiry"), "Name": name, "UIDs": strings.Join(uids, "\n"), "Subkey": subkey}
 	spec, err := parseKeyChoice(typ)
 	if err != nil || !pgpKeys.offers(typ) || !ok {
