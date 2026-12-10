@@ -36,6 +36,7 @@ type Object struct {
 	// certificate to store with it
 	PGPFingerprint string
 	PGP            []byte
+	Source         Source // how it was stored; importers ignore it
 }
 
 // ProbeOptions supply the names XCA gives objects without one.
@@ -54,6 +55,8 @@ type ProbeResult struct {
 	NeedPassword  bool     // an encrypted part could not be read without (the right) password
 	Unrecognized  []string // descriptions of parts that were skipped
 	PasswordWrong bool
+	Containers    []Container // PKCS#12 and PKCS#7 structures objects came from
+	Params        []Params    // DH and EC parameters (not importable)
 }
 
 // Probe reads all objects of a file in any format XCA imports (PEM with
@@ -73,16 +76,21 @@ func Probe(filename string, data []byte, o ProbeOptions) ProbeResult {
 	text := bytes.TrimSpace(data)
 	switch {
 	case isPPK(text):
+		p.enc = "PuTTY"
 		p.putty(text)
 	case isPGPArmor(text) || isPGPBinary(data):
+		p.enc = "OpenPGP"
 		p.pgp(data)
 	case bytes.Contains(text, []byte("-----BEGIN ")):
 		p.pemFile(data)
 	case bytes.Contains(text, []byte(rfc4716Begin)):
+		p.enc = "RFC 4716"
 		p.rfc4716(text)
 	case isSSHLine(text):
+		p.enc = "OpenSSH"
 		p.sshPublicLines(text)
 	default:
+		p.enc = "DER"
 		p.der(data)
 	}
 	return p.res
@@ -92,6 +100,9 @@ type prober struct {
 	file, base string
 	opts       ProbeOptions
 	res        ProbeResult
+	// the encoding and PEM label being read, and the container (1-based)
+	enc, label string
+	container  int
 }
 
 func (p *prober) skip(format string, args ...any) {
@@ -100,7 +111,41 @@ func (p *prober) skip(format string, args ...any) {
 
 func (p *prober) add(o Object) {
 	o.File = p.file
+	if o.Source.Encoding == "" {
+		o.Source.Encoding = p.enc
+	}
+	if o.Source.Label == "" {
+		o.Source.Label = p.label
+	}
+	if o.Source.Container == 0 {
+		o.Source.Container = p.container
+	}
 	p.res.Objects = append(p.res.Objects, o)
+}
+
+// patch changes the Source of the objects added since from.
+func (p *prober) patch(from int, f func(*Source)) {
+	for i := from; i < len(p.res.Objects); i++ {
+		f(&p.res.Objects[i].Source)
+	}
+}
+
+// inContainer reads the objects of a container with Source.Container set;
+// a container nothing came from is dropped.
+func (p *prober) inContainer(kind string, der []byte, read func()) {
+	p.res.Containers = append(p.res.Containers, Container{Kind: kind, Raw: der})
+	outer, idx := p.container, len(p.res.Containers)
+	p.container = idx
+	read()
+	p.container = outer
+	for _, o := range p.res.Objects {
+		if o.Source.Container == idx {
+			return
+		}
+	}
+	if len(p.res.Containers) == idx {
+		p.res.Containers = p.res.Containers[:idx-1]
+	}
 }
 
 func (p *prober) password() ([]byte, bool) {
@@ -117,15 +162,19 @@ func (p *prober) wrongPassword() {
 
 func (p *prober) pemFile(data []byte) {
 	for _, b := range decodePEMAll(data) {
+		p.enc, p.label = "PEM", b.Type
 		p.pemBlock(b)
 	}
+	p.label = ""
 	// SSH public keys next to PEM blocks
+	p.enc = "OpenSSH"
 	for _, line := range bytes.Split(data, []byte("\n")) {
 		if isSSHLine(bytes.TrimSpace(line)) {
 			p.sshPublicLines(bytes.TrimSpace(line))
 		}
 	}
 	if bytes.Contains(data, []byte(rfc4716Begin)) {
+		p.enc = "RFC 4716"
 		p.rfc4716(data)
 	}
 }
@@ -150,7 +199,9 @@ func (p *prober) pemBlock(b *pem.Block) {
 	case "RSA PUBLIC KEY":
 		if k, err := x509.ParsePKCS1PublicKey(b.Bytes); err == nil {
 			if der, err := pki.MarshalPublicKey(k); err == nil {
+				n := len(p.res.Objects)
 				p.publicKey(der)
+				p.patch(n, func(s *Source) { s.Format, s.Raw = "PKCS#1", b.Bytes })
 				return
 			}
 		}
@@ -160,9 +211,11 @@ func (p *prober) pemBlock(b *pem.Block) {
 	case PEMEncrypted:
 		p.encryptedPKCS8(b.Bytes)
 	case pemRSAPrivate, pemECPrivate, pemDSAPrivate:
-		der := b.Bytes
+		der, enc := b.Bytes, ""
 		//lint:ignore SA1019 reading OpenSSL's traditional encrypted keys
 		if x509.IsEncryptedPEMBlock(b) { //nolint:staticcheck
+			enc, _, _ = strings.Cut(b.Headers["DEK-Info"], ",")
+			enc = "OpenSSL PEM · " + enc
 			pw, ok := p.password()
 			if !ok {
 				return
@@ -180,13 +233,21 @@ func (p *prober) pemBlock(b *pem.Block) {
 				return
 			}
 		}
+		n := len(p.res.Objects)
 		p.traditional(b.Type, der)
+		p.patch(n, func(s *Source) { s.Encryption = enc })
 	case PEMOpenSSHKey:
 		p.opensshPrivate(b.Bytes)
 	case PEMTemplate:
 		p.template(b.Bytes)
 	case "EC PARAMETERS", "DH PARAMETERS", "X9.42 DH PARAMETERS":
-		// parameters next to a key: nothing to import
+		// nothing to import, but the inspector shows them
+		prm := Params{Kind: strings.TrimSuffix(b.Type, " PARAMETERS"), DER: b.Bytes, File: p.file, Encoding: "PEM"}
+		if prm.describe() {
+			p.res.Params = append(p.res.Params, prm)
+		} else {
+			p.skip("%s", b.Type)
+		}
 	default:
 		p.skip("PEM %q", b.Type)
 	}
@@ -231,6 +292,11 @@ func (p *prober) der(data []byte) {
 	case parses(func() error { var k dsaPrivate; _, err := asn1.Unmarshal(der, &k); return err }):
 		p.traditional(pemDSAPrivate, der)
 	default:
+		if prm := dhParamsDER(der); prm != nil {
+			prm.File = p.file
+			p.res.Params = append(p.res.Params, *prm)
+			return
+		}
 		p.skip("unknown file format")
 	}
 }
@@ -279,7 +345,7 @@ func (p *prober) request(der []byte) {
 		p.skip("request: %v", err)
 		return
 	}
-	p.add(Object{Type: db.TypeRequest, Name: p.x509Name(r.RawSubject), DER: der})
+	p.add(Object{Type: db.TypeRequest, Name: p.x509Name(r.RawSubject), DER: der, Source: Source{Format: "PKCS#10", Raw: der}})
 }
 
 func (p *prober) crl(der []byte) {
@@ -288,7 +354,7 @@ func (p *prober) crl(der []byte) {
 		p.skip("CRL: %v", err)
 		return
 	}
-	p.add(Object{Type: db.TypeCRL, Name: p.x509Name(l.RawIssuer), DER: der})
+	p.add(Object{Type: db.TypeCRL, Name: p.x509Name(l.RawIssuer), DER: der, Source: Source{Format: "CRL", Raw: der}})
 }
 
 func (p *prober) pkcs7(der []byte) {
@@ -297,12 +363,14 @@ func (p *prober) pkcs7(der []byte) {
 		p.skip("PKCS#7: %v", err)
 		return
 	}
-	for _, c := range certs {
-		p.cert(c)
-	}
-	for _, c := range crls {
-		p.crl(c)
-	}
+	p.inContainer("PKCS#7", der, func() {
+		for _, c := range certs {
+			p.cert(c)
+		}
+		for _, c := range crls {
+			p.crl(c)
+		}
+	})
 }
 
 func (p *prober) pkcs12(der []byte) {
@@ -326,6 +394,13 @@ func (p *prober) pkcs12(der []byte) {
 	p.res.NeedPassword = false
 	for _, s := range c.Skipped {
 		p.skip("PKCS#12: %s", s)
+	}
+	p.inContainer("PKCS#12", der, func() { p.pkcs12Bags(c) })
+}
+
+func (p *prober) pkcs12Bags(c *pkcs12.Contents) {
+	bag := func(from int, b pkcs12.Bag) {
+		p.patch(from, func(s *Source) { s.FriendlyName, s.LocalKeyID = b.FriendlyName, b.LocalKeyID })
 	}
 	// Each key with its certificate, found by localKeyId or public key, is
 	// named after the key's friendlyName, else the certificate's, else its
@@ -355,14 +430,18 @@ func (p *prober) pkcs12(der []byte) {
 			if alias == "" {
 				alias = c.Certs[ci].FriendlyName
 			}
+			n := len(p.res.Objects)
 			if name := p.namedCert(c.Certs[ci].DER, alias); alias == "" {
 				alias = name
 			}
+			bag(n, c.Certs[ci])
 		}
 		if primary == "" {
 			primary = alias
 		}
+		n := len(p.res.Objects)
 		p.privateKey(k.DER, alias+"_key", "")
+		bag(n, k)
 	}
 	n := 0
 	for i, cb := range c.Certs {
@@ -373,7 +452,9 @@ func (p *prober) pkcs12(der []byte) {
 		if name == "" && primary != "" {
 			name = fmt.Sprintf("%s_ca_%d", primary, n)
 		}
+		from := len(p.res.Objects)
 		p.namedCert(cb.DER, name)
+		bag(from, cb)
 		n++
 	}
 }
@@ -389,7 +470,7 @@ func (p *prober) namedCert(der []byte, name string) string {
 	if name == "" {
 		name = p.x509Name(c.RawSubject)
 	}
-	p.add(Object{Type: db.TypeCert, Name: name, DER: der})
+	p.add(Object{Type: db.TypeCert, Name: name, DER: der, Source: Source{Format: "X.509", Raw: der}})
 	return name
 }
 
@@ -406,7 +487,7 @@ func (p *prober) keyName(spki []byte, public bool) (string, string, int) {
 
 func (p *prober) publicKey(spki []byte) {
 	name, typ, bits := p.keyName(spki, true)
-	p.add(Object{Type: db.TypeKey, Name: name, DER: spki, KeyType: typ, KeyBits: bits})
+	p.add(Object{Type: db.TypeKey, Name: name, DER: spki, KeyType: typ, KeyBits: bits, Source: Source{Format: "SPKI", Raw: spki}})
 }
 
 func (p *prober) privateKey(pkcs8 []byte, name, comment string) {
@@ -419,7 +500,8 @@ func (p *prober) privateKey(pkcs8 []byte, name, comment string) {
 	if name == "" || name == "_key" {
 		name = n
 	}
-	p.add(Object{Type: db.TypeKey, Name: name, Comment: comment, DER: spki, Private: pkcs8, KeyType: typ, KeyBits: bits})
+	p.add(Object{Type: db.TypeKey, Name: name, Comment: comment, DER: spki, Private: pkcs8, KeyType: typ, KeyBits: bits,
+		Source: Source{Format: "PKCS#8", Raw: pkcs8}})
 }
 
 func (p *prober) pkcs8(der []byte) { p.privateKey(der, "", "") }
@@ -437,12 +519,18 @@ func (p *prober) encryptedPKCS8(der []byte) {
 		p.skip("encrypted private key: %v", err)
 		return
 	}
+	n := len(p.res.Objects)
 	p.privateKey(plain, "", "")
+	p.patch(n, func(s *Source) { s.Format, s.Encryption, s.Raw = "encrypted PKCS#8", describePBE(der), der })
 }
 
 func (p *prober) traditional(typ string, der []byte) {
 	var key crypto.Signer
 	var err error
+	n := len(p.res.Objects)
+	defer p.patch(n, func(s *Source) {
+		s.Format, s.Raw = map[string]string{pemRSAPrivate: "PKCS#1", pemECPrivate: "SEC1", pemDSAPrivate: "DSA"}[typ], der
+	})
 	switch typ {
 	case pemRSAPrivate:
 		key, err = x509.ParsePKCS1PrivateKey(der)
@@ -473,12 +561,19 @@ func (p *prober) traditional(typ string, der []byte) {
 
 func (p *prober) opensshPrivate(data []byte) {
 	key, comment, err := parseOpenSSHPrivate(data, p.password)
+	n := len(p.res.Objects)
 	p.sshPrivate("OpenSSH key", key, comment, err)
+	p.patch(n, func(s *Source) {
+		s.Encoding, s.Format, s.Encryption, s.Raw = "OpenSSH", "OpenSSH private key", opensshEncryption(data), nil
+	})
 }
 
 func (p *prober) putty(data []byte) {
 	key, comment, err := parsePPK(data, p.password)
+	n := len(p.res.Objects)
 	p.sshPrivate("PuTTY key", key, comment, err)
+	version, enc := ppkInfo(data)
+	p.patch(n, func(s *Source) { s.Format, s.Encryption, s.Raw = "PuTTY "+version, enc, nil })
 }
 
 // sshPrivate adds a private key read from an SSH format; its comment is
@@ -535,7 +630,11 @@ func (p *prober) pgp(data []byte) {
 			if i > 0 {
 				name += " [" + k.Usage + "]"
 			}
-			o := Object{Type: db.TypeKey, Name: name, DER: spki, KeyType: typ, KeyBits: bits, PGPFingerprint: k.Fingerprint}
+			o := Object{Type: db.TypeKey, Name: name, DER: spki, KeyType: typ, KeyBits: bits, PGPFingerprint: k.Fingerprint,
+				Source: Source{Format: "OpenPGP key"}}
+			if i > 0 {
+				o.Source.Format = "OpenPGP subkey"
+			}
 			if i == 0 {
 				o.PGP = e.Cert
 			}
@@ -562,7 +661,7 @@ func (p *prober) sshPublic(pub crypto.PublicKey, comment string) {
 	if c := SSHComment(comment); c != "" {
 		name = c
 	}
-	p.add(Object{Type: db.TypeKey, Name: name, Comment: comment, DER: spki, KeyType: typ, KeyBits: bits})
+	p.add(Object{Type: db.TypeKey, Name: name, Comment: comment, DER: spki, KeyType: typ, KeyBits: bits, Source: Source{Format: "SSH public key"}})
 }
 
 func (p *prober) rfc4716(text []byte) {
@@ -617,7 +716,7 @@ func (p *prober) template(b []byte) {
 	if name == "" {
 		name = p.x509Name(t.Subject)
 	}
-	p.add(Object{Type: db.TypeTemplate, Name: name, Comment: t.Comment, Template: t})
+	p.add(Object{Type: db.TypeTemplate, Name: name, Comment: t.Comment, Template: t, Source: Source{Encoding: "XCA", Format: "XCA template"}})
 }
 
 func (p *prober) pvk(data []byte) {
@@ -637,7 +736,14 @@ func (p *prober) pvk(data []byte) {
 		p.skip("PVK: %v", err)
 		return
 	}
+	n := len(p.res.Objects)
 	p.privateKey(der, "", "")
+	p.patch(n, func(s *Source) {
+		s.Encoding, s.Format, s.Raw = "PVK", "Microsoft PVK", nil
+		if pvkEncrypted(data) {
+			s.Encryption = "PVK · RC4"
+		}
+	})
 }
 
 // MarshalSPKI encodes a public key as SubjectPublicKeyInfo, for every

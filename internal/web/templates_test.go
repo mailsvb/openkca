@@ -65,7 +65,7 @@ func TestMessageKeys(t *testing.T) {
 			keys = append(keys, m[1])
 		}
 	}
-	goKeyRE := regexp.MustCompile(`"((?:login|dblogin|error|keycheck|status|private|options|databases|tab|editor|newkey|newsshkey|sshkey|newpgpkey|pgpkey|dbpw|item|keypw|create|import|ca|rev|crlgen|renew|oid|trash|audit|converted|converting|methods|connector|passkeys|home|stats|newdb)\.[a-z_.]*[a-z])"`)
+	goKeyRE := regexp.MustCompile(`"((?:login|dblogin|error|keycheck|status|private|options|databases|tab|editor|newkey|newsshkey|sshkey|newpgpkey|pgpkey|dbpw|item|keypw|create|import|ca|rev|crlgen|renew|oid|trash|audit|converted|converting|methods|connector|passkeys|home|stats|newdb|inspect)\.[a-z_.]*[a-z])"`)
 	gofiles, _ := filepath.Glob("*.go")
 	for _, f := range gofiles {
 		if strings.HasSuffix(f, "_test.go") {
@@ -112,6 +112,12 @@ func TestMessageKeys(t *testing.T) {
 	}
 	for _, k := range []string{"attribute", "extension", "eku", "signature", "curve", "policy", "other"} {
 		keys = append(keys, "oid.kind."+k)
+	}
+	for _, k := range []string{"keyfor", "haskey", "samekey", "samereq", "issuedby", "issued", "maybeby", "maybeissued", "same"} {
+		keys = append(keys, "inspect.rel."+k)
+	}
+	for _, k := range []string{"file", "pkcs8", "spki", "container"} {
+		keys = append(keys, "inspect.view."+k)
 	}
 	for _, k := range []string{"cert", "request", "template"} {
 		keys = append(keys, "editor.title."+k, "editor.heading."+k, "editor.create."+k)

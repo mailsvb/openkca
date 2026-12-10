@@ -30,6 +30,7 @@
     {{$tb := "/"}}{{if .DB}}{{$tb = print "/db/" .DB.Name "/"}}{{end}}
     <a href="{{$tb}}oid"{{if eq .Title "oid.title"}} aria-current="page"{{end}}>{{template "icon" "search"}}<span class="nav-label">{{T "oid.title"}}</span></a>
     <a href="{{$tb}}dh"{{if eq .Title "dh.title"}} aria-current="page"{{end}}>{{template "icon" "dh"}}<span class="nav-label">{{T "dh.title"}}</span></a>
+    <a href="{{$tb}}inspect"{{if eq .Title "inspect.title"}} aria-current="page"{{end}}>{{template "icon" "inspect"}}<span class="nav-label">{{T "inspect.title"}}</span></a>
   </nav>
   <div class="sidebar-foot">
     <button type="button" class="sidebar-collapse" data-sidebar-collapse aria-controls="sidebar" aria-expanded="true" aria-label="{{T "nav.collapse"}}" data-label-collapse="{{T "nav.collapse"}}" data-label-expand="{{T "nav.expand"}}">{{template "icon" "sidebar"}}</button>
@@ -94,6 +95,7 @@
 {{template "toast" (dict "Level" "error" "Cat" $cat "Msg" $m "Activity" .Activity)}}{{end}}
 {{- if .Notice}}{{$m := T .Notice}}{{if .NoticeArg}}{{$m = T .Notice .NoticeArg}}{{end}}
 {{template "toast" (dict "Level" .NoticeLevel "Cat" $cat "Msg" $m "Activity" .Activity)}}{{end}}
+{{- with .Data}}{{range .Toasts}}{{template "toast" (dict "Level" .Level "Cat" $cat "Msg" .Msg "Activity" "")}}{{end}}{{end}}
 <template data-toast-tpl>{{template "toast" (dict "Level" "running" "Cat" "" "Msg" "" "Activity" "")}}</template>
 <span hidden data-toast-l-running="{{T "toast.state.running"}}" data-toast-l-success="{{T "toast.state.success"}}" data-toast-l-warning="{{T "toast.state.warning"}}" data-toast-l-error="{{T "toast.state.error"}}"></span>
 </section>

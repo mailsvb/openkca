@@ -268,6 +268,14 @@
 
 - Diffie-Hellman parameters (1024 to 4096 bit), generated in the background.
 - An OID resolver.
+- An inspector that shows files without importing them. It reads every
+  format the import reads, plus DH and EC parameters. Each object becomes a
+  card. Related objects are stacked: a certificate with its key, request
+  and issuer chain, a CRL with its CA, and the contents of one PKCS#12 or
+  PKCS#7 file. Each card opens a Details view and an ASN.1 tree, with
+  private key values hidden until revealed. Encrypted files are unlocked on
+  their card. Opened inside a database, cards can be sent to the import
+  review. The board is kept in memory only while you are signed in.
 - Opened from inside a database, the tools keep it in the sidebar.
 
 ## Database format

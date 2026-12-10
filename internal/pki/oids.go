@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 // OIDInfo names an object identifier.
@@ -100,6 +101,61 @@ var oidRegistry = func() []OIDInfo {
 		OIDInfo{"2.16.840.1.101.3.4.2.1", "SHA256", "sha256", "other"},
 		OIDInfo{"2.16.840.1.101.3.4.2.2", "SHA384", "sha384", "other"},
 		OIDInfo{"2.16.840.1.101.3.4.2.3", "SHA512", "sha512", "other"})
+	// containers, bags and password-based encryption, for the ASN.1 view
+	for _, x := range [][3]string{
+		{"1.3.14.3.2.26", "SHA1", "sha1"},
+		{"2.16.840.1.101.3.4.2.4", "SHA224", "sha224"},
+		{"1.2.840.113549.2.5", "MD5", "md5"},
+		{"1.2.840.113549.1.1.7", "RSAES-OAEP", "rsaesOaep"},
+		{"1.2.840.10046.2.1", "dhpublicnumber", "X9.42 DH"},
+		{"1.2.840.113549.1.3.1", "dhKeyAgreement", "dhKeyAgreement"},
+		{"1.2.840.113549.1.7.1", "pkcs7-data", "pkcs7-data"},
+		{"1.2.840.113549.1.7.2", "pkcs7-signedData", "pkcs7-signedData"},
+		{"1.2.840.113549.1.7.3", "pkcs7-envelopedData", "pkcs7-envelopedData"},
+		{"1.2.840.113549.1.7.6", "pkcs7-encryptedData", "pkcs7-encryptedData"},
+		{"1.2.840.113549.1.9.1", "emailAddress", "emailAddress"},
+		{"1.2.840.113549.1.9.3", "contentType", "contentType"},
+		{"1.2.840.113549.1.9.4", "messageDigest", "messageDigest"},
+		{"1.2.840.113549.1.9.5", "signingTime", "signingTime"},
+		{"1.2.840.113549.1.9.14", "extReq", "Extension Request"},
+		{"1.2.840.113549.1.9.20", "friendlyName", "friendlyName"},
+		{"1.2.840.113549.1.9.21", "localKeyID", "localKeyID"},
+		{"1.2.840.113549.1.9.22.1", "x509Certificate", "x509Certificate"},
+		{"1.2.840.113549.1.9.23.1", "x509Crl", "x509Crl"},
+		{"1.2.840.113549.1.12.10.1.1", "keyBag", "keyBag"},
+		{"1.2.840.113549.1.12.10.1.2", "pkcs8ShroudedKeyBag", "pkcs8ShroudedKeyBag"},
+		{"1.2.840.113549.1.12.10.1.3", "certBag", "certBag"},
+		{"1.2.840.113549.1.12.10.1.4", "crlBag", "crlBag"},
+		{"1.2.840.113549.1.12.10.1.5", "secretBag", "secretBag"},
+		{"1.2.840.113549.1.12.10.1.6", "safeContentsBag", "safeContentsBag"},
+		{"1.2.840.113549.1.12.1.1", "PBE-SHA1-RC4-128", "pbeWithSHA1And128BitRC4"},
+		{"1.2.840.113549.1.12.1.2", "PBE-SHA1-RC4-40", "pbeWithSHA1And40BitRC4"},
+		{"1.2.840.113549.1.12.1.3", "PBE-SHA1-3DES", "pbeWithSHA1And3-KeyTripleDES-CBC"},
+		{"1.2.840.113549.1.12.1.4", "PBE-SHA1-2DES", "pbeWithSHA1And2-KeyTripleDES-CBC"},
+		{"1.2.840.113549.1.12.1.5", "PBE-SHA1-RC2-128", "pbeWithSHA1And128BitRC2-CBC"},
+		{"1.2.840.113549.1.12.1.6", "PBE-SHA1-RC2-40", "pbeWithSHA1And40BitRC2-CBC"},
+		{"1.2.840.113549.1.5.3", "PBE-MD5-DES", "pbeWithMD5AndDES-CBC"},
+		{"1.2.840.113549.1.5.10", "PBE-SHA1-DES", "pbeWithSHA1AndDES-CBC"},
+		{"1.2.840.113549.1.5.12", "PBKDF2", "PBKDF2"},
+		{"1.2.840.113549.1.5.13", "PBES2", "PBES2"},
+		{"1.2.840.113549.1.5.14", "PBMAC1", "PBMAC1"},
+		{"1.3.6.1.4.1.11591.4.11", "id-scrypt", "scrypt"},
+		{"1.2.840.113549.2.7", "hmacWithSHA1", "hmacWithSHA1"},
+		{"1.2.840.113549.2.8", "hmacWithSHA224", "hmacWithSHA224"},
+		{"1.2.840.113549.2.9", "hmacWithSHA256", "hmacWithSHA256"},
+		{"1.2.840.113549.2.10", "hmacWithSHA384", "hmacWithSHA384"},
+		{"1.2.840.113549.2.11", "hmacWithSHA512", "hmacWithSHA512"},
+		{"1.2.840.113549.3.2", "RC2-CBC", "rc2-cbc"},
+		{"1.2.840.113549.3.7", "DES-EDE3-CBC", "des-ede3-cbc"},
+		{"1.3.14.3.2.7", "DES-CBC", "des-cbc"},
+		{"2.16.840.1.101.3.4.1.2", "AES-128-CBC", "aes-128-cbc"},
+		{"2.16.840.1.101.3.4.1.22", "AES-192-CBC", "aes-192-cbc"},
+		{"2.16.840.1.101.3.4.1.42", "AES-256-CBC", "aes-256-cbc"},
+		{"2.16.840.1.101.3.4.1.6", "id-aes128-GCM", "aes-128-gcm"},
+		{"2.16.840.1.101.3.4.1.46", "id-aes256-GCM", "aes-256-gcm"},
+	} {
+		list = append(list, OIDInfo{x[0], x[1], x[2], "other"})
+	}
 	for _, p := range MLDSAParamSets {
 		list = append(list, OIDInfo{p.OID.String(), "id-ml-dsa-" + strings.TrimPrefix(p.Name, "ML-DSA-"), p.Name, "signature"})
 	}
@@ -208,4 +264,32 @@ func CompareOID(a, b string) int {
 		}
 	}
 	return cmp.Compare(len(as), len(bs))
+}
+
+var oidIndex = sync.OnceValue(func() map[string]OIDInfo {
+	m := make(map[string]OIDInfo, len(oidRegistry))
+	for _, x := range oidRegistry {
+		m[x.OID] = x
+	}
+	return m
+})
+
+// LookupOID finds a dotted OID in the registry.
+func LookupOID(oid string) (OIDInfo, bool) {
+	x, ok := oidIndex()[oid]
+	return x, ok
+}
+
+// OIDDisplayName is the long name of a dotted OID, else its short name,
+// else the OID itself.
+func OIDDisplayName(oid string) string {
+	if x, ok := LookupOID(oid); ok {
+		if x.Long != "" {
+			return x.Long
+		}
+		if x.Short != "" {
+			return x.Short
+		}
+	}
+	return oid
 }

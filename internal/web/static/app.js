@@ -751,9 +751,11 @@
       if (t) { addText(t); }
     });
     var dlg = form.closest("dialog");
-    // Paste anywhere in the overlay: files become chips, text goes into
-    // the text field (a text field of its own takes a paste as usual).
-    dlg.addEventListener("paste", function (ev) {
+    // Paste anywhere in the overlay (or, for a form on a page, anywhere
+    // on the page): files become chips, text goes into the text field (a
+    // text field of its own takes a paste as usual).
+    (dlg || document).addEventListener("paste", function (ev) {
+      if (!dlg && document.querySelector("dialog[open]")) { return; }
       var cd = ev.clipboardData;
       if (!cd) { return; }
       if (cd.files && cd.files.length) { ev.preventDefault(); add(cd.files); return; }
@@ -775,13 +777,19 @@
       check.disabled = true;
       check.setAttribute("aria-busy", "true");
     });
-    form.addEventListener("htmx:afterRequest", function () { check.removeAttribute("aria-busy"); update(); });
-    dlg.addEventListener("close", function () {
+    function clearForm() {
       list = [];
       form.reset();
       form.querySelector("[data-pastebox]").open = false;
       sync();
+    }
+    form.addEventListener("htmx:afterRequest", function (ev) {
+      check.removeAttribute("aria-busy");
+      // A form on a page stays for the next files.
+      if (!dlg && ev.detail && ev.detail.successful) { clearForm(); return; }
+      update();
     });
+    if (dlg) { dlg.addEventListener("close", clearForm); }
     update();
   }
   function count(dlg) {
@@ -1270,6 +1278,22 @@
     }
   }
 
+  // Popups an htmx response added to the region (hx-swap-oob) are taken
+  // over like those of a page.
+  document.addEventListener("htmx:afterSettle", function () {
+    if (!region) { return; }
+    var fresh = region.querySelectorAll(":scope > [data-toast]:not([data-toast-id])");
+    if (!fresh.length) { return; }
+    fresh.forEach(function (el) {
+      var t = { id: newID(), level: el.getAttribute("data-level"), cat: el.querySelector("[data-toast-cat]").textContent,
+        msg: el.querySelector("[data-toast-msg]").textContent, dismissed: true };
+      el.remove();
+      list.push(t);
+      show(t, true);
+    });
+    render();
+  });
+
   function init() {
     region = document.querySelector("section[data-toasts]");
     if (!region) { return; }
@@ -1313,4 +1337,79 @@
   window.addEventListener("pageshow", function (ev) {
     if (ev.persisted && region) { load(); expire(); render(); }
   });
+})();
+
+// Inspector: related cards lie in a stack; the arrows, the small kind
+// buttons, the arrow keys or a click on a card behind bring a card to the
+// top, which is remembered for the tab. Details and ASN.1 load into one
+// overlay. Revealing secrets in the ASN.1 tree is done by CSS (:has).
+(function () {
+  "use strict";
+  var KEY = "openkca.stack.";
+  function top(stack) { return Number(stack.getAttribute("data-top") || 0); }
+  function apply(stack, t, remember) {
+    var slots = stack.querySelectorAll(":scope > .stack-cards > .stack-slot");
+    var n = slots.length;
+    if (!n) { return; }
+    t = ((t % n) + n) % n;
+    stack.setAttribute("data-top", t);
+    slots.forEach(function (slot, i) {
+      var pos = (i - t + n) % n;
+      slot.className = "stack-slot pos-" + Math.min(pos, 4);
+      var card = slot.firstElementChild;
+      if (card) { card.inert = pos !== 0; }
+      slot.setAttribute("aria-hidden", pos === 0 ? "false" : "true");
+    });
+    var p = stack.querySelector("[data-stack-pos]");
+    if (p) { p.textContent = String(t + 1); }
+    stack.querySelectorAll("[data-stack-go]").forEach(function (b) {
+      var on = Number(b.getAttribute("data-stack-go")) === t;
+      b.classList.toggle("on", on);
+      b.setAttribute("aria-pressed", on ? "true" : "false");
+    });
+    if (remember) {
+      try { sessionStorage.setItem(KEY + stack.getAttribute("data-stack"), String(t)); } catch (e) { /* storage unavailable */ }
+    }
+  }
+  function init() {
+    document.querySelectorAll("[data-stack]").forEach(function (stack) {
+      var t = 0;
+      try { t = Number(sessionStorage.getItem(KEY + stack.getAttribute("data-stack")) || 0); } catch (e) { t = 0; }
+      apply(stack, t || 0, false);
+    });
+  }
+  document.addEventListener("click", function (ev) {
+    var stack = ev.target.closest ? ev.target.closest("[data-stack]") : null;
+    if (!stack) { return; }
+    var step = ev.target.closest("[data-stack-step]");
+    var go = ev.target.closest("[data-stack-go]");
+    var slot = ev.target.closest(".stack-slot");
+    if (step) {
+      apply(stack, top(stack) + Number(step.getAttribute("data-stack-step")), true);
+    } else if (go) {
+      apply(stack, Number(go.getAttribute("data-stack-go")), true);
+    } else if (slot && !slot.classList.contains("pos-0")) {
+      ev.preventDefault();
+      apply(stack, Number(slot.getAttribute("data-slot")), true);
+    }
+  });
+  document.addEventListener("keydown", function (ev) {
+    var stack = ev.target;
+    if (!stack.matches || !stack.matches("[data-stack]")) { return; }
+    if (ev.key === "ArrowRight" || ev.key === "ArrowDown") { ev.preventDefault(); apply(stack, top(stack) + 1, true); }
+    if (ev.key === "ArrowLeft" || ev.key === "ArrowUp") { ev.preventDefault(); apply(stack, top(stack) - 1, true); }
+  });
+  document.addEventListener("htmx:afterSwap", function (ev) {
+    var target = ev.detail && ev.detail.target;
+    if (!target) { return; }
+    if (target.id === "inspect-dlg-body") {
+      var dlg = target.closest("dialog");
+      if (dlg && !dlg.open && window.okcaShowDialog) { window.okcaShowDialog(dlg); }
+      var body = target.querySelector(".confirm-body");
+      if (body) { body.scrollTop = 0; }
+      return;
+    }
+    init();
+  });
+  document.addEventListener("DOMContentLoaded", init);
 })();

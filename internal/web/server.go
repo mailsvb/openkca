@@ -80,6 +80,7 @@ type Server struct {
 	keyLimit   *auth.Limiter // own key passwords, per database session
 	loginSlots chan struct{} // concurrent server password checks
 	dh         dhJobs
+	inspect    inspectBoards
 	webauthn   *webauthn.WebAuthn // nil: security keys and passkeys are off
 	passkeys   *auth.PasskeyStore // passkeys of the server login
 	ceremonies ceremonies
@@ -113,6 +114,7 @@ func New(cfg Config) (*Server, error) {
 		log:        cfg.Logger,
 	}
 	s.dh.m = map[string]*dhJob{}
+	s.inspect.m = map[string]*inspectBoard{}
 	if w := cfg.WebAuthn; w.RPID != "" {
 		name := w.RPName
 		if name == "" {
@@ -143,7 +145,10 @@ func New(cfg Config) (*Server, error) {
 	}
 	s.est = estserver.New(estserver.Options{Background: cfg.Background, Log: cfg.Logger, ClientIP: clientIP,
 		Secure: isSecure, ClientCert: s.clientCert})
-	s.auth.OnEnd = s.dbs.EndServer
+	s.auth.OnEnd = func(id string) {
+		s.dbs.EndServer(id)
+		s.inspect.end(id)
+	}
 	if err := s.parseTemplates(); err != nil {
 		return nil, err
 	}
@@ -205,6 +210,20 @@ func (s *Server) routes() {
 	m.HandleFunc("GET /dh/download", s.requireServer(s.dhDownload))
 	m.HandleFunc("GET /dh/status", s.requireServer(s.dhStatusJSON))
 	m.HandleFunc("GET /db/{name}/oid", s.requireServer(s.requireDB(s.oidPage)))
+	for _, base := range []string{"", "/db/{name}"} {
+		wrap := s.requireServer
+		if base != "" {
+			wrap = func(h http.HandlerFunc) http.HandlerFunc { return s.requireServer(s.requireDB(h)) }
+		}
+		m.HandleFunc("GET "+base+"/inspect", wrap(s.inspectPage))
+		m.HandleFunc("POST "+base+"/inspect", wrap(s.inspectUpload))
+		m.HandleFunc("POST "+base+"/inspect/clear", wrap(s.inspectClear))
+		m.HandleFunc("POST "+base+"/inspect/{id}/password", wrap(s.inspectPassword))
+		m.HandleFunc("POST "+base+"/inspect/{id}/remove", wrap(s.inspectRemove))
+		m.HandleFunc("GET "+base+"/inspect/{id}/details", wrap(s.inspectDetails))
+		m.HandleFunc("GET "+base+"/inspect/{id}/asn1", wrap(s.inspectASN1))
+	}
+	m.HandleFunc("POST /db/{name}/inspect/import", s.requireServer(s.requireDB(s.inspectImport)))
 	m.HandleFunc("GET /db/{name}/dh", s.requireServer(s.requireDB(s.dhPage)))
 	m.HandleFunc("POST /db/{name}/dh", s.requireServer(s.requireDB(s.dhStart)))
 	m.HandleFunc("POST /db/{name}/dh/cancel", s.requireServer(s.requireDB(s.dhCancel)))

@@ -1,0 +1,308 @@
+{{/* inspect: the inspector tool. Uploaded files are shown without being
+     imported, one business card per object; related objects are stacked.
+     Each card opens a Details and an ASN.1 overlay. */}}
+{{template "head" .}}
+<h1>{{T "inspect.heading"}}</h1>
+<section class="card inspect-upload">
+  <p class="muted">{{T "inspect.intro"}}</p>
+  <form class="importform inspect-form" hx-post="{{.Data.Base}}inspect" hx-encoding="multipart/form-data" hx-target="#inspect-board" hx-swap="outerHTML" data-import-form data-max="{{.Data.MaxUploadMB}}" data-toolarge="{{T "importitems.error.toolarge"}}">
+    <p class="error" role="alert" data-import-error hidden></p>
+    <label class="dropzone" data-dropzone>
+      <input type="file" name="file" multiple class="dropzone-input" data-dropinput>
+      <span class="dropzone-icon" aria-hidden="true">{{template "icon" "inspect"}}</span>
+      <strong class="dropzone-title">{{T "importitems.drop"}}</strong>
+      <span class="dropzone-cta">{{T "importitems.choose"}}</span>
+      <span class="muted small">{{T "inspect.formats"}}</span>
+      <span class="muted small">{{T "inspect.limit" .Data.MaxUploadMB}}</span>
+    </label>
+    <ul class="dropfiles" data-dropfiles data-remove="{{T "importitems.remove"}}" hidden></ul>
+    <details class="pastebox" data-pastebox>
+      <summary>{{T "importitems.pastetext"}}</summary>
+      <textarea name="pem" rows="6" class="mono small" aria-label="{{T "importitems.pastetext"}}" placeholder="{{T "importitems.paste.placeholder"}}"></textarea>
+    </details>
+    <div class="inspect-formrow">
+      <div class="inspect-pw">
+        <label for="inspect-pw">{{T "inspect.password"}}</label>
+        <input type="password" id="inspect-pw" name="password" autocomplete="off">
+      </div>
+      <button type="submit" data-import-check>{{T "inspect.submit"}}</button>
+    </div>
+  </form>
+</section>
+{{template "inspectboard" .}}
+<dialog class="dialog dialog-wide confirm inspect-dlg" id="inspect-dlg" aria-labelledby="inspect-dlg-h"{{if .Data.Open}} open data-autoopen{{end}} data-inspect-dlg>
+  <div class="confirm-box" id="inspect-dlg-body">{{if eq .Data.Open "details"}}{{template "inspectdetails" .}}{{else if eq .Data.Open "asn1"}}{{template "inspectasn1" .}}{{end}}</div>
+</dialog>
+{{template "foot" .}}
+
+{{/* inspectupdate: the answer to a change on the board: the board, and
+     its popups added to the notification area. */}}
+{{define "inspectupdate"}}{{template "inspectboard" .}}{{with .Data.Toasts}}
+<div hx-swap-oob="beforeend:section[data-toasts]">{{range .}}{{template "toast" (dict "Level" .Level "Cat" (T "inspect.title") "Msg" .Msg "Activity" "")}}{{end}}</div>
+{{end}}{{end}}
+
+{{define "inspectboard"}}{{$b := .Data.Board}}{{$base := .Data.Base}}{{$csrf := .CSRF}}{{$indb := .Data.InDB}}
+<section id="inspect-board" class="inspect-board" aria-label="{{T "inspect.board"}}" data-inspect-board>
+  {{if $b.Count}}
+  <div class="inspect-toolbar">
+    <span class="muted">{{T "inspect.count" $b.Count}}</span>
+    <form method="post" action="{{$base}}inspect/clear" hx-post="{{$base}}inspect/clear" hx-target="#inspect-board" hx-swap="outerHTML">
+      <input type="hidden" name="csrf" value="{{$csrf}}">
+      <button type="submit" class="secondary">{{template "icon" "trash"}}{{T "inspect.clear"}}</button>
+    </form>
+  </div>
+  {{else}}
+  <div class="inspect-empty">
+    <span class="inspect-empty-art" aria-hidden="true"><span></span><span></span><span></span></span>
+    <p class="muted">{{T "inspect.empty"}}</p>
+  </div>
+  {{end}}
+  <ul class="inspect-groups">
+  {{range $b.Locked}}
+    <li class="inspect-group">
+      <article class="inspect-card kind-locked">
+        <header class="ic-head">
+          <span class="ii-icon" aria-hidden="true">{{template "icon" "lock"}}</span>
+          <div class="ii-title"><span class="ii-kind">{{T "inspect.kind.locked"}}</span><strong class="ic-name">{{if .Name}}{{.Name}}{{else}}{{T "importitems.pasted"}}{{end}}</strong></div>
+          {{template "inspectremove" (dict "ID" .ID "Base" $base "CSRF" $csrf)}}
+        </header>
+        <p class="ic-note{{if .Wrong}} ic-bad{{end}}">{{if .Wrong}}{{T "importitems.wrongpassword"}}{{else}}{{T "inspect.needpassword"}}{{end}}</p>
+        <form class="ic-unlock" method="post" action="{{$base}}inspect/{{.ID}}/password" hx-post="{{$base}}inspect/{{.ID}}/password" hx-target="#inspect-board" hx-swap="outerHTML">
+          <input type="hidden" name="csrf" value="{{$csrf}}">
+          <label for="pw-{{.ID}}" class="sr-only">{{T "importitems.password"}}</label>
+          <input type="password" id="pw-{{.ID}}" name="password" autocomplete="off" required placeholder="{{T "importitems.password"}}">
+          <button type="submit" class="secondary">{{T "inspect.unlock"}}</button>
+        </form>
+      </article>
+    </li>
+  {{end}}
+  {{range $b.Groups}}{{$n := len .Cards}}
+    <li class="inspect-group{{if gt $n 1}} is-stack{{end}}">
+    {{if gt $n 1}}
+      <div class="inspect-stack" data-stack="{{.Key}}" tabindex="0" role="group" aria-label="{{T "inspect.stack" $n}}">
+        <div class="stack-cards">
+        {{range $i, $c := .Cards}}
+          <div class="stack-slot pos-{{if lt $i 4}}{{$i}}{{else}}4{{end}}" data-slot="{{$i}}">{{template "inspectcard" (dict "C" $c "Base" $base "CSRF" $csrf)}}</div>
+        {{end}}
+        </div>
+        <div class="stack-nav">
+          <button type="button" class="icon-button" data-stack-step="-1" aria-label="{{T "inspect.stack.prev"}}" title="{{T "inspect.stack.prev"}}">{{template "icon" "back"}}</button>
+          <span class="stack-pos mono" aria-live="polite"><span data-stack-pos>1</span>/{{$n}}</span>
+          <button type="button" class="icon-button stack-next" data-stack-step="1" aria-label="{{T "inspect.stack.next"}}" title="{{T "inspect.stack.next"}}">{{template "icon" "back"}}</button>
+          <span class="stack-chips">{{range $i, $c := .Cards}}<button type="button" class="stack-chip kind-{{$c.Kind}}{{if not $i}} on{{end}}" data-stack-go="{{$i}}" aria-label="{{$c.Label}}: {{$c.Title}}" title="{{$c.Label}}: {{$c.Title}}">{{template "icon" $c.Icon}}</button>{{end}}</span>
+          {{if and $indb .IDs}}
+          <form class="stack-import" method="post" action="{{$base}}inspect/import" hx-post="{{$base}}inspect/import">
+            <input type="hidden" name="csrf" value="{{$csrf}}">
+            {{range .IDs}}<input type="hidden" name="item" value="{{.}}">{{end}}
+            <button type="submit" class="mini">{{template "icon" "upload-box"}}{{T "inspect.importall" (len .IDs)}}</button>
+          </form>
+          {{end}}
+        </div>
+      </div>
+    {{else}}
+      {{template "inspectcard" (dict "C" (index .Cards 0) "Base" $base "CSRF" $csrf)}}
+    {{end}}
+    </li>
+  {{end}}
+  </ul>
+</section>
+{{end}}
+
+{{define "inspectremove"}}
+<form class="ic-remove" method="post" action="{{.Base}}inspect/{{.ID}}/remove" hx-post="{{.Base}}inspect/{{.ID}}/remove" hx-target="#inspect-board" hx-swap="outerHTML">
+  <input type="hidden" name="csrf" value="{{.CSRF}}">
+  <button type="submit" class="icon-button" aria-label="{{T "inspect.remove"}}" title="{{T "inspect.remove"}}">{{template "icon" "close"}}</button>
+</form>
+{{end}}
+
+{{/* inspectcard: one business card: C (inspectCard), Base, CSRF. */}}
+{{define "inspectcard"}}{{$c := .C}}{{$base := .Base}}
+<article class="inspect-card kind-{{$c.Kind}}" data-card="{{$c.ID}}">
+  <header class="ic-head">
+    <span class="ii-icon" aria-hidden="true">{{template "icon" $c.Icon}}</span>
+    <div class="ii-title"><span class="ii-kind">{{$c.Label}}</span><strong class="ic-name" title="{{$c.Title}}">{{$c.Title}}</strong></div>
+    {{template "inspectremove" (dict "ID" $c.ID "Base" $base "CSRF" .CSRF)}}
+  </header>
+  {{with $c.Item.Subject}}<p class="ii-dn mono">{{.}}</p>{{end}}
+  {{if eq $c.Kind "cert"}}<p class="ic-line"><span class="chain-label">{{T "confirm.issuedby"}}</span> <span>{{if $c.Item.SelfSigned}}{{T "editor.selfsigned"}}{{else}}{{$c.Item.Issuer}}{{end}}</span></p>
+  {{else if $c.Item.Issuer}}<p class="ic-line"><span class="chain-label">{{T "confirm.issuedby"}}</span> <span>{{$c.Item.Issuer}}</span></p>{{end}}
+  {{with $c.Item.Facts}}<dl class="confirm-facts ic-facts">{{range .}}<div{{if .State}} class="fact-{{.State}}"{{end}}><dt>{{T .Label}}</dt><dd{{if .Mono}} class="mono"{{end}} title="{{if .Title}}{{.Title}}{{else}}{{.Value}}{{end}}">{{.Value}}</dd></div>{{end}}</dl>{{end}}
+  {{with $c.Item.Band}}
+  <div class="ic-band band-{{.State}}">
+    <span class="mono">{{.From}}</span><span class="vline" aria-hidden="true"></span><span class="mono">{{.To}}</span>
+    <span class="band-state">{{T (print "importitems.band." .State)}}{{if .Note}} · {{.Note}}{{end}}</span>
+  </div>
+  {{end}}
+  {{with $c.Item.Chips}}<div class="ii-chips">{{range .}}<span class="chip mono">{{.}}</span>{{end}}</div>{{end}}
+  {{with $c.Relations}}<ul class="ic-rels">{{range .}}<li>{{template "icon" .Icon}}<span>{{T .Key}}</span> <strong>{{.Name}}</strong></li>{{end}}</ul>{{end}}
+  <footer class="ic-foot">
+    <span class="ic-src">
+      {{with $c.Format}}<span class="chip">{{.}}</span>{{end}}
+      {{with $c.From}}<span class="chip chip-from">{{T "inspect.from" .}}</span>{{end}}
+      <span class="ic-file mono" title="{{$c.File}}">{{$c.File}}</span>
+    </span>
+    <span class="ic-actions">
+      <a class="mini" href="{{$base}}inspect/{{$c.ID}}/details" hx-get="{{$base}}inspect/{{$c.ID}}/details" hx-target="#inspect-dlg-body" hx-swap="innerHTML">{{T "inspect.details"}}</a>
+      <a class="mini" href="{{$base}}inspect/{{$c.ID}}/asn1" hx-get="{{$base}}inspect/{{$c.ID}}/asn1" hx-target="#inspect-dlg-body" hx-swap="innerHTML">{{T "inspect.asn1"}}</a>
+      {{if $c.Importable}}
+      <form method="post" action="{{$base}}inspect/import" hx-post="{{$base}}inspect/import">
+        <input type="hidden" name="csrf" value="{{.CSRF}}">
+        <input type="hidden" name="item" value="{{$c.ID}}">
+        <button type="submit" class="mini">{{T "inspect.import"}}</button>
+      </form>
+      {{end}}
+    </span>
+  </footer>
+</article>
+{{end}}
+
+{{/* inspectdlghead: the head of both overlays, with links between them. */}}
+{{define "inspectdlghead"}}{{$c := .Data.Card}}{{$base := .Data.Base}}
+<header class="confirm-head inspect-dlg-head kind-{{$c.Kind}}">
+  <span class="confirm-icon" aria-hidden="true">{{template "icon" $c.Icon}}</span>
+  <div class="confirm-title">
+    <span class="confirm-kicker">{{$c.Label}}</span>
+    <h2 id="inspect-dlg-h">{{$c.Title}}</h2>
+    <span class="confirm-dn">{{$c.Format}}{{with $c.From}} · {{T "inspect.from" .}}{{end}}</span>
+  </div>
+  <form method="dialog" class="dialog-close"><button type="submit" class="icon-button" aria-label="{{T "dialog.close"}}" title="{{T "dialog.close"}}">{{template "icon" "close"}}</button></form>
+</header>
+<nav class="inspect-tabs" aria-label="{{T "inspect.views"}}">
+  <a href="{{$base}}inspect/{{$c.ID}}/details" hx-get="{{$base}}inspect/{{$c.ID}}/details" hx-target="#inspect-dlg-body" hx-swap="innerHTML"{{if .Data.Detail}} aria-current="page"{{end}}>{{T "inspect.details"}}</a>
+  <a href="{{$base}}inspect/{{$c.ID}}/asn1" hx-get="{{$base}}inspect/{{$c.ID}}/asn1" hx-target="#inspect-dlg-body" hx-swap="innerHTML"{{if .Data.ASN1}} aria-current="page"{{end}}>{{T "inspect.asn1"}}</a>
+</nav>
+{{end}}
+
+{{define "inspectdetails"}}{{$c := .Data.Card}}{{$d := .Data.Detail}}{{$base := .Data.Base}}
+{{template "inspectdlghead" .}}
+<div class="confirm-body inspect-detail">
+  {{with $d.Cert}}
+  <section class="card">
+    <h2>{{T "overview.heading"}}</h2>
+    {{if .ParseError}}<p class="warn">{{T "item.parsefallback" .ParseError}}</p>{{end}}
+    <dl class="props">
+      <dt>{{T "item.type"}}</dt><dd>{{$c.Label}}</dd>
+      <dt>{{T "cert.serial"}}</dt><dd class="mono">{{.Serial}}</dd>
+      <dt>{{T "cert.issuer"}}</dt><dd>{{.IssuerText}}</dd>
+      <dt>{{T "cert.notbefore"}}</dt><dd>{{time .NotBefore}}</dd>
+      <dt>{{T "cert.notafter"}}</dt><dd>{{if .NoExpiry}}{{T "cert.noexpiry"}}{{else}}{{time .NotAfter}}{{end}}</dd>
+      <dt>{{T "cert.sigalg"}}</dt><dd>{{.SigAlg}}</dd>
+      <dt>{{T "cert.key"}}</dt><dd>{{template "pubkey" .PublicKey}}</dd>
+      <dt>{{T "cert.version"}}</dt><dd>{{.Version}}</dd>
+      {{template "fprows" .Fingerprints}}
+    </dl>
+  </section>
+  {{template "subject" .Subject}}
+  {{template "exts" .Extensions}}
+  {{end}}
+  {{with $d.Req}}
+  <section class="card">
+    <h2>{{T "overview.heading"}}</h2>
+    {{if .ParseError}}<p class="warn">{{T "item.parseerror" .ParseError}}</p>{{end}}
+    <dl class="props">
+      <dt>{{T "item.type"}}</dt><dd>{{$c.Label}}</dd>
+      <dt>{{T "req.signature"}}</dt><dd>{{if .SignatureOK}}{{T "req.sigok"}}{{else}}{{T "req.sigbad"}}{{end}}</dd>
+      <dt>{{T "cert.sigalg"}}</dt><dd>{{.SigAlg}}</dd>
+      <dt>{{T "cert.key"}}</dt><dd>{{template "pubkey" .PublicKey}}</dd>
+      {{template "fprows" .Fingerprints}}
+    </dl>
+  </section>
+  {{template "subject" .Subject}}
+  {{template "exts" .Extensions}}
+  {{end}}
+  {{with $d.CRL}}
+  <section class="card">
+    <h2>{{T "overview.heading"}}</h2>
+    {{if .ParseError}}<p class="warn">{{T "item.parseerror" .ParseError}}</p>{{end}}
+    <dl class="props">
+      <dt>{{T "item.type"}}</dt><dd>{{$c.Label}}</dd>
+      <dt>{{T "cert.issuer"}}</dt><dd>{{.IssuerText}}</dd>
+      <dt>{{T "col.crlnumber"}}</dt><dd>{{.Number}}</dd>
+      <dt>{{T "col.thisupdate"}}</dt><dd>{{time .ThisUpdate}}</dd>
+      <dt>{{T "col.nextupdate"}}</dt><dd>{{time .NextUpdate}}</dd>
+      <dt>{{T "cert.sigalg"}}</dt><dd>{{.SigAlg}}</dd>
+      {{template "fprows" .Fingerprints}}
+    </dl>
+  </section>
+  <section class="card">
+    <h2>{{T "crl.entries" (len .Entries)}}</h2>
+    {{if .Entries}}
+    <div class="tablewrap"><table class="list">
+      <thead><tr><th>{{T "cert.serial"}}</th><th>{{T "crl.date"}}</th><th>{{T "crl.reason"}}</th></tr></thead>
+      <tbody>{{range .Entries}}<tr><td class="mono">{{.Serial}}</td><td>{{time .Date}}</td><td>{{if .Reason}}{{T (print "reason." .Reason)}}{{end}}</td></tr>{{end}}</tbody>
+    </table></div>
+    {{end}}
+  </section>
+  {{template "exts" .Extensions}}
+  {{end}}
+  {{with $d.Key}}
+  <section class="card">
+    <h2>{{T "overview.heading"}}</h2>
+    <dl class="props">
+      <dt>{{T "item.type"}}</dt><dd>{{$c.Label}}</dd>
+      <dt>{{T "key.algorithm"}}</dt><dd>{{template "pubkey" .}}</dd>
+      {{with $d.PGP}}<dt>{{T "importitems.fact.pgp"}}</dt><dd class="mono small">{{.}}</dd>{{end}}
+      <dt>{{T "fp.sha256"}}</dt><dd class="mono small">{{.SHA256}}</dd>
+      <dt>{{T "fp.sha1"}}</dt><dd class="mono small">{{.SHA1}}</dd>
+    </dl>
+  </section>
+  {{end}}
+  {{with $d.Params}}
+  <section class="card">
+    <h2>{{T "overview.heading"}}</h2>
+    <dl class="props">
+      <dt>{{T "item.type"}}</dt><dd>{{$c.Label}}</dd>
+      {{if .Curve}}<dt>{{T "inspect.fact.curve"}}</dt><dd>{{.Curve}}</dd>{{else}}<dt>{{T "inspect.fact.prime"}}</dt><dd>{{T "unit.bits" .Bits}}</dd>{{end}}
+    </dl>
+  </section>
+  {{end}}
+  {{if eq $c.Kind "template"}}
+  <section class="card">
+    <h2>{{T "overview.heading"}}</h2>
+    {{with $c.Item.Facts}}<dl class="confirm-facts">{{range .}}<div><dt>{{T .Label}}</dt><dd>{{.Value}}</dd></div>{{end}}</dl>{{end}}
+    {{with $c.Item.Chips}}<div class="ii-chips">{{range .}}<span class="chip mono">{{.}}</span>{{end}}</div>{{end}}
+  </section>
+  {{end}}
+  {{with $c.Relations}}
+  <section class="card">
+    <h2>{{T "inspect.related"}}</h2>
+    <ul class="ic-rels ic-rels-list">{{range .}}<li>{{template "icon" .Icon}}<span>{{T .Key}}</span> <a href="{{$base}}inspect/{{.ID}}/details" hx-get="{{$base}}inspect/{{.ID}}/details" hx-target="#inspect-dlg-body" hx-swap="innerHTML">{{.Name}}</a></li>{{end}}</ul>
+  </section>
+  {{end}}
+  <section class="card">
+    <h2>{{T "inspect.source"}}</h2>
+    <dl class="props">{{range $d.Source}}<dt>{{T .Label}}</dt><dd{{if .Mono}} class="mono small"{{end}}>{{.Value}}</dd>{{end}}
+      {{with $d.Comment}}<dt>{{T "item.comment"}}</dt><dd class="pre">{{.}}</dd>{{end}}</dl>
+  </section>
+</div>
+{{end}}
+
+{{define "inspectasn1"}}{{$c := .Data.Card}}{{$a := .Data.ASN1}}{{$base := .Data.Base}}
+{{template "inspectdlghead" .}}
+<div class="confirm-body inspect-asn1">
+  {{if or (gt (len $a.Views) 1) $a.Secrets}}
+  <div class="asn1-bar">
+    {{if gt (len $a.Views) 1}}
+    <nav class="seg" aria-label="{{T "inspect.asn1.source"}}">{{range $a.Views}}<a href="{{$base}}inspect/{{$c.ID}}/asn1?view={{.}}" hx-get="{{$base}}inspect/{{$c.ID}}/asn1?view={{.}}" hx-target="#inspect-dlg-body" hx-swap="innerHTML"{{if eq . $a.View}} aria-current="page"{{end}}>{{T (print "inspect.view." .)}}</a>{{end}}</nav>
+    {{end}}
+    {{if $a.Secrets}}<label class="toggle asn1-reveal"><input type="checkbox" data-asn1-reveal><span class="toggle-track"></span>{{T "inspect.reveal"}}</label>{{end}}
+  </div>
+  {{end}}
+  {{if $a.NotASN1}}<p class="import-note">{{template "icon" "info"}}<span>{{T "inspect.asn1.notasn1"}}</span></p>{{end}}
+  {{if $a.Error}}<p class="error" role="alert">{{T "inspect.asn1.error" $a.Error}}</p>{{end}}
+  {{with $a.Tree}}
+  <p class="muted small">{{T "inspect.asn1.size" $a.Size .Nodes}}</p>
+  <div class="asn1-tree" data-asn1-tree>{{template "asn1node" .Root}}</div>
+  {{if .Trailing}}<p class="warn small">{{T "inspect.asn1.trailing" .Trailing}}</p>{{end}}
+  {{end}}
+</div>
+{{end}}
+
+{{/* asn1node: one element and, nested, its children. */}}
+{{define "asn1node"}}{{if .Children}}
+<details open class="asn1-n{{if .Encapsulated}} asn1-encap{{end}}"><summary>{{template "asn1head" .}}</summary>
+  <div class="asn1-kids">{{range .Children}}{{template "asn1node" .}}{{end}}{{if .Truncated}}<div class="asn1-n asn1-more">{{T "inspect.asn1.truncated"}}</div>{{end}}</div>
+</details>
+{{else}}<div class="asn1-n asn1-leaf">{{template "asn1head" .}}</div>{{end}}{{end}}
+
+{{define "asn1head"}}<span class="asn1-pos mono" title="{{T "inspect.asn1.pos"}}">{{.Offset}}<span class="asn1-hl">+{{.HeaderLen}}</span>:{{if .Indefinite}}∞{{else}}{{.Length}}{{end}}</span><span class="asn1-tag{{if .Constructed}} asn1-cons{{end}}">{{.Name}}</span>{{if .Encapsulated}}<span class="asn1-badge">{{T "inspect.asn1.encapsulated"}}</span>{{end}}{{if .Value}}{{if .Secret}}<span class="asn1-val mono asn1-secret"><span class="secret-mask" aria-label="{{T "inspect.asn1.hidden"}}">••••••••</span><span class="secret-val">{{.Value}}</span></span>{{else}}<span class="asn1-val mono">{{.Value}}</span>{{end}}{{end}}{{with .OIDName}}<span class="asn1-oid">{{.}}</span>{{end}}{{end}}
