@@ -7,40 +7,35 @@
 <input type="hidden" name="csrf" value="{{.CSRF}}">
 
 <section class="card">
-  <h2>{{T "connector.general"}}</h2>
+  <h2>{{T "connector.general"}}{{template "infobtn" "c-general"}}</h2>
   <div class="grid-form">
     <label for="c-name">{{T "connector.name"}}</label>
     <input type="text" id="c-name" name="c.name" value="{{$cf.Name}}" required>
     <label for="c-label">{{T "connector.label"}}</label>
     <input type="text" id="c-label" name="c.label" value="{{$cf.Label}}" pattern="[a-z0-9][a-z0-9\-]{0,62}" required>
-    <span></span><p class="muted small">{{T "connector.label.help"}}</p>
     <span></span>
     <label class="toggle"><input type="checkbox" name="c.enabled" value="1"{{if $cf.Enabled}} checked{{end}}><span class="toggle-track" aria-hidden="true"></span><span>{{T "connector.enabled"}}</span></label>
     <label for="c-ca">{{T "connector.col.ca"}}</label>
     <select id="c-ca" name="c.ca">
       {{range .Data.CAs}}<option value="{{.ID}}"{{if eq $cf.CAID .ID}} selected{{end}}>{{.Label}}{{if .Note}} · {{T "connector.ca.unusable"}}{{end}}</option>{{end}}
     </select>
-    <span></span><p class="muted small">{{T "connector.ca.help"}}</p>
   </div>
 </section>
 
 <section class="card">
-  <h2>{{T "connector.auth"}}</h2>
+  <h2>{{T "connector.auth"}}{{template "infobtn" "c-auth"}}</h2>
   <div class="grid-form">
     <label for="c-user">{{T "connector.user"}}</label>
     <input type="text" id="c-user" name="c.user" value="{{$cfg.Auth.User}}" autocomplete="off">
     <label for="c-password">{{T "connector.password"}}</label>
-    <input type="password" id="c-password" name="c.password" autocomplete="new-password">
-    <span></span><p class="muted small">{{if $cf.ID}}{{T "connector.password.keep"}}{{else}}{{T "connector.password.generate"}}{{end}}</p>
+    <input type="password" id="c-password" name="c.password" autocomplete="new-password" placeholder="{{if $cf.ID}}{{T "connector.password.ph.keep"}}{{else}}{{T "connector.password.ph.generate"}}{{end}}">
     <span></span>
     <label class="toggle"><input type="checkbox" name="c.reenroll" value="1"{{if $cfg.Auth.Reenroll}} checked{{end}}><span class="toggle-track" aria-hidden="true"></span><span>{{T "connector.reenroll"}}</span></label>
-    <span></span><p class="muted small">{{T "connector.reenroll.help"}}</p>
   </div>
 </section>
 
 <section class="card">
-  <h2>{{T "connector.keys"}}</h2>
-  <p class="muted small">{{T "connector.keys.help"}}</p>
+  <h2>{{T "connector.keys"}}{{template "infobtn" "c-keys"}}</h2>
   <div class="grid-form">
     <span>{{T "newkey.group.rsa"}}</span>
     <div class="inline-fields">
@@ -71,19 +66,13 @@
 </section>
 
 <section class="card">
-  <h2>{{T "connector.subject"}}</h2>
-  <p class="muted small">{{T "connector.subject.help"}}</p>
-  <table class="list">
-    <thead><tr><th>{{T "editor.attr"}}</th><th>{{T "connector.rule.mode"}}</th><th>{{T "connector.rule.value"}}</th><th>{{T "connector.rule.pattern"}}</th></tr></thead>
-    <tbody>
-    {{range $i, $r := $cf.Rules}}
-    <tr>
-      <td><input type="text" name="c.rattr.{{$i}}" value="{{$r.Attr}}" size="12" aria-label="{{T "editor.attr"}}"></td>
-      <td><select name="c.rmode.{{$i}}" aria-label="{{T "connector.rule.mode"}}">{{range $modes}}<option value="{{.}}"{{if eq . $r.Mode}} selected{{end}}>{{T (print "connector.mode." .)}}</option>{{end}}</select></td>
-      <td><input type="text" name="c.rvalue.{{$i}}" value="{{$r.Value}}" aria-label="{{T "connector.rule.value"}}"></td>
-      <td><input type="text" name="c.rpattern.{{$i}}" value="{{$r.Pattern}}" class="mono" aria-label="{{T "connector.rule.pattern"}}"></td>
-    </tr>
-    {{end}}
+  <h2>{{T "connector.subject"}}{{template "infobtn" "c-subject"}}</h2>
+  <table class="list rules">
+    <thead><tr><th class="col-add"><span class="sr-only">{{T "connector.rule.add"}}</span></th><th>{{T "editor.attr"}}</th><th>{{T "connector.rule.mode"}}</th><th>{{T "connector.rule.value"}}</th><th>{{T "connector.rule.pattern"}}</th></tr></thead>
+    <tbody data-rules>
+    {{range $i, $r := $cf.Rules}}{{template "rulerow" (dict "I" $i "R" $r "Modes" $modes)}}{{end}}
+    {{/* the next rule, switched off: its + switches it on and adds another (app.js; without JavaScript the server adds a row) */}}
+    {{template "rulerow" (dict "I" (len $cf.Rules) "R" .Data.NewRule "Modes" $modes "Off" true)}}
     </tbody>
   </table>
   <div class="grid-form">
@@ -96,14 +85,12 @@
 </section>
 
 <section class="card">
-  <h2>{{T "connector.san"}}</h2>
-  <p class="muted small">{{T "connector.san.help"}}</p>
+  <h2>{{T "connector.san"}}{{template "infobtn" "c-san"}}</h2>
   <div class="grid-form">
     <span></span><label class="toggle"><input type="checkbox" name="c.dns" value="1"{{if $san.DNS.Enabled}} checked{{end}}><span class="toggle-track" aria-hidden="true"></span><span>{{T "connector.san.dns"}}</span></label>
     <label for="c-dnspat">{{T "connector.san.dnspat"}}</label>
     <input type="text" id="c-dnspat" name="c.dnspat" value="{{join $san.DNS.Patterns ", "}}" class="mono">
     <span></span><label class="toggle"><input type="checkbox" name="c.wild" value="1"{{if $san.Wildcards}} checked{{end}}><span class="toggle-track" aria-hidden="true"></span><span>{{T "connector.san.wildcards"}}</span></label>
-    <span></span><label class="toggle"><input type="checkbox" name="c.copycn" value="1"{{if $san.CopyCN}} checked{{end}}><span class="toggle-track" aria-hidden="true"></span><span>{{T "connector.san.copycn"}}</span></label>
     <span></span><label class="toggle"><input type="checkbox" name="c.ip" value="1"{{if $san.IP.Enabled}} checked{{end}}><span class="toggle-track" aria-hidden="true"></span><span>{{T "connector.san.ip"}}</span></label>
     <label for="c-ipcidr">{{T "connector.san.cidrs"}}</label>
     <input type="text" id="c-ipcidr" name="c.ipcidr" value="{{join $san.IP.CIDRs ", "}}" class="mono">
@@ -115,14 +102,13 @@
     <input type="text" id="c-uripre" name="c.uripre" value="{{join $san.URI.Prefixes ", "}}" class="mono">
     <label for="c-max">{{T "connector.san.max"}}</label>
     <input type="number" id="c-max" name="c.max" value="{{$san.Max}}" min="0" max="1000">
-    <label for="san">{{T "connector.san.fixed"}}</label>
-    <input type="text" id="san" name="san" value="{{$cfg.Profile.Ext.SubAltName}}" placeholder="{{T "editor.ph.san"}}">
+    <span>{{T "connector.san.fixed"}}</span>
+    {{template "sanrows" .Data.SANRows}}
   </div>
 </section>
 
 <section class="card">
-  <h2>{{T "connector.profile"}}</h2>
-  <p class="muted small">{{T "connector.profile.help"}}</p>
+  <h2>{{T "connector.profile"}}{{template "infobtn" "c-profile"}}</h2>
   <div class="startfrom">
     <select name="template" aria-label="{{T "editor.start"}}">
       <option value="0"></option>
@@ -148,3 +134,13 @@
 </form>
 {{template "sectionhelp" .}}
 {{template "foot" .}}
+
+{{define "rulerow"}}{{/* a subject rule of the connector form; Off: the greyed-out next row with its + */}}
+<tr{{if .Off}} class="rule-off"{{end}}>
+  <td class="col-add">{{if .Off}}<button type="submit" name="action" value="addrule" class="icon-btn" formnovalidate aria-label="{{T "connector.rule.add"}}" title="{{T "connector.rule.add"}}">{{template "icon" "plus"}}</button>{{end}}</td>
+  <td><input type="text" name="c.rattr.{{.I}}" value="{{.R.Attr}}" size="12" aria-label="{{T "editor.attr"}}"{{if .Off}} disabled{{end}}></td>
+  <td><select name="c.rmode.{{.I}}" aria-label="{{T "connector.rule.mode"}}"{{if .Off}} disabled{{end}}>{{range .Modes}}<option value="{{.}}"{{if eq . $.R.Mode}} selected{{end}}>{{T (print "connector.mode." .)}}</option>{{end}}</select></td>
+  <td><input type="text" name="c.rvalue.{{.I}}" value="{{.R.Value}}" aria-label="{{T "connector.rule.value"}}"{{if .Off}} disabled{{end}}></td>
+  <td><input type="text" name="c.rpattern.{{.I}}" value="{{.R.Pattern}}" class="mono" aria-label="{{T "connector.rule.pattern"}}"{{if .Off}} disabled{{end}}></td>
+</tr>
+{{end}}

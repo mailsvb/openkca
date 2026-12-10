@@ -74,7 +74,7 @@ func (f *editorForm) subject() []pki.DNAttr {
 }
 
 // subjectRows is the data of the "subjectrows" template: the rows
-// entered, then an empty one to add the next (C while there is none), and
+// entered, then an empty one to add the next (CN while there is none), and
 // the attributes a row may name.
 type subjectRows struct {
 	Rows []pki.DNAttr
@@ -85,7 +85,7 @@ func newSubjectRows(attrs []pki.DNAttr, keys []string) subjectRows {
 	rows := append([]pki.DNAttr(nil), attrs...)
 	next := pki.DNAttr{}
 	if len(rows) == 0 {
-		next.Name = "C"
+		next.Name = "CN"
 	}
 	sr := subjectRows{Rows: append(rows, next), Keys: keys}
 	for _, a := range attrs { // keep names a template brings that the list lacks
@@ -189,6 +189,17 @@ func parseSANRows(r *http.Request) string {
 	if r.PostFormValue("sancopyemail") != "" {
 		items = append(items, "email:copy")
 	}
+	items = append(items, sanRowItems(r)...)
+	if v := strings.TrimSpace(r.PostFormValue("san")); v != "" {
+		items = append(items, v)
+	}
+	return strings.Join(items, ", ")
+}
+
+// sanRowItems reads the rows san.N.type / san.N.val alone, without the
+// copy switches, as OpenSSL names ("DNS:www.example.org").
+func sanRowItems(r *http.Request) []string {
+	var items []string
 	for i := 0; i < maxSANRows; i++ {
 		t := strings.TrimSpace(r.PostFormValue("san." + strconv.Itoa(i) + ".type"))
 		v := strings.TrimSpace(r.PostFormValue("san." + strconv.Itoa(i) + ".val"))
@@ -200,10 +211,7 @@ func parseSANRows(r *http.Request) string {
 			items = append(items, t+":"+v)
 		}
 	}
-	if v := strings.TrimSpace(r.PostFormValue("san")); v != "" {
-		items = append(items, v)
-	}
-	return strings.Join(items, ", ")
+	return items
 }
 
 func bitsFromForm(r *http.Request, prefix string, n int) int {

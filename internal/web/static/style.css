@@ -1175,6 +1175,17 @@ details.card.fold > summary h2 { margin: 0; min-width: 160px; }
 .editor label:has(> input:disabled) { opacity: .5; cursor: not-allowed; }
 .editor label:has(> input:disabled) > input { opacity: 1; }
 
+/* connector subject rules: the greyed-out next rule, with a + in front */
+table.rules :is(th, td).col-add { width: 1%; padding-right: 0; }
+table.rules td.col-add { min-width: 34px; }
+button.icon-btn {
+  display: inline-flex; align-items: center; justify-content: center; width: 34px; height: 34px; min-height: 0; padding: 0;
+  border-radius: 50%; border: 1px dashed var(--border-strong); background: transparent; color: var(--accent); box-shadow: none;
+}
+button.icon-btn svg.icon { width: 18px; height: 18px; }
+button.icon-btn:hover, button.icon-btn:focus-visible { border-style: solid; border-color: var(--accent); background: var(--soft); color: var(--accent); box-shadow: none; }
+tr.rule-on { animation: row-in .18s var(--ease); }
+
 /* info button next to a section heading, and its overlay */
 .info-btn {
   display: inline-flex; align-items: center; justify-content: center; vertical-align: middle;

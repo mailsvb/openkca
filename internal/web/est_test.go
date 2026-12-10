@@ -7,6 +7,7 @@ import (
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/pem"
+	"html"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -140,7 +141,7 @@ func (fx *estFixture) createConnector(t *testing.T, extra url.Values) string {
 	v := url.Values{"c.name": {"Devices"}, "c.label": {fx.label}, "c.enabled": {"1"}, "c.ca": {strconv.FormatInt(fx.caID, 10)},
 		"c.user": {"est"}, "c.ec.P-256": {"1"}, "c.minhash": {"SHA-256"},
 		"c.rattr.0": {"CN"}, "c.rmode.0": {"required"}, "c.rpattern.0": {`[a-z0-9.-]+\.example\.com`},
-		"c.dns": {"1"}, "c.dnspat": {"*.example.com"}, "c.copycn": {"1"}, "c.max": {"5"},
+		"c.dns": {"1"}, "c.dnspat": {"*.example.com"}, "sancopycn": {"1"}, "c.max": {"5"},
 		"validn": {"90"}, "validunit": {"d"}, "ca": {"2"}, "ku.0": {"1"}, "eku.clientAuth": {"1"}, "subkey": {"1"}, "authkey": {"1"},
 		"action": {"save"}}
 	for k, vs := range extra {
@@ -389,5 +390,89 @@ func TestConnectorListAndDelete(t *testing.T) {
 	}
 	if b := get("/db/dev/connectors"); strings.Contains(b, ">Devices<") {
 		t.Fatal("connector still listed")
+	}
+}
+
+// TestConnectorFormRows covers the connector form's subject rules (one row
+// switched off with a + after the rules; empty rows not stored), the names
+// added to every certificate as SAN rows with the copy switches, and the
+// section help.
+func TestConnectorFormRows(t *testing.T) {
+	fx := newESTFixture(t)
+	c := client(t, fx.ts)
+	csrf := login(t, fx.ts, c)
+	post := func(path string, v url.Values) string {
+		t.Helper()
+		v.Set("csrf", csrf)
+		r, err := c.PostForm(fx.ts.URL+path, v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return html.UnescapeString(body(t, r))
+	}
+	get := func(path string) string {
+		t.Helper()
+		r, err := c.Get(fx.ts.URL + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b := body(t, r)
+		if r.StatusCode != http.StatusOK {
+			t.Fatalf("%s: %d", path, r.StatusCode)
+		}
+		if m := regexp.MustCompile(`\[[a-z]+\.[a-z_.]+\]`).FindString(b); m != "" {
+			t.Fatalf("%s: untranslated key %s", path, m)
+		}
+		return html.UnescapeString(b)
+	}
+	post("/db/dev/login", url.Values{"password": {"password1"}})
+	ruleOff := regexp.MustCompile(`(?s)<tr class="rule-off">.*?name="c\.rattr\.(\d+)"[^>]*disabled`)
+
+	// A new connector: the CN rule, then one row switched off.
+	b := get("/db/dev/connectors/new/est")
+	if !strings.Contains(b, `name="c.rattr.0" value="CN"`) || ruleOff.FindStringSubmatch(b) == nil ||
+		ruleOff.FindStringSubmatch(b)[1] != "1" || strings.Contains(b, `name="c.rattr.2"`) {
+		t.Error("a new connector does not show the CN rule and one row to add")
+	}
+	for _, id := range []string{"c-general", "c-auth", "c-keys", "c-subject", "c-san", "c-profile"} {
+		if !strings.Contains(b, `data-open-dialog="help-`+id+`"`) || !strings.Contains(b, `id="help-`+id+`"`) {
+			t.Errorf("no help overlay %s", id)
+		}
+	}
+	if form := b[strings.Index(b, `<form method="post" action="/db/dev/connectors/new/est"`):]; strings.Contains(form[:strings.Index(form, "</form>")], `<p class="muted small">`) {
+		t.Error("the connector form still shows help lines")
+	}
+
+	// Without JavaScript the + asks the server for one more row.
+	b = post("/db/dev/connectors/new/est", url.Values{"action": {"addrule"}, "c.rattr.0": {"CN"}, "c.rmode.0": {"required"},
+		"c.rattr.1": {""}, "c.rmode.1": {"optional"}})
+	if m := ruleOff.FindStringSubmatch(b); m == nil || m[1] != "3" || !strings.Contains(b, `name="c.rattr.2" value=""`) {
+		t.Error("addrule does not add a row")
+	}
+
+	// Saved: rows without an attribute are left out; the fixed names and
+	// the copy switches are kept.
+	fx.createConnector(t, url.Values{"c.rattr.1": {""}, "c.rmode.1": {"optional"},
+		"c.rattr.2": {"emailAddress"}, "c.rmode.2": {"optional"},
+		"c.email": {"1"}, "c.emaildom": {"example.com"}, "sancopyemail": {"1"},
+		"san.0.type": {"DNS"}, "san.0.val": {"static.example.net"}, "san.1.type": {"DNS"}, "san.1.val": {""}})
+	id := regexp.MustCompile(`/db/dev/connectors/(\d+)"`).FindStringSubmatch(get("/db/dev/connectors"))
+	if id == nil {
+		t.Fatal("connector not listed")
+	}
+	b = get("/db/dev/connectors/" + id[1] + "/edit")
+	if !strings.Contains(b, `name="c.rattr.0" value="CN"`) || !strings.Contains(b, `name="c.rattr.1" value="emailAddress"`) {
+		t.Error("the stored rules are not shown in order")
+	}
+	if m := ruleOff.FindStringSubmatch(b); m == nil || m[1] != "2" || strings.Contains(b, `name="c.rattr.3"`) {
+		t.Error("the edit form does not end with one row to add")
+	}
+	if !strings.Contains(b, `name="san.0.val" value="static.example.net"`) || strings.Contains(b, `name="san.1.val" value="static`) {
+		t.Error("the names added to every certificate are not shown as rows")
+	}
+	for _, sw := range []string{"sancopycn", "sancopyemail"} {
+		if !regexp.MustCompile(`name="` + sw + `" value="1" checked`).MatchString(b) {
+			t.Errorf("switch %s not kept", sw)
+		}
 	}
 }

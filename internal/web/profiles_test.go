@@ -186,11 +186,11 @@ func TestProfiles(t *testing.T) {
 		t.Error("expert switch lost the form or did not show the fields")
 	}
 
-	// the subject rows: C first on an empty form, every row kept in order,
+	// the subject rows: CN first on an empty form, every row kept in order,
 	// rows without a value dropped, and always one empty row to add another
 	ed = html.UnescapeString(body(t, post("/db/p/new/cert", url.Values{"action": {"expert-off"}})))
-	if !strings.Contains(ed, `name="subj.0.key"`) || !strings.Contains(ed, `<option value="C" selected>`) || strings.Contains(ed, `name="subj.1.key"`) {
-		t.Error("an empty editor does not start with one row for C")
+	if !strings.Contains(ed, `name="subj.0.key"`) || !strings.Contains(ed, `<option value="CN" selected>`) || strings.Contains(ed, `name="subj.1.key"`) {
+		t.Error("an empty editor does not start with one row for CN")
 	}
 	r = post("/db/p/new/cert", url.Values{"action": {"expert-off"}, "subj.0.key": {"C"}, "subj.0.val": {"DE"},
 		"subj.1.key": {"O"}, "subj.1.val": {""}, "subj.2.key": {"OU"}, "subj.2.val": {"Ops"}})

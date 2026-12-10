@@ -259,8 +259,12 @@ the web UI, on the database's **Connectors** tab: a name, a label, the
 issuing CA, a user name and password, the key types a request may use,
 rules for the subject and the alternative names, and the properties of the
 issued certificates (validity and extensions, started from a purpose or a
-template as in the certificate editor). Issued certificates are stored like
-any other, without a private key, and are listed on the connector's page.
+template as in the certificate editor). Besides the names a request may ask
+for, a connector can add fixed names to every certificate and copy the
+subject's common name and e-mail address as names, if the rules for DNS
+names and e-mail addresses allow them. The (i) next to each section of the
+form explains its fields. Issued certificates are stored like any other,
+without a private key, and are listed on the connector's page.
 
 A connector is served at `/.well-known/est/<label>/` on the web UI's
 address, with these operations:

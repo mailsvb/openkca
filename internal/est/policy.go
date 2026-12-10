@@ -90,7 +90,7 @@ func Evaluate(cfg Config, ca *x509.Certificate, csrDER []byte, now time.Time) (D
 			bad("san", "the requested SANs contain names that are not supported")
 		}
 	}
-	sans := evalSANs(cfg.SAN, splitSANs(spec.SubAltName), cnOf(subject), bad)
+	sans := evalSANs(cfg.SAN, splitSANs(spec.SubAltName), attrOf(subject, "CN"), attrOf(subject, "emailAddress"), bad)
 	for _, n := range splitSANs(cfg.Profile.Ext.SubAltName) {
 		if !isCopyToken(n) && !containsSAN(sans, n) {
 			sans = append(sans, n)
@@ -361,18 +361,19 @@ func evalSubject(cfg Config, csr []pki.DNAttr, bad func(field, format string, a 
 	return out
 }
 
-func cnOf(subject []pki.DNAttr) string {
+// attrOf is the first value of a subject attribute, "" without one.
+func attrOf(subject []pki.DNAttr, name string) string {
 	for _, a := range subject {
-		if a.Name == "CN" {
+		if a.Name == name {
 			return a.Value
 		}
 	}
 	return ""
 }
 
-// evalSANs filters the CSR's SANs (one-line syntax) and adds the CN when
-// configured.
-func evalSANs(s SANRules, csr []string, cn string, bad func(field, format string, a ...any)) []string {
+// evalSANs filters the CSR's SANs (one-line syntax) and adds the CN and
+// the e-mail address of the subject when configured.
+func evalSANs(s SANRules, csr []string, cn, email string, bad func(field, format string, a ...any)) []string {
 	var out []string
 	if s.Max > 0 && len(csr) > s.Max {
 		bad("san", "the request has %d SANs, at most %d are allowed", len(csr), s.Max)
@@ -404,6 +405,13 @@ func evalSANs(s SANRules, csr []string, cn string, bad func(field, format string
 	if s.CopyCN && cn != "" {
 		if norm, reason := checkDNS(s, cn); reason == "" && !strings.HasPrefix(norm, "*.") {
 			if n := "DNS:" + norm; !containsSAN(out, n) {
+				out = append(out, n)
+			}
+		}
+	}
+	if s.CopyEmail && email != "" {
+		if norm, reason := checkEmail(s.Email, email); reason == "" {
+			if n := "email:" + norm; !containsSAN(out, n) {
 				out = append(out, n)
 			}
 		}

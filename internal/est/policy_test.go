@@ -380,6 +380,28 @@ func TestEvaluate(t *testing.T) {
 		{name: "CopyCN skips non host names", key: ecP256, subject: cn("Device 1"),
 			cfg:   func(c *Config) { c.SAN.CopyCN = true },
 			check: sansAre("")},
+		{name: "CopyEmail", key: ecP256, subject: []pki.DNAttr{{Name: "CN", Value: "dev1"}, {Name: "emailAddress", Value: "alice@Example.com"}},
+			cfg: func(c *Config) {
+				c.Subject.Rules = append(c.Subject.Rules, DNRule{Attr: "emailAddress", Mode: ModeOptional})
+				c.SAN.Email = EmailRule{Enabled: true, Domains: []string{"example.com"}}
+				c.SAN.CopyEmail = true
+			},
+			check: sansAre("email:alice@example.com")},
+		{name: "CopyEmail skips addresses failing the e-mail rules", key: ecP256,
+			subject: []pki.DNAttr{{Name: "CN", Value: "dev1"}, {Name: "emailAddress", Value: "alice@example.org"}},
+			cfg: func(c *Config) {
+				c.Subject.Rules = append(c.Subject.Rules, DNRule{Attr: "emailAddress", Mode: ModeOptional})
+				c.SAN.Email = EmailRule{Enabled: true, Domains: []string{"example.com"}}
+				c.SAN.CopyEmail = true
+			},
+			check: sansAre("")},
+		{name: "CopyEmail needs e-mail names allowed", key: ecP256,
+			subject: []pki.DNAttr{{Name: "CN", Value: "dev1"}, {Name: "emailAddress", Value: "alice@example.com"}},
+			cfg: func(c *Config) {
+				c.Subject.Rules = append(c.Subject.Rules, DNRule{Attr: "emailAddress", Mode: ModeOptional})
+				c.SAN.CopyEmail = true
+			},
+			check: sansAre("")},
 		{name: "fixed SANs appended", key: ecP256, subject: cn("dev1"), sans: "DNS:a.example.com",
 			cfg:   func(c *Config) { c.Profile.Ext.SubAltName = "DNS:static.example.net, DNS:a.example.com, DNS:copycn" },
 			check: sansAre("DNS:a.example.com, DNS:static.example.net")},
@@ -543,7 +565,7 @@ func TestValidate(t *testing.T) {
 		{"negative max", func(c *Config) { c.SAN.Max = -1 }, "must not be negative"},
 		{"CA profile", func(c *Config) { c.Profile.Ext.CA = 1 }, "CA certificates"},
 		{"cert signing", func(c *Config) { c.Profile.Ext.KeyUse |= kuKeyCertSign }, "signing certificates"},
-		{"copycn in profile", func(c *Config) { c.Profile.Ext.SubAltName = "DNS:copycn" }, "CN copy option"},
+		{"copycn in profile", func(c *Config) { c.Profile.Ext.SubAltName = "DNS:copycn" }, "copy the CN"},
 		{"no validity", func(c *Config) { c.Profile.Validity = tmpl.Validity{} }, "no validity"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

@@ -848,6 +848,36 @@
   });
 })();
 
+// Connector subject rules ([data-rules]): the last row is switched off,
+// with a + in front. The + switches it on and adds a new switched-off row
+// below it (without JavaScript the + asks the server for one more row).
+// Switched-off fields are not sent; rows without an attribute are not
+// stored.
+(function () {
+  "use strict";
+  document.addEventListener("click", function (ev) {
+    var btn = ev.target.closest && ev.target.closest("[data-rules] tr.rule-off .col-add button");
+    if (!btn) { return; }
+    ev.preventDefault();
+    var row = btn.closest("tr");
+    var list = row.parentNode;
+    var n = list.querySelectorAll("tr").length;
+    if (n < 64) {
+      var next = row.cloneNode(true);
+      next.querySelectorAll("input, select").forEach(function (el) {
+        el.name = el.name.replace(/\.\d+$/, "." + n);
+        if (el.tagName === "SELECT") { el.value = "optional"; } else { el.value = ""; }
+      });
+      list.appendChild(next);
+    }
+    row.classList.remove("rule-off");
+    row.classList.add("rule-on");
+    btn.remove();
+    row.querySelectorAll("input, select").forEach(function (el) { el.disabled = false; });
+    row.querySelector("input").focus();
+  });
+})();
+
 // Basic constraints: the path length counts only for a CA, the critical
 // flag only when the extension is defined at all. The path length is empty
 // or a whole number from 0; its arrows count up and down, and down from 0

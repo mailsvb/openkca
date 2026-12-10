@@ -131,6 +131,59 @@ func editorHelp(t func(string, ...any) string, o helpOptions) []helpSection {
 	return out
 }
 
+// connectorHelp lists the info overlays of the connector form's own
+// sections; the certificate properties follow from editorHelp.
+func connectorHelp(t func(string, ...any) string) []helpSection {
+	item := func(label, text string) helpItem {
+		return helpItem{Label: upperFirst(t(label)), Text: t(text)}
+	}
+	section := func(id, title string, items ...helpItem) helpSection {
+		return helpSection{ID: "c-" + id, Title: t(title), Intro: []string{t("connector.info." + id)}, Items: items}
+	}
+	return []helpSection{
+		section("general", "connector.general",
+			item("connector.name", "connector.info.general.name"),
+			item("connector.label", "connector.info.general.label"),
+			item("connector.enabled", "connector.info.general.enabled"),
+			item("connector.col.ca", "connector.info.general.ca")),
+		section("auth", "connector.auth",
+			item("connector.user", "connector.info.auth.user"),
+			item("connector.password", "connector.info.auth.password"),
+			item("connector.reenroll", "connector.info.auth.reenroll")),
+		section("keys", "connector.keys",
+			item("newkey.group.rsa", "connector.info.keys.rsa"),
+			item("newkey.group.ec", "connector.info.keys.ec"),
+			item("newkey.group.edwards", "connector.info.keys.eddsa"),
+			item("newkey.group.mldsa", "connector.info.keys.mldsa"),
+			item("connector.keys.more", "connector.info.keys.more"),
+			item("connector.keys.minhash", "connector.info.keys.minhash")),
+		section("subject", "connector.subject",
+			item("editor.attr", "connector.info.subject.attr"),
+			item("connector.mode.required", "connector.info.subject.required"),
+			item("connector.mode.optional", "connector.info.subject.optional"),
+			item("connector.mode.fixed", "connector.info.subject.fixed"),
+			item("connector.mode.forbidden", "connector.info.subject.forbidden"),
+			item("connector.rule.pattern", "connector.info.subject.pattern"),
+			item("connector.rule.add", "connector.info.subject.add"),
+			item("connector.unlisted", "connector.info.subject.unlisted")),
+		section("san", "connector.san",
+			item("connector.san.dns", "connector.info.san.dns"),
+			item("connector.san.dnspat", "connector.info.san.dnspat"),
+			item("connector.san.wildcards", "connector.info.san.wildcards"),
+			item("connector.san.ip", "connector.info.san.ip"),
+			item("connector.san.email", "connector.info.san.email"),
+			item("connector.san.uri", "connector.info.san.uri"),
+			item("connector.san.max", "connector.info.san.max"),
+			item("connector.san.fixed", "connector.info.san.fixed"),
+			item("editor.sancopycn", "connector.info.san.copycn"),
+			item("editor.sancopyemail", "connector.info.san.copyemail")),
+		section("profile", "connector.profile",
+			item("editor.profiles", "editor.info.start.profiles"),
+			item("editor.templates", "connector.info.profile.templates"),
+			item("editor.apply.ext", "connector.info.profile.apply")),
+	}
+}
+
 // upperFirst capitalises a field label used as a term ("critical").
 func upperFirst(s string) string {
 	r, n := utf8.DecodeRuneInString(s)

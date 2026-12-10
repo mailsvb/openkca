@@ -31,9 +31,6 @@ type connectorRow struct {
 // Subject rule modes in the form.
 var ruleModes = []string{est.ModeRequired, est.ModeOptional, est.ModeFixed, est.ModeForbidden}
 
-// connectorRuleRows is how many empty subject rule rows the form offers.
-const connectorRuleRows = 3
-
 // connectorForm is the state of the connector form.
 type connectorForm struct {
 	ID       int64
@@ -43,7 +40,10 @@ type connectorForm struct {
 	CAID     int64
 	Password string // typed by hand; "" keeps the current one (generates one for a new connector)
 	Cfg      est.Config
-	Rules    []est.DNRule // subject rules plus empty rows
+	Rules    []est.DNRule // subject rules plus Blank empty rows, as the form shows them
+	// Blank is how many empty subject rule rows the form shows switched on
+	// (the + button adds one); they are not stored.
+	Blank int
 }
 
 func (s *Server) connectorPath(r *http.Request, rest string) string {
@@ -255,13 +255,15 @@ func parseConnectorForm(r *http.Request, snap *db.Snapshot, base *connectorForm)
 	k.SLHDSA = pick("c.slhdsa.", slhdsaNames())
 	k.Composite = pick("c.comp.", compositeNames())
 	k.MinCSRHash = g("c.minhash")
-	c.Subject.Rules = nil
-	for i := 0; i < 64; i++ {
+	// Subject rules: rows without an attribute are left out; rows the form
+	// shows switched off are not sent at all.
+	c.Subject.Rules, f.Blank = nil, 0
+	for i := 0; i < maxSubjectRows; i++ {
 		n := strconv.Itoa(i)
 		attr := strings.TrimSpace(g("c.rattr." + n))
 		if attr == "" {
-			if i >= len(base.Cfg.Subject.Rules)+connectorRuleRows {
-				break
+			if _, sent := r.PostForm["c.rattr."+n]; sent {
+				f.Blank++
 			}
 			continue
 		}
@@ -277,10 +279,12 @@ func parseConnectorForm(r *http.Request, snap *db.Snapshot, base *connectorForm)
 	san.IP = est.IPRule{Enabled: on("c.ip"), CIDRs: splitList(g("c.ipcidr"))}
 	san.Email = est.EmailRule{Enabled: on("c.email"), Domains: splitList(g("c.emaildom"))}
 	san.URI = est.URIRule{Enabled: on("c.uri"), Prefixes: splitList(g("c.uripre"))}
-	san.Wildcards, san.CopyCN = on("c.wild"), on("c.copycn")
+	san.Wildcards, san.CopyCN, san.CopyEmail = on("c.wild"), on("sancopycn"), on("sancopyemail")
 	san.Max, _ = strconv.Atoi(g("c.max"))
 	ef := parseEditor(r, "template", snap)
-	ef.Ext.SubAltName = g("san")
+	// The names added to every certificate: the SAN rows alone, the copy
+	// switches are the SAN rules' CopyCN and CopyEmail.
+	ef.Ext.SubAltName = strings.Join(sanRowItems(r), ", ")
 	d := ef.templateData()
 	d.Subject = nil
 	c.Profile = d
@@ -329,10 +333,12 @@ func randomPassword() string {
 func (s *Server) renderConnectorForm(w http.ResponseWriter, r *http.Request, status int, f *connectorForm, snap *db.Snapshot,
 	errKey string, problems []string) {
 	rules := append([]est.DNRule{}, f.Cfg.Subject.Rules...)
-	for range connectorRuleRows {
+	for range f.Blank {
 		rules = append(rules, est.DNRule{Mode: est.ModeOptional})
 	}
 	f.Rules = rules
+	sanRows := newSANRows(f.Cfg.Profile.Ext.SubAltName)
+	sanRows.CopyCN, sanRows.CopyEmail = f.Cfg.SAN.CopyCN, f.Cfg.SAN.CopyEmail
 	var cas []choice
 	for _, c := range store.ConnectorCAs(snap, time.Now()) {
 		cas = append(cas, choice{ID: c.ID, Label: c.Name})
@@ -367,8 +373,9 @@ func (s *Server) renderConnectorForm(w http.ResponseWriter, r *http.Request, sta
 		"Published": s.published(), "BaseURLs": s.store.BaseURLs, "KU": pki.KeyUsageNames, "EKU": pki.EKUNames,
 		"NS": pki.NSCertTypeNames, "NoNetscape": snap.Settings["disable_netscape"] == "yes", "Expert": expert,
 		"Sum": ef.summaries(pr.T, snap), "ExpertUsed": ef.expertUsed(pr.T, snap), "Folds": foldState(r, expert),
-		"Help": editorHelp(pr.T, helpOptions{Kind: "template", Published: s.published(), BaseURLs: s.store.BaseURLs,
-			NoNetscape: snap.Settings["disable_netscape"] == "yes", Connector: true}),
+		"SANRows": sanRows, "NewRule": est.DNRule{Mode: est.ModeOptional},
+		"Help": append(connectorHelp(pr.T), editorHelp(pr.T, helpOptions{Kind: "template", Published: s.published(), BaseURLs: s.store.BaseURLs,
+			NoNetscape: snap.Settings["disable_netscape"] == "yes", Connector: true})...),
 	}})
 }
 
@@ -425,6 +432,12 @@ func (s *Server) connectorSave(w http.ResponseWriter, r *http.Request) {
 	f := parseConnectorForm(r, snap, base)
 	if r.PostFormValue("action") == "summaries" {
 		s.writeJSON(w, http.StatusOK, f.editor(snap).summaries(s.printer(r).T, snap))
+		return
+	}
+	if r.PostFormValue("action") == "addrule" {
+		// the + of the subject rules, sent without JavaScript: one more row
+		f.Blank++
+		s.renderConnectorForm(w, r, http.StatusOK, f, snap, "", nil)
 		return
 	}
 	if r.PostFormValue("action") == "apply" {

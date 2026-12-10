@@ -95,12 +95,15 @@ type SANRules struct {
 	URI   URIRule   `json:"uri"`
 	// Wildcards allows DNS names with a "*" leftmost label.
 	Wildcards bool `json:"wildcards"`
-	// Max limits the SANs taken from the CSR (0: no limit). Copied CNs and
+	// Max limits the SANs taken from the CSR (0: no limit). Copied names and
 	// the profile's fixed SANs do not count.
 	Max int `json:"max"`
 	// CopyCN adds the CN as a DNS name when it is a host name that passes
 	// the DNS rules.
 	CopyCN bool `json:"copy_cn"`
+	// CopyEmail adds the subject's emailAddress as an e-mail name when it
+	// passes the e-mail rules.
+	CopyEmail bool `json:"copy_email"`
 }
 
 // DNSRule allows DNS names. A pattern is a host name (exact match),
@@ -368,7 +371,7 @@ func (c Config) Validate() []string {
 	}
 	for _, n := range splitSANs(e.SubAltName) {
 		if isCopyToken(n) {
-			add("the profile's SAN %q is not supported; use the CN copy option", n)
+			add("the profile's SAN %q is not supported; use the options that copy the CN or the e-mail address", n)
 		}
 	}
 	v := c.Profile.Validity
