@@ -225,10 +225,10 @@ func TestProfiles(t *testing.T) {
 		t.Error("the form opened for a CA does not lead back to the chooser for that CA")
 	}
 
-	// the certificate tree: one icon per row, names aligned
+	// the certificate tree: toggles and dotted guide lines, no dash icons
 	list := get("/db/p/certs")
-	if !strings.Contains(list, `data-toggle-children`) || !strings.Contains(list, `twisty twisty-none`) || strings.Contains(list, `tree d1`) {
-		t.Error("the certificate tree lacks its toggle or dash icons, or still indents")
+	if !strings.Contains(list, `data-toggle-children`) || !strings.Contains(list, `tree-g g-end`) || strings.Contains(list, `twisty-none`) {
+		t.Error("the certificate tree lacks its toggle or guide lines, or still shows dash icons")
 	}
 
 	// a CA's page: menu, overview and tables

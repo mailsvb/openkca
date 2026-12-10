@@ -773,10 +773,34 @@ table.kv th { width: 30%; font-weight: 600; }
 .exp-red { background: var(--red); color: var(--red-fg); }
 .exp-yellow { background: var(--yellow); }
 .exp-none { background: var(--cyan); }
-/* Certificate tree: every name starts at the same place behind an icon of
-   one size: the toggle of a certificate with issued ones, a dash for the
-   others. The toggle drops the button look so the row stays slim. */
+/* Certificate tree: each level is indented by one column of 24px (the 20px
+   toggle and the gap). Dotted lines join an issuer to what it issued: a
+   guide column (.tree-g) per level holds a line passing through (g-pipe),
+   nothing (g-blank), or this row's connector (g-tee, g-end: └). An open
+   toggle draws the line down to its first child (.tree-down). The lines are
+   absolute without a left, so they keep their place in the row while top
+   and bottom reach the edges of the cell. A certificate without issued
+   ones gets an empty box of the toggle's size, so names line up. The
+   toggle drops the button look so the row stays slim. */
+table.list td.col-name { position: relative; }
 .tree { display: inline-flex; align-items: center; gap: 4px; vertical-align: middle; }
+.tree-g { display: block; flex: none; width: 20px; height: 20px; }
+.tree-g::before, .tree-g::after, .tree-down::before {
+  content: none; position: absolute; pointer-events: none;
+  border: 0 dotted var(--muted); opacity: .75;
+}
+.g-pipe::before, .g-tee::before, .g-end::before {
+  content: ""; top: 0; bottom: -1px; margin-left: 9px; border-left-width: 1px;
+}
+.g-end::before { bottom: 50%; }
+.g-tee::after, .g-end::after {
+  content: ""; top: 50%; width: 15px; margin-left: 10px; border-top-width: 1px;
+}
+.tree-g:has(+ .twisty-leaf)::after { width: 27px; }
+.tree-down { display: block; flex: none; width: 0; height: 0; margin-right: -4px; }
+.twisty[aria-expanded="true"] + .tree-down::before {
+  content: ""; top: calc(50% + 8px); bottom: -1px; margin-left: -15px; border-left-width: 1px;
+}
 .twisty {
   display: inline-flex; align-items: center; justify-content: center; flex: none;
   width: 20px; height: 20px; min-height: 0; padding: 0; margin: 0; font-size: 14px;
@@ -785,7 +809,6 @@ table.kv th { width: 30%; font-weight: 600; }
 }
 button.twisty:hover, button.twisty:focus-visible { color: var(--accent); background: var(--line); box-shadow: none; transform: none; }
 button.twisty:active { transform: none; }
-.twisty-none { opacity: .55; }
 .twisty svg { display: block; transition: transform .12s; }
 .twisty[aria-expanded="true"] svg { transform: rotate(90deg); }
 table.list tr[hidden] { display: none; }

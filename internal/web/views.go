@@ -46,7 +46,51 @@ type Row struct {
 	// level) and whether rows are nested under this one.
 	ParentID    int64
 	HasChildren bool
-	Selected    bool // checked, when the delete dialog is shown without JavaScript
+	// Tree marks a row of the certificate tree; Guides holds one class per
+	// indent column for the dotted lines: g-pipe (an ancestor's line passes
+	// through), g-blank, and last g-tee or g-end (this row's connector).
+	Tree     bool
+	Guides   []string
+	Selected bool // checked, when the delete dialog is shown without JavaScript
+}
+
+// treeGuides fills Tree and Guides of rows listed depth-first.
+func treeGuides(rows []Row) {
+	last := make([]bool, len(rows))
+	var more []bool
+	for i := len(rows) - 1; i >= 0; i-- {
+		d := rows[i].Depth
+		for len(more) <= d {
+			more = append(more, false)
+		}
+		last[i] = !more[d]
+		more[d] = true
+		for k := d + 1; k < len(more); k++ {
+			more[k] = false
+		}
+	}
+	var lastAt []bool
+	for i := range rows {
+		d := rows[i].Depth
+		lastAt = append(lastAt[:d], last[i])
+		rows[i].Tree = true
+		rows[i].Guides = nil
+		if d == 0 {
+			continue
+		}
+		for l := 1; l < d; l++ {
+			if lastAt[l] {
+				rows[i].Guides = append(rows[i].Guides, "g-blank")
+			} else {
+				rows[i].Guides = append(rows[i].Guides, "g-pipe")
+			}
+		}
+		if last[i] {
+			rows[i].Guides = append(rows[i].Guides, "g-end")
+		} else {
+			rows[i].Guides = append(rows[i].Guides, "g-tee")
+		}
+	}
 }
 
 // certStatus classifies a certificate like XCA's list colours.
@@ -339,6 +383,9 @@ func (s *Server) listData(w http.ResponseWriter, r *http.Request, tab, dialog st
 		// Issuer cycles would leave certificates unvisited; list them flat.
 		for _, c := range snap.Certs {
 			add(c, 0, 0)
+		}
+		if !plain && q == "" {
+			treeGuides(rows)
 		}
 	case "templates":
 		for _, t := range snap.Templates {
