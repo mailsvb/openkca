@@ -589,6 +589,10 @@ func (s *Server) editorSubmit(w http.ResponseWriter, r *http.Request) {
 	}
 	f := parseEditor(r, kind, snap)
 	switch action := r.PostFormValue("action"); action {
+	case "summaries":
+		// app.js refreshes the folded sections' summaries as the form changes.
+		s.writeJSON(w, http.StatusOK, f.summaries(s.printer(r).T, snap))
+		return
 	case "expert-on", "expert-off":
 		v := map[string]string{"expert": "no"}
 		if action == "expert-on" {

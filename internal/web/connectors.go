@@ -421,6 +421,10 @@ func (s *Server) connectorSave(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	f := parseConnectorForm(r, snap, base)
+	if r.PostFormValue("action") == "summaries" {
+		s.writeJSON(w, http.StatusOK, f.editor(snap).summaries(s.printer(r).T, snap))
+		return
+	}
 	if r.PostFormValue("action") == "apply" {
 		ef := f.editor(snap)
 		sel := r.PostFormValue("template")

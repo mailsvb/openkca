@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"crypto/tls"
+	"encoding/json"
 	"html"
 	"io"
 	"log/slog"
@@ -371,6 +372,31 @@ func TestEditorFlow(t *testing.T) {
 	r, _ := c.Do(req)
 	if b := body(t, r); !strings.Contains(b, "Basic Constraints") || strings.Contains(b, "<html") {
 		t.Fatalf("preview: %s", b)
+	}
+	// The folded sections' summaries follow the form (app.js asks for them).
+	sums := func(extra url.Values) map[string]string {
+		t.Helper()
+		v := url.Values{}
+		for k, x := range ca {
+			v[k] = x
+		}
+		for k, x := range extra {
+			v[k] = x
+		}
+		v.Set("action", "summaries")
+		r := post("/db/ed/new/cert", v)
+		var out map[string]string
+		if err := json.NewDecoder(r.Body).Decode(&out); err != nil || r.StatusCode != http.StatusOK {
+			t.Fatalf("summaries: %d %v", r.StatusCode, err)
+		}
+		r.Body.Close()
+		return out
+	}
+	if s := sums(nil); s["validity"] != "10 years" || !strings.HasPrefix(s["ext"], "CA") || !strings.Contains(s["key"], "P-256") {
+		t.Fatalf("summaries: %v", s)
+	}
+	if s := sums(url.Values{"noexpiry": {"1"}, "ca": {"0"}}); s["validity"] != "No well-defined expiration" || strings.Contains(s["ext"], "CA") {
+		t.Fatalf("summaries after changes: %v", s)
 	}
 	rootID := itemFrom(post("/db/ed/new/cert", ca))
 

@@ -60,7 +60,11 @@ func (f *editorForm) applyProfile(p *profile, snap *db.Snapshot) {
 }
 
 // editorSums are the one-line summaries of the folded editor sections.
-type editorSums struct{ Key, Validity, Ext string }
+type editorSums struct {
+	Key      string `json:"key"`
+	Validity string `json:"validity"`
+	Ext      string `json:"ext"`
+}
 
 func (f *editorForm) summaries(t func(string, ...any) string, snap *db.Snapshot) editorSums {
 	var s editorSums

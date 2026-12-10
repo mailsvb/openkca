@@ -2,7 +2,7 @@
 {{$f := .Data.F}}{{$e := $f.Ext}}{{$sum := .Data.Sum}}{{$open := .Data.Expert}}
 {{if ne $f.Kind "request"}}
 <details class="card fold"{{if $open}} open{{end}}>
-  <summary><h2 class="inline-h">{{T "editor.validity"}}</h2> <span class="foldsum">{{$sum.Validity}}</span></summary>
+  <summary><h2 class="inline-h">{{T "editor.validity"}}</h2> <span class="foldsum" data-sum="validity">{{$sum.Validity}}</span></summary>
   <div class="grid-form">
     {{if eq $f.Kind "cert"}}
     <label for="notbefore">{{T "cert.notbefore"}}</label>
@@ -32,7 +32,7 @@
 {{end}}
 
 <details class="card fold"{{if $open}} open{{end}}>
-  <summary><h2 class="inline-h">{{T "editor.extensions"}}</h2> <span class="foldsum">{{$sum.Ext}}</span></summary>
+  <summary><h2 class="inline-h">{{T "editor.extensions"}}</h2> <span class="foldsum" data-sum="ext">{{$sum.Ext}}</span></summary>
   <div class="grid-form">
     <label for="ca">{{T "editor.bc"}}</label>
     <div class="inline-fields">

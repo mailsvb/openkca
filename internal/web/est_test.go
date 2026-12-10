@@ -146,6 +146,16 @@ func (fx *estFixture) createConnector(t *testing.T, extra url.Values) string {
 	for k, vs := range extra {
 		v[k] = vs
 	}
+	// The folded sections' summaries follow the form without saving it.
+	v.Set("action", "summaries")
+	v.Set("validn", "2")
+	v.Set("validunit", "y")
+	if b := body(t, post("/db/dev/connectors/new/est", v)); !strings.Contains(b, `"validity":"2 years"`) || !strings.Contains(b, "clientAuth") {
+		t.Fatalf("connector summaries: %s", b)
+	}
+	v.Set("action", "save")
+	v.Set("validn", "90")
+	v.Set("validunit", "d")
 	r = post("/db/dev/connectors/new/est", v)
 	b := body(t, r)
 	m := passwordRE.FindStringSubmatch(b)

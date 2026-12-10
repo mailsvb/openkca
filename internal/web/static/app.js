@@ -936,3 +936,40 @@
     document.querySelectorAll("details.dbmenu[open]").forEach(function (m) { m.open = false; });
   });
 })();
+
+// Folded editor sections: the summary next to a section's heading
+// ([data-sum]) follows the form. The server words it (action=summaries
+// answers JSON), so it reads as when the page was rendered.
+(function () {
+  "use strict";
+  var timers = new WeakMap(), seqs = new WeakMap();
+  function refresh(form) {
+    var fd = new FormData(form);
+    fd.set("action", "summaries");
+    var csrf = form.querySelector("input[name=csrf]");
+    var seq = (seqs.get(form) || 0) + 1;
+    seqs.set(form, seq);
+    // Not form.action: the form's buttons are named "action".
+    fetch(form.getAttribute("action") || location.pathname, {
+      method: "POST", credentials: "same-origin", body: new URLSearchParams(fd),
+      headers: csrf ? { "X-CSRF-Token": csrf.value } : {}
+    }).then(function (res) {
+      if (!res.ok) { throw new Error(); }
+      return res.json();
+    }).then(function (sums) {
+      if (seqs.get(form) !== seq) { return; }
+      Object.keys(sums).forEach(function (k) {
+        var el = form.querySelector('[data-sum="' + k + '"]');
+        if (el && typeof sums[k] === "string") { el.textContent = sums[k]; }
+      });
+    }).catch(function () { /* the summary stays as it was */ });
+  }
+  function changed(ev) {
+    var form = ev.target.closest && ev.target.closest("form");
+    if (!form || !form.querySelector("[data-sum]")) { return; }
+    clearTimeout(timers.get(form));
+    timers.set(form, setTimeout(function () { refresh(form); }, 300));
+  }
+  document.addEventListener("input", changed);
+  document.addEventListener("change", changed);
+})();

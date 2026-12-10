@@ -62,7 +62,7 @@
 
 {{if ne $f.Kind "template"}}
 <details class="card fold"{{if $open}} open{{end}}>
-  <summary><h2 class="inline-h">{{T "editor.key"}}</h2> <span class="foldsum">{{$sum.Key}}</span></summary>
+  <summary><h2 class="inline-h">{{T "editor.key"}}</h2> <span class="foldsum" data-sum="key">{{$sum.Key}}</span></summary>
   <fieldset class="keytabs">
     <legend class="sr-only">{{T "editor.keysource"}}</legend>
     {{template "keytabs" (dict "Mode" $f.KeyTab "NoKeys" (not $c.Keys) "NoReqs" (not $c.Requests) "Request" (eq $f.Kind "cert"))}}

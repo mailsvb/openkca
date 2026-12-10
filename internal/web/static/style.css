@@ -1107,7 +1107,7 @@ input.ii-name:disabled { opacity: 1; cursor: default; }
 details.card.fold > summary { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: baseline; color: var(--fg); margin: 0; }
 details.card.fold[open] > summary { margin-bottom: 14px; }
 details.card.fold > summary h2 { margin: 0; min-width: 160px; }
-.foldsum { font-family: var(--mono); font-size: .85rem; color: var(--muted); overflow-wrap: anywhere; }
+.foldsum { font-family: var(--mono); font-size: .8rem; color: var(--muted); overflow-wrap: anywhere; }
 .kugrid { margin-top: 14px; }
 .diff { margin-top: 12px; padding: 10px 12px; border-radius: 6px; background: var(--yellow); }
 .diff ul { margin: 6px 0 10px; padding-left: 20px; }
