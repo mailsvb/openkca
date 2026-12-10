@@ -131,7 +131,7 @@ func (q *quickForm) normalize(snap *db.Snapshot) {
 	if !slices.ContainsFunc(p.Validity, func(v validity) bool { return v.String() == q.Validity }) {
 		q.Validity = p.defaultValidity().String()
 	}
-	if !slices.ContainsFunc(presetKeys(snap.Settings), func(c keyChoice) bool { return c.Value == q.NewKey }) {
+	if !offeredKey(q.NewKey) {
 		q.NewKey = p.newKey(snap.Settings)
 	}
 	ch := choices(snap)
@@ -524,8 +524,9 @@ func (s *Server) renderQuick(w http.ResponseWriter, r *http.Request, status int,
 		vals = append(vals, map[string]string{"Value": v.String(), "Label": validityText(pr.T, v)})
 	}
 	pg := &page{Title: "profile." + q.Profile.ID, Tab: "certs", Error: errKey, Data: map[string]any{
-		"Q": q, "C": choices(snap), "Signers": q.signers(snap), "Validities": vals, "Keys": presetKeys(snap.Settings),
-		"Hosts": q.Profile.has(fieldHosts), "CN": q.Profile.has(fieldCN), "Email": q.Profile.has(fieldEmail),
+		"Q": q, "C": choices(snap), "Signers": q.signers(snap), "Validities": vals,
+		"Picker": newKeyPicker("newkey", q.NewKey, snap.Settings, store.Expert(snap)),
+		"Hosts":  q.Profile.has(fieldHosts), "CN": q.Profile.has(fieldCN), "Email": q.Profile.has(fieldEmail),
 		"Org": q.Profile.has(fieldOrg), "SelfOnly": q.Profile.Issuer == "self", "CAOnly": q.Profile.Issuer == "ca",
 		"Published": s.published(), "Back": chooserBack(r, ds.DBName),
 		"Confirm": confirm, "ConfirmForm": "quick",

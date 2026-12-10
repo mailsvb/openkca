@@ -2,24 +2,26 @@
 <div class="keypick" data-keypick>
   <fieldset class="keyrec">
     <legend>{{T "keypick.recommended"}}</legend>
-    {{range .Recommended}}
+    {{range .Cards}}
     <label class="keycard">
       <input type="radio" name="{{$.Name}}" value="{{.Value}}"{{if eq .Value $.Value}} checked{{end}}>
       <span><strong>{{.Label}}</strong>
         <span class="muted small">{{T .Note}}</span>
-        <span class="muted small">{{T "keypick.works" (T .Works)}}</span></span>
+        {{with .Works}}<span class="muted small">{{T "keypick.works" (T .)}}</span>{{end}}</span>
     </label>
     {{end}}
   </fieldset>
+  {{with .Groups}}
   <div class="keymore">
     <div class="toolbar">
       <span class="keymore-title">{{T "keypick.more"}}</span>
       <label class="keyfilter" hidden>{{T "keypick.filter"}} <input type="search" data-keyfilter placeholder="{{T "keypick.filter.placeholder"}}"></label>
     </div>
-    {{range .Groups}}
+    {{range .}}
     <details class="keyfam"{{if .Open}} open{{end}}>
-      <summary><strong>{{T .Label}}</strong>{{if .Expert}} <span class="badge">{{T "keypick.expert"}}</span>{{end}}{{if .Draft}} <span class="badge badge-draft">{{T "keypick.draft"}}</span>{{end}}
-        <span class="muted small mono">{{.Summary}}</span></summary>
+      <summary><strong>{{T .Label}}</strong>{{if .Draft}} <span class="badge badge-draft">{{T "keypick.draft"}}</span>{{end}}
+        <span class="muted small mono">{{.Summary}}</span>
+        {{with .Note}}<span class="keyfam-note muted small">{{T .}}</span>{{end}}</summary>
       {{if .Draft}}<p class="warn small">{{T "keypick.draft.warn"}}</p>{{end}}
       <div class="keychips">
         {{range .Choices}}<label class="keychip"><input type="radio" name="{{$.Name}}" value="{{.Value}}"{{if eq .Value $.Value}} checked{{end}}> {{.Label}}</label>{{end}}
@@ -27,6 +29,7 @@
     </details>
     {{end}}
   </div>
+  {{end}}
 </div>
 {{end}}
 

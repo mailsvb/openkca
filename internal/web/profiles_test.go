@@ -98,10 +98,15 @@ func TestProfiles(t *testing.T) {
 		strings.Contains(body(t, r), `id="confirm"`) {
 		t.Error("an incomplete form was offered for confirmation")
 	}
-	// a key type the preset does not offer falls back to the default
-	r = post("/db/p/create/tls-server", url.Values{"action": {"review"}, "hosts": {"b.example.org"}, "issuer": {"self"}, "newkey": {"Ed25519"}})
+	// a key type that is not offered falls back to the default; one below
+	// the cards (expert fields) is taken
+	r = post("/db/p/create/tls-server", url.Values{"action": {"review"}, "hosts": {"b.example.org"}, "issuer": {"self"}, "newkey": {"DSA:1024"}})
 	if b := html.UnescapeString(body(t, r)); !strings.Contains(b, "new ECDSA P-384") {
-		t.Error("a key type outside the preset was taken")
+		t.Error("a key type that is not offered was taken")
+	}
+	r = post("/db/p/create/tls-server", url.Values{"action": {"review"}, "hosts": {"b.example.org"}, "issuer": {"self"}, "newkey": {"Ed25519"}})
+	if b := html.UnescapeString(body(t, r)); !strings.Contains(b, "new Ed25519") {
+		t.Error("an offered key type below the cards was not taken")
 	}
 
 	root := created(post("/db/p/create/root-ca", url.Values{"action": {"create"}, "cn": {"P Root"}, "org": {"P GmbH"}, "country": {"de"}}))

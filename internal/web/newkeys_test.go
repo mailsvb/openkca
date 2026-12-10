@@ -44,8 +44,9 @@ func TestNewKeyTypesUI(t *testing.T) {
 	post("/db/pq/login", url.Values{"password": {"password1"}})
 
 	page := get("/db/pq/new/key")
-	if strings.Contains(page, `value="ML-KEM:ML-KEM-1024"`) || !strings.Contains(page, `value="EC:brainpoolP512r1"`) {
-		t.Error("new key page shows expert key types without expert fields, or lacks others")
+	if strings.Contains(page, `value="ML-KEM:ML-KEM-1024"`) || strings.Contains(page, `value="EC:brainpoolP512r1"`) ||
+		!strings.Contains(page, `value="ML-DSA:ML-DSA-65"`) {
+		t.Error("new key page shows more than the three cards without expert fields")
 	}
 	if r := post("/db/pq/expert", url.Values{"expert": {"yes"}, "back": {"/db/pq/new/key"}}); r.Header.Get("Location") != "/db/pq/new/key" {
 		t.Fatalf("expert switch: %d %q", r.StatusCode, r.Header.Get("Location"))

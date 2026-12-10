@@ -851,7 +851,8 @@ table.list td.col-sel, table.list th.col-sel { width: 1%; padding-right: 0; }
 
 /* key picker */
 .keypick { display: grid; gap: 12px; min-width: 0; }
-.keyrec { border: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 8px; }
+.keyrec { border: 0; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; min-width: 0; }
+@media (max-width: 720px) { .keyrec { grid-template-columns: 1fr; } }
 .keyrec legend { padding: 0; margin-bottom: 6px; color: var(--fg); font-weight: 600; }
 .keycard { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; color: var(--fg); cursor: pointer; background: var(--card); }
 .keycard:has(input:checked) { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
@@ -863,6 +864,7 @@ table.list td.col-sel, table.list th.col-sel { width: 1%; padding-right: 0; }
 details.keyfam { border: 1px solid var(--line); border-radius: 8px; padding: 6px 12px; background: var(--card); }
 details.keyfam > summary { cursor: pointer; display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; color: var(--fg); }
 details.keyfam .warn { margin: 8px 0 0; }
+.keyfam-note { flex-basis: 100%; font-weight: 400; }
 .keychips { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 0 4px; }
 .keychip { display: inline-flex; gap: 6px; align-items: center; padding: 4px 10px; border: 1px solid var(--line); border-radius: 6px; color: var(--fg); cursor: pointer; }
 .keychip:has(input:checked) { border-color: var(--accent); }
@@ -931,9 +933,6 @@ fieldset.keytabs > legend { color: var(--fg); font-weight: 600; padding: 0; marg
 @keyframes panel-in { from { opacity: 0; transform: translateY(4px); } }
 .keypanel select { width: 100%; max-width: none; }
 .keypass-row { margin-top: 14px; }
-.presetkeys { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 8px; }
-.presetkeys .keycard { align-items: center; }
-.presetkeys .keycard input { margin-top: 0; }
 @media (max-width: 640px) {
   .keytab { flex-direction: column; gap: 4px; padding: 8px 6px; font-size: .82rem; }
 }

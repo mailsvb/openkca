@@ -39,7 +39,7 @@ func TestSSHKeyPages(t *testing.T) {
 	if b := body(t, r); r.StatusCode != 200 || !strings.Contains(b, `value="Ed25519" checked`) {
 		t.Fatalf("new SSH key page: %d", r.StatusCode)
 	}
-	if r := post("/db/sk/new/sshkey", url.Values{"name": {"x"}, "type": {"RSA:2048"}}); r.StatusCode != http.StatusUnprocessableEntity {
+	if r := post("/db/sk/new/sshkey", url.Values{"name": {"x"}, "type": {"RSA:1024"}}); r.StatusCode != http.StatusUnprocessableEntity {
 		t.Fatalf("type not offered for SSH keys: %d", r.StatusCode)
 	}
 	r = post("/db/sk/new/sshkey", url.Values{"name": {"laptop"}, "type": {"Ed25519"}, "comment": {" me@laptop "}})

@@ -25,26 +25,23 @@ import (
 // pgpKeys are the key types offered for new OpenPGP keys, the usual ones
 // first. Each gets an encryption subkey of the matching kind.
 var pgpKeys = pickerSpec{
-	Recommended: []recommendedKey{
-		{"Ed25519", "Ed25519 / X25519", "newkey.group.edwards", "keypick.note.pgp.ed25519", "keypick.works.pgp.ed25519"},
-		{"RSA:3072", "RSA 3072", "newkey.group.rsa", "keypick.note.pgp.rsa", "keypick.works.rsa3072"},
-		{"EC:P-256", "ECDSA / ECDH P-256", "newkey.group.ec", "keypick.note.pgp.ec", "keypick.works.pgp.ec"},
-	},
-	// Each family lists every variant, so that one a database default
-	// moves off its card is still offered below. Ed448 stays for experts,
-	// so its card keeps Ed25519 even where Ed448 is the default.
-	Groups: []keyGroup{
-		{"newkey.group.edwards", []keyChoice{{"Ed25519", "Ed25519 / X25519"}}},
-		{"newkey.group.ec", []keyChoice{{"EC:P-256", "ECDSA / ECDH P-256"}, {"EC:P-384", "ECDSA / ECDH P-384"}, {"EC:P-521", "ECDSA / ECDH P-521"}}},
-		{"newkey.group.rsa", []keyChoice{{"RSA:3072", "RSA 3072"}, {"RSA:4096", "RSA 4096"}}},
-		{"pgpkey.group.ed448", []keyChoice{{"Ed448", "Ed448 / X448"}}},
-		{"pgpkey.group.brainpool", []keyChoice{{"EC:brainpoolP256r1", "ECDSA / ECDH brainpoolP256r1"},
+	Cards: []string{"newkey.group.edwards", "newkey.group.rsa", "newkey.group.ec"},
+	Families: []pickFamily{
+		{Label: "newkey.group.edwards", Note: "keypick.note.pgp.ed25519", Works: "keypick.works.pgp.ed25519", Fallback: "Ed25519",
+			Choices: []keyChoice{{"Ed25519", "Ed25519 / X25519"}, {"Ed448", "Ed448 / X448"}}},
+		{Label: "newkey.group.rsa", Note: "keypick.note.pgp.rsa", Works: "keyfam.works.rsa", Fallback: "RSA:3072",
+			Choices: []keyChoice{{"RSA:3072", "RSA 3072"}, {"RSA:4096", "RSA 4096"}}},
+		{Label: "newkey.group.ec", Note: "keypick.note.pgp.ec", Works: "keypick.works.pgp.ec", Fallback: "EC:P-256",
+			Choices: []keyChoice{{"EC:P-256", "ECDSA / ECDH P-256"}, {"EC:P-384", "ECDSA / ECDH P-384"}, {"EC:P-521", "ECDSA / ECDH P-521"}}},
+		{Label: "pgpkey.group.brainpool", Note: "keyfam.note.brainpool", Choices: []keyChoice{{"EC:brainpoolP256r1", "ECDSA / ECDH brainpoolP256r1"},
 			{"EC:brainpoolP384r1", "ECDSA / ECDH brainpoolP384r1"}, {"EC:brainpoolP512r1", "ECDSA / ECDH brainpoolP512r1"}}},
-		{"newkey.group.composite", []keyChoice{{"Composite:MLDSA65-Ed25519-SHA512", "ML-DSA-65+Ed25519 / ML-KEM-768+X25519 (v6)"},
-			{"Composite:MLDSA87-Ed448-SHAKE256", "ML-DSA-87+Ed448 / ML-KEM-1024+X448 (v6)"}}},
+		{Label: "newkey.group.composite", Note: "keyfam.note.pgpcomposite", Draft: true,
+			Choices: []keyChoice{{"Composite:MLDSA65-Ed25519-SHA512", "ML-DSA-65+Ed25519 / ML-KEM-768+X25519 (v6)"},
+				{"Composite:MLDSA87-Ed448-SHAKE256", "ML-DSA-87+Ed448 / ML-KEM-1024+X448 (v6)"}}},
 	},
-	Expert: map[string]bool{"pgpkey.group.ed448": true, "pgpkey.group.brainpool": true, "newkey.group.composite": true},
-	Draft:  map[string]bool{"newkey.group.composite": true},
+	// GnuPG 2.2, Thunderbird and OpenPGP.js cannot read Ed448: it stays
+	// below the cards even where it is the database's default.
+	NoCard: map[string]bool{"Ed448": true},
 }
 
 // pgpVersions and pgpExpiries are the choices of the forms, default first.
@@ -138,7 +135,7 @@ func (s *Server) newPGPKeyPage(w http.ResponseWriter, r *http.Request) {
 	}
 	expert := store.Expert(snap)
 	s.render(w, r, http.StatusOK, "newpgpkey", &page{Title: "newpgpkey.title", Tab: "keys", Data: map[string]any{
-		"Picker": newPicker(pgpKeys, "type", pgpKeys.preselected(snap.Settings), dbSession(r).DBName, snap.Settings, expert),
+		"Picker": newPicker(pgpKeys, "type", pgpKeys.preselected(snap.Settings), snap.Settings, expert),
 		"Expert": expert, "Versions": pgpVersions, "Version": pgpVersions[0],
 		"Expiries": pgpExpiries, "Expiry": pgpExpiries[0], "Subkey": true}})
 }
@@ -153,7 +150,7 @@ func (s *Server) newPGPKey(w http.ResponseWriter, r *http.Request) {
 	if snap, err := ds.Handle.Snapshot(r.Context()); err == nil {
 		expert, settings = store.Expert(snap), snap.Settings
 	}
-	data := map[string]any{"Picker": newPicker(pgpKeys, "type", typ, ds.DBName, settings, expert), "Expert": expert, "Versions": pgpVersions, "Version": r.PostFormValue("version"),
+	data := map[string]any{"Picker": newPicker(pgpKeys, "type", typ, settings, expert), "Expert": expert, "Versions": pgpVersions, "Version": r.PostFormValue("version"),
 		"Expiries": pgpExpiries, "Expiry": r.PostFormValue("expiry"), "Name": name, "UIDs": strings.Join(uids, "\n"), "Subkey": subkey}
 	spec, err := parseKeyChoice(typ)
 	if err != nil || !pgpKeys.offers(typ) || !ok {

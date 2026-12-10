@@ -81,42 +81,85 @@ func TestExpertSwitch(t *testing.T) {
 	}
 }
 
+// inOrder reports whether page holds every string, in this order.
+func inOrder(page string, want ...string) bool {
+	at := 0
+	for _, w := range want {
+		i := strings.Index(page[at:], w)
+		if i < 0 {
+			return false
+		}
+		at += i + len(w)
+	}
+	return true
+}
+
 func TestKeyDefaults(t *testing.T) {
 	post, get := uiClient(t, "kd")
-	// Built-in defaults: ECDSA P-384 and Ed448 on the cards, P-384 chosen.
-	p := get("/db/kd/new/key")
-	if !strings.Contains(p, `value="EC:P-384" checked`) || !strings.Contains(p, "<strong>ECDSA P-384</strong>") ||
-		!strings.Contains(p, "<strong>Ed448</strong>") || !strings.Contains(p, `value="EC:P-256">`) {
-		t.Fatal("new key page does not follow the built-in defaults")
+	// Built-in defaults, without expert fields: three cards and nothing else,
+	// on every page that makes a certificate key.
+	for _, path := range []string{"/db/kd/new/key", "/db/kd/new/cert", "/db/kd/create/tls-server"} {
+		p := get(path)
+		if !inOrder(p, "<strong>ECDSA P-384</strong>", "<strong>RSA 3072</strong>", "<strong>ML-DSA-65</strong>") ||
+			!strings.Contains(p, `value="EC:P-384" checked`) || strings.Contains(p, `class="keyfam"`) ||
+			!strings.Contains(p, "Post-quantum signatures (FIPS 204)") {
+			t.Errorf("%s: not the three default cards only", path)
+		}
 	}
-	for k, v := range map[string]string{"default_key_ec": "EC:P-521", "default_key_eddsa": "Ed25519", "default_key_rsa": "RSA:4096"} {
+	if p := get("/db/kd/create/smime"); !strings.Contains(p, `value="RSA:3072" checked`) {
+		t.Error("S/MIME preset does not preselect its RSA default")
+	}
+	for k, v := range map[string]string{"default_key_ec": "EC:P-521", "default_key_rsa": "RSA:4096", "default_key_mldsa": "ML-DSA:ML-DSA-87",
+		"default_key_eddsa": "Ed448"} {
 		if r := post("/db/kd/options/"+k, url.Values{"value": {v}}); strings.Contains(r.Header.Get("Location"), "reauth") {
 			t.Fatalf("option %s needs confirmation: %s", k, r.Header.Get("Location"))
 		}
 	}
-	p = get("/db/kd/new/key")
-	if !strings.Contains(p, `value="EC:P-521" checked`) || !strings.Contains(p, "<strong>RSA 4096</strong>") ||
-		!strings.Contains(p, "<strong>Ed25519</strong>") || !strings.Contains(p, "not Chrome for TLS") {
+	p := get("/db/kd/new/key")
+	if !inOrder(p, "<strong>ECDSA P-521</strong>", "not Chrome for TLS", "<strong>RSA 4096</strong>", "<strong>ML-DSA-87</strong>") ||
+		!strings.Contains(p, `value="EC:P-521" checked`) {
 		t.Fatal("new key page does not follow the database defaults")
 	}
 	if p := get("/db/kd/new/cert"); !strings.Contains(p, `name="newkey" value="EC:P-521" checked`) {
 		t.Fatal("editor does not preselect the default")
 	}
+	if p := get("/db/kd/new/keytype"); !strings.Contains(p, "ECDSA P-521 · RSA 4096 · ML-DSA-87") ||
+		!strings.Contains(p, "Ed25519 · ECDSA P-521 · RSA 4096") || !strings.Contains(p, "Ed25519 / X25519 · RSA 4096 · ECDSA / ECDH P-521") {
+		t.Fatal("key type page summaries do not follow the defaults")
+	}
+	// SSH: EdDSA, ECDSA, RSA; Ed448 has no SSH form, so Ed25519 stays.
 	ssh := get("/db/kd/new/sshkey")
-	if !strings.Contains(ssh, `value="Ed25519" checked`) || !strings.Contains(ssh, "<strong>ECDSA P-521</strong>") ||
-		!strings.Contains(ssh, `value="EC:P-256">`) {
-		t.Fatal("SSH key page does not follow the defaults")
+	if !inOrder(ssh, "<strong>Ed25519</strong>", "<strong>ECDSA P-521</strong>", "<strong>RSA 4096</strong>") ||
+		!strings.Contains(ssh, `value="Ed25519" checked`) || strings.Contains(ssh, `value="RSA:2048"`) {
+		t.Fatal("SSH key page: wrong cards")
 	}
-	if p := get("/db/kd/new/keytype"); !strings.Contains(p, "ECDSA P-521 · Ed25519 · RSA 4096") {
-		t.Fatal("key type page summary does not follow the defaults")
+	// OpenPGP: EdDSA, RSA, ECDSA; Ed448 stays below the cards.
+	pgp := get("/db/kd/new/pgpkey")
+	if !inOrder(pgp, "<strong>Ed25519 / X25519</strong>", "<strong>RSA 4096</strong>", "<strong>ECDSA / ECDH P-521</strong>") ||
+		strings.Contains(pgp, `value="Ed448"`) || strings.Contains(pgp, "brainpool") {
+		t.Fatal("OpenPGP key page: wrong cards")
 	}
-	// Ed448 has no SSH form and is for experts in OpenPGP: those cards keep Ed25519.
-	post("/db/kd/options/default_key_eddsa", url.Values{"value": {"Ed448"}})
-	if p := get("/db/kd/new/sshkey"); !strings.Contains(p, `value="Ed25519" checked`) {
-		t.Fatal("SSH card took Ed448")
+	// With expert fields every family follows, without the card variants.
+	post("/db/kd/expert", url.Values{"expert": {"yes"}, "back": {"/db/kd/new/key"}})
+	p = get("/db/kd/new/key")
+	for _, want := range []string{`value="EC:P-256"`, `value="RSA:3072"`, `value="ML-DSA:ML-DSA-65"`, `value="Ed448"`, `value="X25519"`,
+		`value="ML-KEM:ML-KEM-1024"`, `value="SLH-DSA:SLH-DSA-SHA2-128s"`, "Hash-based post-quantum signatures"} {
+		if !strings.Contains(p, want) {
+			t.Errorf("expert key page lacks %s", want)
+		}
 	}
-	if p := get("/db/kd/new/pgpkey"); !strings.Contains(p, `value="Ed25519" checked`) || !strings.Contains(p, "<strong>ECDSA / ECDH P-521</strong>") {
-		t.Fatal("OpenPGP cards do not follow the defaults")
+	if strings.Count(p, `value="EC:P-521"`) != 1 {
+		t.Error("the card's variant is offered twice")
+	}
+	if ssh := get("/db/kd/new/sshkey"); !strings.Contains(ssh, `value="RSA:2048"`) || !strings.Contains(ssh, `value="EC:P-256"`) {
+		t.Error("expert SSH page lacks the other variants")
+	}
+	if pgp := get("/db/kd/new/pgpkey"); !strings.Contains(pgp, `value="Ed448"`) || !strings.Contains(pgp, `value="EC:brainpoolP384r1"`) ||
+		!strings.Contains(pgp, `value="Composite:MLDSA65-Ed25519-SHA512"`) {
+		t.Error("expert OpenPGP page lacks the other variants")
+	}
+	if p := get("/db/kd/create/tls-server"); !strings.Contains(p, `value="Ed25519"`) {
+		t.Error("expert preset lacks the other families")
 	}
 	if r := post("/db/kd/new/key", url.Values{"name": {"k"}, "type": {"EC:P-521"}}); idFrom(t, r) == "" {
 		t.Fatal("no key")

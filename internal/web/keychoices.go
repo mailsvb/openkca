@@ -104,29 +104,8 @@ func defaultKey(settings map[string]string, group string) string {
 	return ""
 }
 
-// presetFamilies are the key families the certificate presets offer, one
-// variant each (the database's default).
-var presetFamilies = []string{"newkey.group.rsa", "newkey.group.ec", "newkey.group.mldsa"}
-
-// presetKeys are the new-key choices of the presets.
-func presetKeys(settings map[string]string) []keyChoice {
-	var out []keyChoice
-	for _, g := range presetFamilies {
-		v := defaultKey(settings, g)
-		out = append(out, keyChoice{v, keyLabel(v)})
-	}
-	return out
-}
-
-// offeredKey reports whether a value is one of keyGroups.
-func offeredKey(v string) bool {
-	for _, g := range keyGroups {
-		if slices.ContainsFunc(g.Choices, func(c keyChoice) bool { return c.Value == v }) {
-			return true
-		}
-	}
-	return false
-}
+// offeredKey reports whether a value is one of the certificate key types.
+func offeredKey(v string) bool { return certKeys.offers(v) }
 
 // parseKeyChoice reads a key choice ("RSA:2048", "EC:P-256", "Ed25519",
 // "ML-DSA:ML-DSA-65", "Composite:MLDSA65-Ed25519-SHA512", ...).
@@ -153,167 +132,180 @@ func parseKeyChoice(s string) (*pki.KeySpec, error) {
 	return nil, fmt.Errorf("unknown key type %q", s)
 }
 
-// recommendedKey is one of the key types the picker offers first: a key
-// family, shown with the database's default variant of it (see
-// pickerSpec.withDefaults).
-type recommendedKey struct {
-	Value, Label string
-	Group        string // the family, a keyGroups label
-	Note, Works  string // message keys: about the family, and what reads the variant
+// pickFamily is a family of key types as a picker offers it: shown as a
+// card with one variant (the database's default) or, with expert fields,
+// folded with all its variants below the cards.
+type pickFamily struct {
+	Label    string // message key, a keyGroups label or the format's own
+	Note     string // message key: what the family is
+	Works    string // message key: what reads it, for variants without their own
+	Fallback string // the card's variant when the database's default is not offered
+	Choices  []keyChoice
+	Draft    bool // encoding from an Internet-Draft, may change
 }
 
-// recommendedKeys are the families offered first for certificate keys.
-var recommendedKeys = []recommendedKey{
-	{"EC:P-256", "ECDSA P-256", "newkey.group.ec", "keypick.note.ec", "keypick.works.p256"},
-	{"Ed25519", "Ed25519", "newkey.group.edwards", "keypick.note.edwards", "keypick.works.ed25519"},
-	{"RSA:3072", "RSA 3072", "newkey.group.rsa", "keypick.note.rsa", "keypick.works.rsa3072"},
-}
-
-// certWorks says what reads each certificate key variant a recommended
-// family can show; a variant not listed keeps its family's own text.
-var certWorks = map[string]string{
-	"EC:P-256": "keypick.works.p256", "EC:P-384": "keypick.works.p256", "EC:P-521": "keypick.works.p521",
-	"EC:brainpoolP256r1": "keypick.works.brainpool", "EC:brainpoolP384r1": "keypick.works.brainpool",
-	"EC:brainpoolP512r1": "keypick.works.brainpool", "EC:secp256k1": "keypick.works.secp256k1",
-	"Ed25519": "keypick.works.ed25519", "Ed448": "keypick.works.ed448",
-}
-
-// pickerGroup is a folded family of further key types.
-type pickerGroup struct {
-	Label   string // message key
-	Expert  bool   // shown with expert fields only
-	Draft   bool   // encoding from an Internet-Draft, may change
-	Open    bool   // holds the selected type
-	Summary string
-	Choices []keyChoice
-}
-
-// keyPicker is the data of the "keypicker" template: the recommended key
-// types, then the other families. Families for experts (post-quantum,
-// RSA-PSS, key agreement only) are left out unless expert fields are on
-// or they hold the selected type.
-type keyPicker struct {
-	Name, Value string // form field and selected value
-	DB          string // database name, for the options link
-	Expert      bool
-	Recommended []recommendedKey
-	Groups      []pickerGroup
-}
-
-var expertGroups = map[string]bool{"newkey.group.rsapss": true, "newkey.group.mldsa": true, "newkey.group.slhdsa": true,
-	"newkey.group.composite": true, "newkey.group.ecdh": true, "newkey.group.mlkem": true, "newkey.group.compositekem": true}
-
-var draftGroups = map[string]bool{"newkey.group.composite": true, "newkey.group.compositekem": true}
-
-// pickerSpec is what a key picker offers: the recommended key types first,
-// then families of further types; Expert and Draft mark families by label.
+// pickerSpec is what a key picker offers for one kind of key: three
+// families as cards, every family below them with expert fields.
 type pickerSpec struct {
-	Recommended   []recommendedKey
-	Groups        []keyGroup
-	Expert, Draft map[string]bool
-	Works         map[string]string // "works with" text of variants a recommended family can show
+	Cards    []string          // family labels shown as cards, in order
+	Families []pickFamily      // every family, in the order listed for experts
+	NoCard   map[string]bool   // variants never shown on a card
+	Works    map[string]string // "works with" text of single variants
+}
+
+// certFamily is a keyGroups family with its description keys
+// (keyfam.note.<short>, keyfam.works.<short>).
+func certFamily(short, fallback string, draft bool) pickFamily {
+	label := "newkey.group." + short
+	return pickFamily{Label: label, Note: "keyfam.note." + short, Works: "keyfam.works." + short,
+		Fallback: fallback, Choices: groupChoices(label), Draft: draft}
 }
 
 // certKeys are the key types for certificates and requests.
-var certKeys = pickerSpec{recommendedKeys, keyGroups, expertGroups, draftGroups, certWorks}
+var certKeys = pickerSpec{
+	Cards: []string{"newkey.group.ec", "newkey.group.rsa", "newkey.group.mldsa"},
+	Families: []pickFamily{
+		certFamily("ec", "EC:P-384", false),
+		certFamily("rsa", "RSA:3072", false),
+		certFamily("mldsa", "ML-DSA:ML-DSA-65", false),
+		certFamily("edwards", "Ed25519", false),
+		certFamily("rsapss", "RSA-PSS:3072", false),
+		certFamily("slhdsa", "SLH-DSA:SLH-DSA-SHA2-256s", false),
+		certFamily("composite", "Composite:MLDSA65-ECDSA-P384-SHA512", true),
+		certFamily("ecdh", "X25519", false),
+		certFamily("mlkem", "ML-KEM:ML-KEM-768", false),
+		certFamily("compositekem", "CompositeKEM:MLKEM768-ECDH-P384-SHA3-256", true),
+	},
+	Works: map[string]string{
+		"EC:P-521": "keypick.works.p521", "EC:brainpoolP256r1": "keypick.works.brainpool",
+		"EC:brainpoolP384r1": "keypick.works.brainpool", "EC:brainpoolP512r1": "keypick.works.brainpool",
+		"EC:secp256k1": "keypick.works.secp256k1", "Ed448": "keypick.works.ed448",
+	},
+}
+
+// family finds a family of the spec by label.
+func (ps pickerSpec) family(label string) *pickFamily {
+	for i := range ps.Families {
+		if ps.Families[i].Label == label {
+			return &ps.Families[i]
+		}
+	}
+	return nil
+}
 
 // offers reports whether v is one of the spec's key types.
 func (ps pickerSpec) offers(v string) bool {
-	if slices.ContainsFunc(ps.Recommended, func(r recommendedKey) bool { return r.Value == v }) {
-		return true
-	}
-	for _, g := range ps.Groups {
-		if slices.ContainsFunc(g.Choices, func(c keyChoice) bool { return c.Value == v }) {
+	for _, f := range ps.Families {
+		if slices.ContainsFunc(f.Choices, func(c keyChoice) bool { return c.Value == v }) {
 			return true
 		}
 	}
 	return false
 }
 
-// choice finds a key type among the spec's families: its label and
-// whether its family is for experts.
-func (ps pickerSpec) choice(v string) (label string, expert, ok bool) {
-	for _, g := range ps.Groups {
-		for _, c := range g.Choices {
-			if c.Value == v {
-				return c.Label, ps.Expert[g.Label], true
-			}
-		}
-	}
-	return "", false, false
+// keyCard is a family shown as a card, with the variant it offers.
+type keyCard struct {
+	Value, Label string
+	Note, Works  string // message keys
 }
 
-// withDefaults shows each recommended family with the database's default
-// variant of it (options default_key_*), where the spec offers that
-// variant outside the families for experts; otherwise the card keeps its
-// own variant (OpenSSH has no Ed448, for one).
-func (ps pickerSpec) withDefaults(settings map[string]string) pickerSpec {
-	out := ps
-	out.Recommended = slices.Clone(ps.Recommended)
-	for i, k := range out.Recommended {
-		if k.Group == "" {
+// cards are the spec's card families, each with the database's default
+// variant (options default_key_*) where the family offers it and it may
+// be shown on a card, else the family's fallback.
+func (ps pickerSpec) cards(settings map[string]string) []keyCard {
+	var out []keyCard
+	for _, label := range ps.Cards {
+		f := ps.family(label)
+		if f == nil {
 			continue
 		}
-		v := defaultKey(settings, k.Group)
-		if v == "" || v == k.Value {
-			continue
+		v := defaultKey(settings, label)
+		i := slices.IndexFunc(f.Choices, func(c keyChoice) bool { return c.Value == v })
+		if i < 0 || ps.NoCard[v] {
+			i = slices.IndexFunc(f.Choices, func(c keyChoice) bool { return c.Value == f.Fallback })
 		}
-		label, expert, ok := ps.choice(v)
-		if !ok || expert {
-			continue
+		if i < 0 {
+			i = 0
 		}
-		out.Recommended[i].Value, out.Recommended[i].Label = v, label
-		if w, ok := ps.Works[v]; ok {
-			out.Recommended[i].Works = w
+		c := f.Choices[i]
+		k := keyCard{Value: c.Value, Label: c.Label, Note: f.Note, Works: f.Works}
+		if w, ok := ps.Works[c.Value]; ok {
+			k.Works = w
 		}
+		out = append(out, k)
 	}
 	return out
 }
 
 // preselected is the key type a new key form starts with: the first
-// recommended family's default variant.
+// card's variant.
 func (ps pickerSpec) preselected(settings map[string]string) string {
-	return ps.withDefaults(settings).Recommended[0].Value
+	return ps.cards(settings)[0].Value
 }
 
-// summary lists the recommended families as the database shows them
-// ("ECDSA P-384 · Ed448 · RSA 3072").
+// summary lists the cards as the database shows them ("ECDSA P-384 ·
+// RSA 3072 · ML-DSA-65").
 func (ps pickerSpec) summary(settings map[string]string) string {
 	var labels []string
-	for _, k := range ps.withDefaults(settings).Recommended {
+	for _, k := range ps.cards(settings) {
 		labels = append(labels, k.Label)
 	}
 	return strings.Join(labels, " · ")
 }
 
-func newKeyPicker(name, value, db string, settings map[string]string, expert bool) keyPicker {
-	return newPicker(certKeys, name, value, db, settings, expert)
+// presetKeys are the new-key choices of the certificate presets: the
+// cards of certificate keys.
+func presetKeys(settings map[string]string) []keyChoice {
+	var out []keyChoice
+	for _, k := range certKeys.cards(settings) {
+		out = append(out, keyChoice{k.Value, k.Label})
+	}
+	return out
 }
 
-// newPicker builds the picker of a spec, its recommended families showing
-// the database's defaults. Families for experts are left out unless expert
-// fields are on or they hold the selected type.
-func newPicker(ps pickerSpec, name, value, db string, settings map[string]string, expert bool) keyPicker {
-	ps = ps.withDefaults(settings)
-	kp := keyPicker{Name: name, Value: value, DB: db, Expert: expert, Recommended: ps.Recommended}
-	recommended := func(v string) bool {
-		return slices.ContainsFunc(ps.Recommended, func(r recommendedKey) bool { return r.Value == v })
+// pickerGroup is a folded family below the cards.
+type pickerGroup struct {
+	Label   string // message key
+	Note    string // message key
+	Draft   bool   // encoding from an Internet-Draft, may change
+	Open    bool   // holds the selected type
+	Summary string
+	Choices []keyChoice
+}
+
+// keyPicker is the data of the "keypicker" template: three families as
+// cards, then, with expert fields, every family with all its variants.
+type keyPicker struct {
+	Name, Value string // form field and selected value
+	Cards       []keyCard
+	Groups      []pickerGroup
+}
+
+func newKeyPicker(name, value string, settings map[string]string, expert bool) keyPicker {
+	return newPicker(certKeys, name, value, settings, expert)
+}
+
+// newPicker builds the picker of a spec. Without expert fields only the
+// cards are shown, and the family of a selected type that is not on a
+// card, so that it is not lost; with them every family follows, without
+// the variants already on a card.
+func newPicker(ps pickerSpec, name, value string, settings map[string]string, expert bool) keyPicker {
+	kp := keyPicker{Name: name, Value: value, Cards: ps.cards(settings)}
+	onCard := func(v string) bool {
+		return slices.ContainsFunc(kp.Cards, func(k keyCard) bool { return k.Value == v })
 	}
-	for _, g := range ps.Groups {
-		pg := pickerGroup{Label: g.Label, Expert: ps.Expert[g.Label], Draft: ps.Draft[g.Label]}
+	for _, f := range ps.Families {
+		pg := pickerGroup{Label: f.Label, Note: f.Note, Draft: f.Draft}
 		var labels []string
-		for _, c := range g.Choices {
-			if recommended(c.Value) {
+		for _, c := range f.Choices {
+			if onCard(c.Value) {
 				continue
 			}
 			pg.Choices = append(pg.Choices, c)
 			labels = append(labels, c.Label)
 			pg.Open = pg.Open || c.Value == value
 		}
-		if len(pg.Choices) == 0 {
-			continue
-		}
-		if pg.Expert && !expert && !pg.Open {
+		if len(pg.Choices) == 0 || (!expert && !pg.Open) {
 			continue
 		}
 		labels = trimCommonWord(labels)

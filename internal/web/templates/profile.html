@@ -60,12 +60,7 @@
     <legend>{{T "profile.key"}}</legend>
     {{template "keytabs" (dict "Mode" $q.KeyMode "NoKeys" $nokeys "NoReqs" $noreqs "Request" (not .Data.SelfOnly))}}
     <div class="keypanel" data-for="new">
-      <div class="presetkeys" role="radiogroup" aria-label="{{T "profile.keytype"}}">
-        {{range .Data.Keys}}
-        <label class="keycard"><input type="radio" name="newkey" value="{{.Value}}"{{if eq .Value $q.NewKey}} checked{{end}}>
-          <span><strong>{{.Label}}</strong></span></label>
-        {{end}}
-      </div>
+      {{template "keypicker" .Data.Picker}}
     </div>
     <div class="keypanel" data-for="existing">
       <select name="keyid" aria-label="{{T "editor.existingkey"}}"{{if $nokeys}} disabled{{end}}>

@@ -20,17 +20,14 @@ import (
 // sshKeys are the key types offered for new SSH keys: the key types
 // OpenSSH and PuTTY both use, the usual ones first.
 var sshKeys = pickerSpec{
-	Recommended: []recommendedKey{
-		{"Ed25519", "Ed25519", "newkey.group.edwards", "keypick.note.ssh.ed25519", "keypick.works.ssh.ed25519"},
-		{"EC:P-256", "ECDSA P-256", "newkey.group.ec", "keypick.note.ssh.ec", "keypick.works.ssh.ec"},
-		{"RSA:3072", "RSA 3072", "newkey.group.rsa", "keypick.note.ssh.rsa", "keypick.works.rsa3072"},
-	},
-	// Each family lists every variant, so that one a database default
-	// moves off its card is still offered below.
-	Groups: []keyGroup{
-		{"newkey.group.edwards", []keyChoice{{"Ed25519", "Ed25519"}}},
-		{"newkey.group.ec", []keyChoice{{"EC:P-256", "ECDSA P-256"}, {"EC:P-384", "ECDSA P-384"}, {"EC:P-521", "ECDSA P-521"}}},
-		{"newkey.group.rsa", []keyChoice{{"RSA:3072", "RSA 3072"}, {"RSA:4096", "RSA 4096"}}},
+	Cards: []string{"newkey.group.edwards", "newkey.group.ec", "newkey.group.rsa"},
+	Families: []pickFamily{
+		{Label: "newkey.group.edwards", Note: "keypick.note.ssh.ed25519", Works: "keypick.works.ssh.ed25519", Fallback: "Ed25519",
+			Choices: []keyChoice{{"Ed25519", "Ed25519"}}},
+		{Label: "newkey.group.ec", Note: "keypick.note.ssh.ec", Works: "keypick.works.ssh.ec", Fallback: "EC:P-256",
+			Choices: []keyChoice{{"EC:P-256", "ECDSA P-256"}, {"EC:P-384", "ECDSA P-384"}, {"EC:P-521", "ECDSA P-521"}}},
+		{Label: "newkey.group.rsa", Note: "keypick.note.ssh.rsa", Works: "keyfam.works.rsa", Fallback: "RSA:3072",
+			Choices: []keyChoice{{"RSA:2048", "RSA 2048"}, {"RSA:3072", "RSA 3072"}, {"RSA:4096", "RSA 4096"}}},
 	},
 }
 
@@ -45,7 +42,7 @@ func (s *Server) newSSHKeyPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.render(w, r, http.StatusOK, "newsshkey", &page{Title: "newsshkey.title", Tab: "keys",
-		Data: map[string]any{"Picker": newPicker(sshKeys, "type", sshKeys.preselected(snap.Settings), ds.DBName, snap.Settings, false)}})
+		Data: map[string]any{"Picker": newPicker(sshKeys, "type", sshKeys.preselected(snap.Settings), snap.Settings, store.Expert(snap))}})
 }
 
 func (s *Server) newSSHKey(w http.ResponseWriter, r *http.Request) {
@@ -53,11 +50,11 @@ func (s *Server) newSSHKey(w http.ResponseWriter, r *http.Request) {
 	name := strings.TrimSpace(r.PostFormValue("name"))
 	comment := codec.SSHComment(r.PostFormValue("comment"))
 	typ := r.PostFormValue("type")
-	var settings map[string]string
+	expert, settings := false, map[string]string(nil)
 	if snap, err := ds.Handle.Snapshot(r.Context()); err == nil {
-		settings = snap.Settings
+		expert, settings = store.Expert(snap), snap.Settings
 	}
-	data := map[string]any{"Picker": newPicker(sshKeys, "type", typ, ds.DBName, settings, false), "Name": name, "Comment": comment}
+	data := map[string]any{"Picker": newPicker(sshKeys, "type", typ, settings, expert), "Name": name, "Comment": comment}
 	spec, err := parseKeyChoice(typ)
 	if err != nil || !sshKeys.offers(typ) || name == "" {
 		s.render(w, r, http.StatusUnprocessableEntity, "newsshkey", &page{Title: "newsshkey.title", Tab: "keys",

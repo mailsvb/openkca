@@ -547,7 +547,7 @@ func (s *Server) renderEditor(w http.ResponseWriter, r *http.Request, status int
 		"Confirm": f.confirm, "ConfirmForm": "editor",
 		"KU": pki.KeyUsageNames, "EKU": pki.EKUNames, "NS": pki.NSCertTypeNames,
 		"NoNetscape": snap.Settings["disable_netscape"] == "yes", "ErrArgs": errArgs, "Templates": templates,
-		"Profiles": profileIDs, "Expert": expert, "Picker": newKeyPicker("newkey", f.NewKey, dbSession(r).DBName, snap.Settings, expert),
+		"Profiles": profileIDs, "Expert": expert, "Picker": newKeyPicker("newkey", f.NewKey, snap.Settings, expert),
 		"Sum": f.summaries(pr.T, snap), "Diff": f.profileDiff(pr.T, snap), "ExpertUsed": f.expertUsed(pr.T, snap),
 	}}
 	if len(errArgs) > 0 {
@@ -739,7 +739,7 @@ func (s *Server) newKeyPage(w http.ResponseWriter, r *http.Request) {
 		typ = t
 	}
 	s.render(w, r, http.StatusOK, "newkey", &page{Title: "newkey.title", Tab: "keys",
-		Data: map[string]any{"Picker": newKeyPicker("type", typ, ds.DBName, snap.Settings, store.Expert(snap))}})
+		Data: map[string]any{"Picker": newKeyPicker("type", typ, snap.Settings, store.Expert(snap))}})
 }
 
 func (s *Server) newKey(w http.ResponseWriter, r *http.Request) {
@@ -751,7 +751,7 @@ func (s *Server) newKey(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
-	data := map[string]any{"Picker": newKeyPicker("type", typ, ds.DBName, snap.Settings, store.Expert(snap)), "Name": name}
+	data := map[string]any{"Picker": newKeyPicker("type", typ, snap.Settings, store.Expert(snap)), "Name": name}
 	spec, err := parseKeyChoice(typ)
 	if err != nil || !offeredKey(typ) || name == "" {
 		s.render(w, r, http.StatusUnprocessableEntity, "newkey", &page{Title: "newkey.title", Tab: "keys",
