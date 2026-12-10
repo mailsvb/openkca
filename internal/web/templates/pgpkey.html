@@ -81,7 +81,7 @@
     <form method="post" action="/db/{{$db}}/item/{{$id}}/pgp/remove" class="stack">
       <input type="hidden" name="csrf" value="{{$csrf}}">
       <p class="muted">{{T "pgpkey.remove.warn"}}</p>
-      <label><input type="checkbox" name="confirm" value="1" required> {{T "actions.delete.confirm"}}</label>
+      <label class="toggle"><input type="checkbox" name="confirm" value="1" required><span class="toggle-track" aria-hidden="true"></span><span>{{T "actions.delete.confirm"}}</span></label>
       <button type="submit" class="danger">{{T "pgpkey.remove"}}</button>
     </form>
   </details>
@@ -95,7 +95,7 @@
     <label for="uids">{{T "pgpkey.uids"}}</label>
     <textarea id="uids" name="uids" rows="3" required placeholder="{{T "pgpkey.uids.placeholder"}}"></textarea>
     <span class="muted small">{{T "pgpkey.uids.help"}}</span>
-    {{if $f.SubkeySpec}}<label><input type="checkbox" name="subkey" value="1" checked> {{T "pgpkey.create.subkey" $f.SubkeySpec}}</label>{{end}}
+    {{if $f.SubkeySpec}}<label class="toggle"><input type="checkbox" name="subkey" value="1" checked><span class="toggle-track" aria-hidden="true"></span><span>{{T "pgpkey.create.subkey" $f.SubkeySpec}}</span></label>{{end}}
     {{template "pgpparams" (dict "Versions" $f.Versions "Version" (index $f.Versions 0) "Expiries" $f.Expiries "Expiry" (index $f.Expiries 0))}}
     {{if $f.OwnPass}}<label for="create-kp">{{T "editor.keypass"}}</label><input type="password" id="create-kp" name="keypass" autocomplete="off">{{end}}
     <button type="submit" data-activity="pgpkey" data-activity-label="{{T "activity.pgpkey"}}" data-activity-text="{{T "activity.pgpkey.running"}}">{{T "pgpkey.create.submit"}}</button>

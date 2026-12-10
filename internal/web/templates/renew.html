@@ -8,21 +8,21 @@
     <label for="notafter">{{T "cert.notafter"}}</label><input type="datetime-local" id="notafter" name="notafter" value="{{.Data.NotAfter}}">
     <span></span>
     <div class="checks">
-      <label><input type="checkbox" name="noexpiry" value="1"{{if .Data.NoExpiry}} checked{{end}}> {{T "cert.noexpiry"}}</label>
-      <label><input type="checkbox" name="keepserial" value="1"> {{T "renew.keepserial"}}</label>
-      <label><input type="checkbox" name="replace" value="1"> {{T "renew.replace"}}</label>
+      <label class="toggle"><input type="checkbox" name="noexpiry" value="1"{{if .Data.NoExpiry}} checked{{end}}><span class="toggle-track" aria-hidden="true"></span><span>{{T "cert.noexpiry"}}</span></label>
+      <label class="toggle"><input type="checkbox" name="keepserial" value="1"><span class="toggle-track" aria-hidden="true"></span><span>{{T "renew.keepserial"}}</span></label>
+      <label class="toggle"><input type="checkbox" name="replace" value="1"><span class="toggle-track" aria-hidden="true"></span><span>{{T "renew.replace"}}</span></label>
     </div>
     {{if .Data.Published}}
     <span>{{T "editor.published"}}</span>
     <div class="checks">
-      <label><input type="checkbox" name="pubcdp" value="1" checked> {{T "editor.pubcdp"}}</label>
-      <label><input type="checkbox" name="pubaia" value="1" checked> {{T "editor.pubaia"}}</label>
+      <label class="toggle"><input type="checkbox" name="pubcdp" value="1" checked><span class="toggle-track" aria-hidden="true"></span><span>{{T "editor.pubcdp"}}</span></label>
+      <label class="toggle"><input type="checkbox" name="pubaia" value="1" checked><span class="toggle-track" aria-hidden="true"></span><span>{{T "editor.pubaia"}}</span></label>
       <span class="muted small">{{T "renew.published.help"}}</span>
     </div>
     {{end}}
     {{if not .Data.Self}}
     <span></span>
-    <label><input type="checkbox" name="revoke" value="1"> {{T "renew.revoke"}}</label>
+    <label class="toggle"><input type="checkbox" name="revoke" value="1"><span class="toggle-track" aria-hidden="true"></span><span>{{T "renew.revoke"}}</span></label>
     <label for="reason">{{T "crl.reason"}}</label>
     <select id="reason" name="reason">{{range .Data.Reasons}}<option value="{{.Code}}"{{if eq .Code 4}} selected{{end}}>{{T (print "reason." .Name)}}</option>{{end}}</select>
     <label for="invaldate">{{T "rev.invaldate"}}</label>

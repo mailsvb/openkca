@@ -7,7 +7,7 @@
     <input type="text" id="name" name="name" value="{{.Data.Name}}" placeholder="{{T "newpgpkey.name.placeholder"}}" autofocus>
     <span>{{T "col.keytype"}}</span>
     {{template "keypicker" .Data.Picker}}
-    <label><input type="checkbox" name="subkey" value="1"{{if .Data.Subkey}} checked{{end}}> {{T "newpgpkey.subkey"}}</label>
+    <label class="toggle"><input type="checkbox" name="subkey" value="1"{{if .Data.Subkey}} checked{{end}}><span class="toggle-track" aria-hidden="true"></span><span>{{T "newpgpkey.subkey"}}</span></label>
     <label for="uids">{{T "pgpkey.uids"}}</label>
     <textarea id="uids" name="uids" rows="3" required placeholder="{{T "pgpkey.uids.placeholder"}}">{{.Data.UIDs}}</textarea>
     <span class="muted small">{{T "pgpkey.uids.help"}}</span>

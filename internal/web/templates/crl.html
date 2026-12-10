@@ -12,12 +12,12 @@
     <select id="hash" name="hash">{{range .Data.Hashes}}<option value="{{.}}"{{if eq . $o.Hash}} selected{{end}}>{{T (print "hash." .)}}</option>{{end}}</select>
     <label for="number">{{T "col.crlnumber"}}</label>
     <div class="inline-fields"><input type="number" id="number" name="number" value="{{$o.Number}}" min="1">
-      <label><input type="checkbox" name="setnumber" value="1"{{if $o.SetNumber}} checked{{end}}> {{T "crlgen.setnumber"}}</label></div>
+      <label class="toggle"><input type="checkbox" name="setnumber" value="1"{{if $o.SetNumber}} checked{{end}}><span class="toggle-track" aria-hidden="true"></span><span>{{T "crlgen.setnumber"}}</span></label></div>
     <span>{{T "editor.extensions"}}</span>
     <div class="checks">
-      <label><input type="checkbox" name="withreason" value="1"{{if $o.WithReason}} checked{{end}}> {{T "crlgen.reasons"}}</label>
-      <label><input type="checkbox" name="authkeyid" value="1"{{if $o.AuthKeyID}} checked{{end}}> {{T "editor.aki"}}</label>
-      {{if .Data.HasSAN}}<label><input type="checkbox" name="issueralt" value="1"{{if $o.IssuerAlt}} checked{{end}}> {{T "crlgen.issueralt"}}</label>{{end}}
+      <label class="toggle"><input type="checkbox" name="withreason" value="1"{{if $o.WithReason}} checked{{end}}><span class="toggle-track" aria-hidden="true"></span><span>{{T "crlgen.reasons"}}</span></label>
+      <label class="toggle"><input type="checkbox" name="authkeyid" value="1"{{if $o.AuthKeyID}} checked{{end}}><span class="toggle-track" aria-hidden="true"></span><span>{{T "editor.aki"}}</span></label>
+      {{if .Data.HasSAN}}<label class="toggle"><input type="checkbox" name="issueralt" value="1"{{if $o.IssuerAlt}} checked{{end}}><span class="toggle-track" aria-hidden="true"></span><span>{{T "crlgen.issueralt"}}</span></label>{{end}}
     </div>
     {{if .Data.KeyOwn}}<label for="keypass">{{T "editor.keypass"}}</label><input type="password" id="keypass" name="keypass" autocomplete="off">{{end}}
     <span></span><div><button type="submit" data-activity="crl" data-activity-label="{{T "activity.crl"}}" data-activity-text="{{T "activity.crl.running"}}">{{T "crlgen.submit"}}</button></div>

@@ -46,8 +46,8 @@
   {{if .Data.Published}}
   <div class="field">
     <span>{{T "editor.published"}}</span>
-    <label><input type="checkbox" name="pubcdp" value="1"{{if $q.PubCDP}} checked{{end}}> {{T "editor.pubcdp"}}</label>
-    <label><input type="checkbox" name="pubaia" value="1"{{if $q.PubAIA}} checked{{end}}> {{T "editor.pubaia"}}</label>
+    <label class="toggle"><input type="checkbox" name="pubcdp" value="1"{{if $q.PubCDP}} checked{{end}}><span class="toggle-track" aria-hidden="true"></span><span>{{T "editor.pubcdp"}}</span></label>
+    <label class="toggle"><input type="checkbox" name="pubaia" value="1"{{if $q.PubAIA}} checked{{end}}><span class="toggle-track" aria-hidden="true"></span><span>{{T "editor.pubaia"}}</span></label>
   </div>
   {{end}}
   {{end}}

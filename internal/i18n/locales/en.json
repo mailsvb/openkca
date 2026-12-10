@@ -590,6 +590,8 @@
   "editor.bc.ca": "Certification authority",
   "editor.bc.ee": "End entity",
   "editor.pathlen": "Path length",
+  "editor.pathlen.up": "Increase the path length",
+  "editor.pathlen.down": "Decrease the path length",
   "editor.keyids": "Key identifiers",
   "editor.ski": "Subject key identifier",
   "editor.aki": "Authority key identifier",

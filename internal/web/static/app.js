@@ -532,6 +532,14 @@
     document.querySelectorAll("details.menu[open]").forEach(function (d) {
       if (!d.contains(ev.target)) { d.open = false; }
     });
+    // A close button inside a menu's panel ([data-menu-close]) closes it.
+    var c = ev.target.closest ? ev.target.closest("details.menu [data-menu-close]") : null;
+    if (c) {
+      var m = c.closest("details.menu");
+      m.open = false;
+      var s = m.querySelector("summary");
+      if (s) { s.focus(); }
+    }
   });
   document.addEventListener("keydown", function (ev) {
     if (ev.key !== "Escape") { return; }
@@ -841,17 +849,50 @@
 })();
 
 // Basic constraints: the path length counts only for a CA, the critical
-// flag only when the extension is defined at all.
+// flag only when the extension is defined at all. The path length is empty
+// or a whole number from 0; its arrows count up and down, and down from 0
+// empties it.
 (function () {
   "use strict";
+  function buttons(pl) {
+    var box = pl.closest(".stepper");
+    if (!box) { return; }
+    box.querySelectorAll("[data-step]").forEach(function (b) {
+      b.disabled = pl.disabled || (b.getAttribute("data-step") === "-1" && pl.value === "");
+    });
+  }
+  function clean(v) {
+    v = v.replace(/[^0-9]/g, "").slice(0, 3);
+    return v === "" ? "" : String(parseInt(v, 10));
+  }
   document.addEventListener("change", function (ev) {
     var sel = ev.target;
     if (!sel.matches || !sel.matches("select[data-bc]")) { return; }
     var box = sel.closest(".inline-fields");
     var pl = box.querySelector("[data-bc-pathlen]"), crit = box.querySelector("[data-bc-critical]");
-    if (pl) { pl.disabled = sel.value !== "1"; }
+    if (pl) { pl.disabled = sel.value !== "1"; buttons(pl); }
     if (crit) { crit.disabled = sel.value === "0"; }
   });
+  document.addEventListener("input", function (ev) {
+    var pl = ev.target;
+    if (!pl.matches || !pl.matches("[data-bc-pathlen]")) { return; }
+    var v = clean(pl.value);
+    if (v !== pl.value) { pl.value = v; }
+    buttons(pl);
+  });
+  document.addEventListener("click", function (ev) {
+    var b = ev.target.closest ? ev.target.closest(".stepper [data-step]") : null;
+    if (!b || b.disabled) { return; }
+    var pl = b.closest(".stepper").querySelector("[data-bc-pathlen]");
+    var v = pl.value === "" ? -1 : parseInt(pl.value, 10);
+    v = Math.min(999, Math.max(-1, v + parseInt(b.getAttribute("data-step"), 10)));
+    pl.value = v < 0 ? "" : String(v);
+    pl.dispatchEvent(new Event("change", { bubbles: true }));
+    buttons(pl);
+  });
+  function init() { document.querySelectorAll("[data-bc-pathlen]").forEach(buttons); }
+  if (document.readyState === "loading") { document.addEventListener("DOMContentLoaded", init); } else { init(); }
+  document.addEventListener("htmx:afterSwap", init);
 })();
 
 // Folded editor sections ([data-fold]) report whether they are open in

@@ -121,7 +121,7 @@
 <details class="menu status-menu status-{{$lv}}" data-status="{{$lv}}">
   <summary class="icon-button status-button" aria-label="{{T "status.menu"}}: {{T (print "status." $lv)}}" title="{{T "status.menu"}}: {{T (print "status." $lv)}}">{{if eq $lv "ok"}}{{template "icon" "check-circle"}}{{else}}{{template "icon" "alert-circle"}}{{end}}</summary>
   <div class="menu-panel status-panel">
-    <div class="status-head">{{if eq $lv "ok"}}{{template "icon" "check-circle"}}{{else}}{{template "icon" "alert-circle"}}{{end}}<span><strong>{{T "status.menu"}}</strong><span class="muted small">{{T (print "status." $lv)}}</span></span></div>
+    <div class="status-head">{{if eq $lv "ok"}}{{template "icon" "check-circle"}}{{else}}{{template "icon" "alert-circle"}}{{end}}<span><strong>{{T "status.menu"}}</strong><span class="muted small">{{T (print "status." $lv)}}</span></span><button type="button" class="icon-button status-close" data-menu-close aria-label="{{T "dialog.close"}}" title="{{T "dialog.close"}}">{{template "icon" "close"}}</button></div>
     {{range .Alerts}}
     <div class="status-alert status-{{.Level}}" data-alert="{{.ID}}">{{template "icon" "alert-circle"}}
       <span>{{if .Arg}}{{T .Msg .Arg}}{{else}}{{T .Msg}}{{end}}{{if .Sub}}: {{T .Sub}}{{end}}{{if .Link}} <a href="{{.Link}}">{{T .LinkT}}</a>{{end}}</span></div>

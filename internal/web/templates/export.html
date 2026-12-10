@@ -29,7 +29,7 @@
         <span class="muted small">{{T .Help}}</span></span></label>
       {{end}}
     </fieldset>
-    <label><input type="checkbox" name="comment" value="1"{{if $f.Comment}} checked{{end}}> {{T "export.comment"}}</label>
+    <label class="toggle"><input type="checkbox" name="comment" value="1"{{if $f.Comment}} checked{{end}}><span class="toggle-track" aria-hidden="true"></span><span>{{T "export.comment"}}</span></label>
     {{if $f.Crypt}}
     <label for="{{$.P}}ex-pw">{{T "export.password"}}</label>
     <input type="password" id="{{$.P}}ex-pw" name="password" autocomplete="new-password">

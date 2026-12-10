@@ -86,8 +86,8 @@
         </select>
         <span></span>
         <div class="checks">
-          <label><input type="checkbox" name="reqsubject" value="1"{{if $f.ReqSubject}} checked{{end}}> {{T "editor.reqsubject"}}</label>
-          <label><input type="checkbox" name="copyreqext" value="1"{{if $f.CopyReqExt}} checked{{end}}> {{T "editor.copyreqext"}}</label>
+          <label class="toggle"><input type="checkbox" name="reqsubject" value="1"{{if $f.ReqSubject}} checked{{end}}><span class="toggle-track" aria-hidden="true"></span><span>{{T "editor.reqsubject"}}</span></label>
+          <label class="toggle"><input type="checkbox" name="copyreqext" value="1"{{if $f.CopyReqExt}} checked{{end}}><span class="toggle-track" aria-hidden="true"></span><span>{{T "editor.copyreqext"}}</span></label>
         </div>
       </div>
     </div>

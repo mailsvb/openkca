@@ -134,7 +134,7 @@
 
 /* ---------- base ---------- */
 * { box-sizing: border-box; }
-html { font-size: 14.5px; -webkit-text-size-adjust: 100%; }
+html { font-size: 14.5px; -webkit-text-size-adjust: 100%; scrollbar-gutter: stable; }
 body {
   margin: 0;
   background: radial-gradient(1100px 420px at 85% -120px, var(--bg-glow), transparent 70%) no-repeat, var(--bg);
@@ -424,6 +424,10 @@ details.menu > summary::-webkit-details-marker { display: none; }
 .status-alert svg.icon { color: var(--status); width: 18px; height: 18px; flex: none; margin-top: .1rem; }
 .status-alert a { color: var(--accent); text-decoration: underline; white-space: nowrap; }
 .status-none { margin: .3rem .6rem; }
+/* The close button shows on narrow screens, where the panel spans the
+   width below the app bar. */
+.status-close { display: none; margin-left: auto; align-self: flex-start; color: var(--muted); }
+.status-head .status-close svg.icon { color: inherit; width: 20px; height: 20px; }
 .user-chip {
   display: flex; align-items: center; gap: .55rem; cursor: pointer;
   height: 40px; padding: 0 .55rem 0 .3rem; border-radius: 999px;
@@ -513,6 +517,12 @@ details.menu > summary::-webkit-details-marker { display: none; }
   .appbar { padding: 0 1rem; }
   .appbar-section { font-size: 1.3rem; }
   .user-name { display: none; }
+  .status-panel {
+    position: fixed; left: 0; right: 0; top: 60px; width: 100%;
+    max-height: calc(100vh - 60px); overflow: auto; overscroll-behavior: contain;
+    border-radius: 0 0 var(--radius) var(--radius); border-left: 0; border-right: 0;
+  }
+  .status-close { display: inline-flex; }
 }
 
 /* ---------- layout ---------- */
@@ -688,6 +698,10 @@ body.public main > :is(.error, .notice, .warn) { max-width: 480px; margin: 2rem 
 }
 
 /* ---------- dialogs (opening a database) ---------- */
+/* An open overlay (or the slid-in sidebar) holds the page still: only the
+   overlay itself scrolls, and its scrolling does not pass on to the page. */
+html:has(dialog:modal), html.sidebar-open { overflow: hidden; }
+dialog, dialog .dialog-content, .confirm-body { overscroll-behavior: contain; }
 dialog.dialog {
   width: min(460px, calc(100vw - 2rem)); padding: 0; margin: auto;
   border: 1px solid var(--border); border-radius: 16px;
@@ -1116,8 +1130,31 @@ details.card.fold > summary h2 { margin: 0; min-width: 160px; }
 .grid-form > span:has(+ .keypick) { align-self: start; padding-top: 8px; }
 .grid-form > span:has(+ .subjectrows) { align-self: start; padding-top: 8px; }
 .subjectrows { display: grid; gap: 8px; min-width: 0; }
-.subjectrow { display: grid; grid-template-columns: minmax(120px, 200px) minmax(0, 1fr); gap: 8px; }
+.subjectrow { display: grid; grid-template-columns: minmax(5.5rem, 9rem) minmax(0, 1fr); gap: 8px; }
 .subjectrow input { width: 100%; max-width: none; }
+.subjectrow select { width: 100%; }
+/* Path length: a short number field with up and down arrows beside it. */
+.stepper { display: inline-flex; align-items: stretch; flex: none; }
+.stepper input { width: 7rem; border-radius: var(--radius-sm) 0 0 var(--radius-sm); }
+.stepper-buttons { display: grid; grid-template-rows: 1fr 1fr; }
+.stepper-buttons button {
+  width: 1.9rem; min-height: 0; padding: 0; border-radius: 0; box-shadow: none;
+  background: var(--input-bg); color: var(--muted);
+  border: 1px solid var(--border-strong); border-left: 0;
+}
+.stepper-buttons button:first-child { border-radius: 0 var(--radius-sm) 0 0; border-bottom-width: 0; }
+.stepper-buttons button:last-child { border-radius: 0 0 var(--radius-sm) 0; }
+.stepper-buttons button svg.icon { width: 14px; height: 14px; }
+.stepper-up svg.icon { transform: rotate(180deg); }
+.stepper-buttons button:hover:not(:disabled) { background: var(--soft); color: var(--accent); box-shadow: none; }
+.stepper-buttons button:active { transform: none; }
+.stepper-buttons button:disabled { opacity: .45; cursor: not-allowed; }
+/* The basic constraints choice leaves room for the path length. */
+.inline-fields > select[data-bc] { flex: 0 1 auto; min-width: 8rem; }
+@media (max-width: 640px) {
+  .subjectrow { grid-template-columns: minmax(4.5rem, 6.5rem) minmax(0, 1fr); gap: 6px; }
+  .subjectrow select, .inline-fields > select { padding-left: .5rem; padding-right: 1.7rem; background-position: right .45rem center; }
+}
 @media (prefers-reduced-motion: no-preference) {
   .subjectrow:last-child:not(:first-child) { animation: row-in .18s var(--ease); }
 }
@@ -1134,7 +1171,6 @@ details.card.fold > summary h2 { margin: 0; min-width: 160px; }
 .grid-form > span:has(+ .sanblock) { align-self: start; padding-top: 8px; }
 .sanblock { display: grid; gap: 12px; min-width: 0; }
 .sanblock .checks { gap: 8px 24px; }
-.sanblock .toggle { font-weight: 400; }
 .editor :is(input, select):disabled { opacity: .5; cursor: not-allowed; }
 .editor label:has(> input:disabled) { opacity: .5; cursor: not-allowed; }
 .editor label:has(> input:disabled) > input { opacity: 1; }
@@ -1220,7 +1256,9 @@ button.purpose:active { transform: none; }
 .dialog-content code { font-family: var(--mono); font-size: .85em; }
 
 /* A switch for on/off settings. */
-.toggle { display: inline-flex; align-items: center; gap: .7rem; cursor: pointer; font-weight: 500; user-select: none; }
+.toggle { position: relative; display: inline-flex; align-items: center; gap: .7rem; cursor: pointer; font-weight: 500; user-select: none; }
+form .toggle:not(.crit) { font-weight: 400; }
+.toggle:has(input:disabled) { opacity: .5; cursor: not-allowed; }
 .toggle input { position: absolute; opacity: 0; width: 1px; height: 1px; }
 .toggle-track {
   position: relative; flex: none; width: 44px; height: 24px; border-radius: 999px;

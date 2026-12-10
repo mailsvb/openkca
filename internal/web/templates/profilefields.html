@@ -24,8 +24,8 @@
     {{end}}
     <span></span>
     <div class="checks">
-      <label><input type="checkbox" name="midnight" value="1"{{if $f.Midnight}} checked{{end}}> {{T "editor.midnight"}}</label>
-      <label><input type="checkbox" name="noexpiry" value="1"{{if $f.NoExpiry}} checked{{end}}> {{T "cert.noexpiry"}}</label>
+      <label class="toggle"><input type="checkbox" name="midnight" value="1"{{if $f.Midnight}} checked{{end}}><span class="toggle-track" aria-hidden="true"></span><span>{{T "editor.midnight"}}</span></label>
+      <label class="toggle"><input type="checkbox" name="noexpiry" value="1"{{if $f.NoExpiry}} checked{{end}}><span class="toggle-track" aria-hidden="true"></span><span>{{T "cert.noexpiry"}}</span></label>
     </div>
   </div>
 </details>
@@ -42,19 +42,25 @@
         <option value="1"{{if eq $e.CA 1}} selected{{end}}>{{T "editor.bc.ca"}}</option>
         <option value="2"{{if eq $e.CA 2}} selected{{end}}>{{T "editor.bc.ee"}}</option>
       </select>
-      <input type="text" name="pathlen" value="{{$e.PathLen}}" size="4" placeholder="{{T "editor.pathlen"}}" aria-label="{{T "editor.pathlen"}}" data-bc-pathlen{{if ne $e.CA 1}} disabled{{end}}>
-      <label><input type="checkbox" name="bccritical" value="1"{{if $e.BCCritical}} checked{{end}} data-bc-critical{{if eq $e.CA 0}} disabled{{end}}> {{T "ext.critical"}}</label>
+      <span class="stepper">{{$off := ne $e.CA 1}}
+        <input type="text" name="pathlen" value="{{$e.PathLen}}" inputmode="numeric" pattern="[0-9]*" maxlength="3" autocomplete="off" placeholder="{{T "editor.pathlen"}}" aria-label="{{T "editor.pathlen"}}" data-bc-pathlen{{if $off}} disabled{{end}}>
+        <span class="stepper-buttons">
+          <button type="button" class="stepper-up" data-step="1" aria-label="{{T "editor.pathlen.up"}}" title="{{T "editor.pathlen.up"}}"{{if $off}} disabled{{end}}>{{template "icon" "chevron"}}</button>
+          <button type="button" data-step="-1" aria-label="{{T "editor.pathlen.down"}}" title="{{T "editor.pathlen.down"}}"{{if or $off (eq $e.PathLen "")}} disabled{{end}}>{{template "icon" "chevron"}}</button>
+        </span>
+      </span>
+      <label class="toggle"><input type="checkbox" name="bccritical" value="1"{{if $e.BCCritical}} checked{{end}} data-bc-critical{{if eq $e.CA 0}} disabled{{end}}><span class="toggle-track" aria-hidden="true"></span><span>{{T "ext.critical"}}</span></label>
     </div>
     <span>{{T "editor.keyids"}}</span>
     <div class="checks">
-      <label><input type="checkbox" name="subkey" value="1"{{if $e.SubKey}} checked{{end}}> {{T "editor.ski"}}</label>
-      {{if ne $f.Kind "request"}}<label><input type="checkbox" name="authkey" value="1"{{if $e.AuthKey}} checked{{end}}> {{T "editor.aki"}}</label>{{end}}
+      <label class="toggle"><input type="checkbox" name="subkey" value="1"{{if $e.SubKey}} checked{{end}}><span class="toggle-track" aria-hidden="true"></span><span>{{T "editor.ski"}}</span></label>
+      {{if ne $f.Kind "request"}}<label class="toggle"><input type="checkbox" name="authkey" value="1"{{if $e.AuthKey}} checked{{end}}><span class="toggle-track" aria-hidden="true"></span><span>{{T "editor.aki"}}</span></label>{{end}}
     </div>
     {{if and $.Data.Published (ne $f.Kind "request")}}
     <span>{{T "editor.published"}}</span>
     <div class="checks">
-      <label><input type="checkbox" name="pubcdp" value="1"{{if $e.PubCDP}} checked{{end}}> {{T "editor.pubcdp"}}</label>
-      <label><input type="checkbox" name="pubaia" value="1"{{if $e.PubAIA}} checked{{end}}> {{T "editor.pubaia"}}</label>
+      <label class="toggle"><input type="checkbox" name="pubcdp" value="1"{{if $e.PubCDP}} checked{{end}}><span class="toggle-track" aria-hidden="true"></span><span>{{T "editor.pubcdp"}}</span></label>
+      <label class="toggle"><input type="checkbox" name="pubaia" value="1"{{if $e.PubAIA}} checked{{end}}><span class="toggle-track" aria-hidden="true"></span><span>{{T "editor.pubaia"}}</span></label>
     </div>
     {{else}}{{/* kept for templates while nothing is published */}}
     {{if $e.PubCDP}}<input type="hidden" name="pubcdp" value="1">{{end}}{{if $e.PubAIA}}<input type="hidden" name="pubaia" value="1">{{end}}
@@ -68,14 +74,14 @@
     <fieldset>
       <legend>{{T "ext.ku"}}</legend>
       {{range $i, $n := .Data.KU}}<label><input type="checkbox" name="ku.{{$i}}" value="1"{{if bit $e.KeyUse $i}} checked{{end}}> {{$n}}</label>{{end}}
-      <label class="crit"><input type="checkbox" name="kucritical" value="1"{{if $e.KUCritical}} checked{{end}}> {{T "ext.critical"}}</label>
+      <label class="toggle crit"><input type="checkbox" name="kucritical" value="1"{{if $e.KUCritical}} checked{{end}}><span class="toggle-track" aria-hidden="true"></span><span>{{T "ext.critical"}}</span></label>
     </fieldset>
     <fieldset>
       <legend>{{T "ext.eku"}}</legend>
       {{range .Data.EKU}}<label><input type="checkbox" name="eku.{{.}}" value="1"{{if has $e.EKU .}} checked{{end}}> {{.}}</label>{{end}}
       <label for="ekuother">{{T "editor.ekuother"}}</label>
       <input type="text" id="ekuother" name="ekuother" value="{{otherEKU $e.EKU .Data.EKU}}" placeholder="1.3.6.1.5.5.7.3.21">
-      <label class="crit"><input type="checkbox" name="ekucritical" value="1"{{if $e.EKUCrit}} checked{{end}}> {{T "ext.critical"}}</label>
+      <label class="toggle crit"><input type="checkbox" name="ekucritical" value="1"{{if $e.EKUCrit}} checked{{end}}><span class="toggle-track" aria-hidden="true"></span><span>{{T "ext.critical"}}</span></label>
     </fieldset>
   </div>
 </details>
@@ -94,7 +100,7 @@
     <label for="namecons">{{T "editor.namecons"}}</label>
     <input type="text" id="namecons" name="namecons" value="{{$e.NameCons}}" placeholder="{{T "editor.ph.namecons"}}">
     <span></span>
-    <label><input type="checkbox" name="ocspstaple" value="1"{{if $e.OCSPStaple}} checked{{end}}> {{T "editor.ocspstaple"}}</label>
+    <label class="toggle"><input type="checkbox" name="ocspstaple" value="1"{{if $e.OCSPStaple}} checked{{end}}><span class="toggle-track" aria-hidden="true"></span><span>{{T "editor.ocspstaple"}}</span></label>
   </div>
   <h3>{{T "editor.advanced"}}</h3>
   <textarea name="advext" rows="10" class="mono" aria-label="{{T "editor.advanced"}}" placeholder="{{T "editor.ph.advanced"}}">{{$e.AdvExt}}</textarea>
