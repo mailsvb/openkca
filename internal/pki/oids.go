@@ -1,8 +1,12 @@
 package pki
 
 import (
+	"cmp"
 	"encoding/asn1"
+	"regexp"
+	"slices"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -152,19 +156,56 @@ func OIDByName(name string) (asn1.ObjectIdentifier, bool) {
 	return nil, false
 }
 
-// ResolveOID finds entries by OID, short or long name (case-insensitive,
-// substring match on names).
+// ResolveOID finds entries by OID, short or long name as MatchOID does.
 func ResolveOID(q string) []OIDInfo {
-	q = strings.TrimSpace(q)
-	if q == "" {
+	if strings.TrimSpace(q) == "" {
 		return nil
 	}
 	var out []OIDInfo
-	lq := strings.ToLower(q)
 	for _, x := range oidRegistry {
-		if x.OID == q || strings.Contains(strings.ToLower(x.Short), lq) || strings.Contains(strings.ToLower(x.Long), lq) {
+		if MatchOID(q, x) {
 			out = append(out, x)
 		}
 	}
 	return out
+}
+
+// MatchOID reports whether every word of q matches the OID, the short or
+// long name of x, or one of extra (such as the translated kind), ignoring
+// case. A word matches any part of a field; a word with * or ? is a
+// wildcard pattern for the whole field. An empty q matches everything.
+func MatchOID(q string, x OIDInfo, extra ...string) bool {
+	fields := append([]string{x.OID, x.Short, x.Long}, extra...)
+	for _, term := range strings.Fields(strings.ToLower(q)) {
+		match := func(f string) bool { return strings.Contains(f, term) }
+		if strings.ContainsAny(term, "*?") {
+			pat := regexp.QuoteMeta(term)
+			pat = strings.NewReplacer(`\*`, ".*", `\?`, ".").Replace(pat)
+			re := regexp.MustCompile("^" + pat + "$")
+			match = re.MatchString
+		}
+		if !slices.ContainsFunc(fields, func(f string) bool { return match(strings.ToLower(f)) }) {
+			return false
+		}
+	}
+	return true
+}
+
+// CompareOID orders dotted OIDs arc by arc as numbers, so 2.5.29.2 comes
+// before 2.5.29.17. Arcs that are not numbers compare as text.
+func CompareOID(a, b string) int {
+	as, bs := strings.Split(a, "."), strings.Split(b, ".")
+	for i := 0; i < len(as) && i < len(bs); i++ {
+		x, errx := strconv.ParseUint(as[i], 10, 64)
+		y, erry := strconv.ParseUint(bs[i], 10, 64)
+		if c := cmp.Compare(x, y); errx == nil && erry == nil && c != 0 {
+			return c
+		}
+		if errx != nil || erry != nil {
+			if c := strings.Compare(as[i], bs[i]); c != 0 {
+				return c
+			}
+		}
+	}
+	return cmp.Compare(len(as), len(bs))
 }

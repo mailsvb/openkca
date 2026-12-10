@@ -1,10 +1,13 @@
 package web
 
 import (
+	"cmp"
 	"errors"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/mailsvb/openkca/internal/pki"
 	"github.com/mailsvb/openkca/internal/store"
@@ -288,9 +291,46 @@ func (s *Server) toTemplate(w http.ResponseWriter, r *http.Request) {
 	s.toItem(w, r, tid, "notice=created")
 }
 
-// oidPage is XCA's OID resolver.
+// oidRow is one row of the OID resolver: the long name, and the short
+// (OpenSSL) name under it when that differs.
+type oidRow struct {
+	pki.OIDInfo
+	Name string
+}
+
+// oidKinds are the kinds of the OID registry, in the order of the filter.
+var oidKinds = []string{"attribute", "extension", "eku", "signature", "curve", "policy", "other"}
+
+// sortedOIDs is the OID registry in numeric order, for the resolver.
+var sortedOIDs = sync.OnceValue(func() []pki.OIDInfo {
+	list := slices.Clone(pki.OIDs())
+	slices.SortStableFunc(list, func(a, b pki.OIDInfo) int { return pki.CompareOID(a.OID, b.OID) })
+	return list
+})
+
+// oidPage is XCA's OID resolver: every known OID, narrowed by the search q
+// and the kind.
 func (s *Server) oidPage(w http.ResponseWriter, r *http.Request) {
-	q := r.URL.Query().Get("q")
-	s.render(w, r, http.StatusOK, "oid", &page{Title: "oid.title", Data: map[string]any{"Q": q, "Results": pki.ResolveOID(q),
-		"Searched": q != "", "Base": toolBase(r)}})
+	q, kind := r.URL.Query().Get("q"), r.URL.Query().Get("kind")
+	if !slices.Contains(oidKinds, kind) {
+		kind = ""
+	}
+	pr := s.printer(r)
+	all := sortedOIDs()
+	rows := []oidRow{}
+	for _, x := range all {
+		if (kind == "" || x.Kind == kind) && pki.MatchOID(q, x, pr.T("oid.kind."+x.Kind)) {
+			row := oidRow{OIDInfo: x, Name: x.Long}
+			if row.Name == "" || strings.EqualFold(row.Name, row.Short) {
+				row.Name, row.Short = cmp.Or(row.Name, row.Short), ""
+			}
+			rows = append(rows, row)
+		}
+	}
+	p := &page{Title: "oid.title", Data: map[string]any{"Q": q, "Kind": kind, "Kinds": oidKinds,
+		"Rows": rows, "Total": len(all), "Base": toolBase(r), "fragment": "oidrows"}}
+	if r.Header.Get("HX-Target") != "rows" {
+		delete(p.Data, "fragment")
+	}
+	s.render(w, r, http.StatusOK, "oid", p)
 }

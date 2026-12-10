@@ -77,8 +77,24 @@ func TestToolsInsideDatabase(t *testing.T) {
 	}
 	// Outside a database the tools stay where they were.
 	r, _ = c.Get(ts.URL + "/oid")
-	if b := body(t, r); !strings.Contains(b, `href="/oid"`) || strings.Contains(b, `action="/db/tools/logout"`) {
+	b := body(t, r)
+	if !strings.Contains(b, `href="/oid"`) || strings.Contains(b, `action="/db/tools/logout"`) {
 		t.Fatal("/oid outside the database")
+	}
+	// Without a search the resolver lists every OID it knows.
+	if !strings.Contains(b, "subjectAltName") || !strings.Contains(b, "serverAuth") || !strings.Contains(b, `id="tbl-oid"`) {
+		t.Fatal("the OID resolver does not list all OIDs")
+	}
+	r, _ = c.Get(ts.URL + "/oid?kind=curve")
+	if b := body(t, r); strings.Contains(b, "subjectAltName") || !strings.Contains(b, "prime256v1") {
+		t.Fatal("the kind filter of the OID resolver")
+	}
+	req, _ := http.NewRequest("GET", ts.URL+"/oid?q=1.3.6.1.5.5.7.3.*", nil)
+	req.Header.Set("HX-Request", "true")
+	req.Header.Set("HX-Target", "rows")
+	r, _ = c.Do(req)
+	if b := body(t, r); strings.Contains(b, "<h1") || !strings.Contains(b, "serverAuth") || strings.Contains(b, "subjectAltName") {
+		t.Fatalf("the OID rows fragment: %s", b)
 	}
 }
 

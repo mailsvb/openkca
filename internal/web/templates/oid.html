@@ -1,20 +1,42 @@
 {{template "head" .}}
 <h1>{{T "oid.heading"}}</h1>
-<form method="get" action="{{.Data.Base}}oid" class="inline-fields">
-  <label class="sr-only" for="q">{{T "oid.query"}}</label>
-  <input type="search" id="q" name="q" value="{{.Data.Q}}" placeholder="{{T "oid.query"}}" autofocus>
-  <button type="submit">{{T "oid.search"}}</button>
-</form>
-{{if .Data.Searched}}
+<div class="toolbar listbar">
+  <form id="oidfilters" class="filters" method="get" action="{{.Data.Base}}oid" hx-get="{{.Data.Base}}oid" hx-target="#rows" hx-push-url="true" hx-trigger="input changed delay:250ms from:input[type=search], change, submit">
+    <label class="sr-only" for="q">{{T "oid.query"}}</label>
+    <input type="search" id="q" name="q" value="{{.Data.Q}}" placeholder="{{T "oid.query"}}" autofocus>
+    <label class="sr-only" for="oid-kind">{{T "oid.kind"}}</label>
+    <select id="oid-kind" name="kind">
+      <option value="">{{T "oid.allkinds"}}</option>
+      {{- $kind := .Data.Kind}}{{range .Data.Kinds}}
+      <option value="{{.}}"{{if eq . $kind}} selected{{end}}>{{T (print "oid.kind." .)}}</option>{{end}}
+    </select>
+  </form>
+  <details class="menu settings">
+    <summary class="button secondary icon-only" title="{{T "list.settings"}}" aria-label="{{T "list.settings"}}">{{template "icon" "options"}}</summary>
+    <div class="menu-panel colmenu" data-table="tbl-oid">
+      <div class="menu-label">{{T "list.columns"}}</div>
+      <label class="menu-item"><input type="checkbox" data-col="kind" checked> {{T "oid.kind"}}</label>
+    </div>
+  </details>
+</div>
 <div class="tablewrap">
-<table class="list">
-  <thead><tr><th>{{T "oid.oid"}}</th><th>{{T "oid.short"}}</th><th>{{T "oid.long"}}</th><th>{{T "oid.kind"}}</th></tr></thead>
-  <tbody>
-  {{range .Data.Results}}<tr><td class="mono">{{.OID}}</td><td>{{.Short}}</td><td>{{.Long}}</td><td>{{T (print "oid.kind." .Kind)}}</td></tr>
-  {{else}}<tr><td colspan="4" class="muted">{{T "oid.none"}}</td></tr>{{end}}
-  </tbody>
+<table class="list" id="tbl-oid">
+  <thead><tr><th class="col-oid">{{T "oid.oid"}}</th><th class="col-name">{{T "oid.name"}}</th><th class="col-kind">{{T "oid.kind"}}</th></tr></thead>
+  <tbody id="rows">{{template "oidrows" .}}</tbody>
 </table>
 </div>
-{{end}}
 <p class="muted small">{{T "oid.help"}}</p>
 {{template "foot" .}}
+
+{{define "oidrows"}}
+{{range .Data.Rows}}
+<tr>
+  <td class="col-oid mono">{{.OID}}</td>
+  <td class="col-name">{{.Name}}{{if .Short}}<span class="oid-short muted small mono">{{.Short}}</span>{{end}}</td>
+  <td class="col-kind">{{T (print "oid.kind." .Kind)}}</td>
+</tr>
+{{else}}
+<tr><td colspan="3" class="muted">{{T "oid.none"}}</td></tr>
+{{end}}
+<tr class="oid-count"><td colspan="3" class="muted small">{{T "oid.count" (len .Data.Rows) .Data.Total}}</td></tr>
+{{end}}

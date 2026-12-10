@@ -827,7 +827,10 @@ table.hide-key .col-key, table.hide-sigalg .col-sigalg, table.hide-ca .col-ca, t
 table.hide-notbefore .col-notbefore, table.hide-notafter .col-notafter, table.hide-status .col-status,
 table.hide-crlexpire .col-crlexpire, table.hide-version .col-version, table.hide-issuer .col-issuer,
 table.hide-number .col-number, table.hide-thisupdate .col-thisupdate, table.hide-nextupdate .col-nextupdate,
-table.hide-revoked .col-revoked, table.hide-url .col-url, table.hide-issued .col-issued, table.hide-lastused .col-lastused { display: none; }
+table.hide-revoked .col-revoked, table.hide-url .col-url, table.hide-issued .col-issued, table.hide-lastused .col-lastused,
+table.hide-kind .col-kind { display: none; }
+/* OID resolver: the OpenSSL short name under the long name */
+.oid-short { display: block; }
 @media (max-width: 640px) {
   dl.props { grid-template-columns: 1fr; gap: 2px; }
   dl.props dd { margin-bottom: 8px; }

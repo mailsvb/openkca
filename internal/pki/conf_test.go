@@ -4,6 +4,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -92,5 +93,43 @@ func TestResolveOID(t *testing.T) {
 	}
 	if o, ok := OIDByName("secureShellClient"); !ok || o.String() != "1.3.6.1.5.5.7.3.21" {
 		t.Fatal("OIDByName")
+	}
+	// part of an OID
+	if r := ResolveOID("2.5.29"); len(r) < 15 {
+		t.Fatalf("2.5.29: %d", len(r))
+	} else {
+		for _, x := range r {
+			if !strings.Contains(x.OID, "2.5.29") {
+				t.Errorf("2.5.29 found %s", x.OID)
+			}
+		}
+	}
+	has := func(r []OIDInfo, oid string) bool {
+		return slices.ContainsFunc(r, func(x OIDInfo) bool { return x.OID == oid })
+	}
+	// wildcards cover a whole field
+	if r := ResolveOID("1.3.6.1.5.5.7.3.*"); !has(r, "1.3.6.1.5.5.7.3.1") || has(r, "2.5.29.17") || has(r, "1.3.6.1.5.5.7.1.1") {
+		t.Errorf("1.3.6.1.5.5.7.3.*: %+v", r)
+	}
+	if r := ResolveOID("*BitLocker*"); len(r) != 2 {
+		t.Errorf("*BitLocker*: %+v", r)
+	}
+	if r := ResolveOID("2.5.29.1?"); !has(r, "2.5.29.17") || has(r, "2.5.29.1") || has(r, "2.5.29.32.0") {
+		t.Errorf("2.5.29.1?: %+v", r)
+	}
+	// every word must match
+	if r := ResolveOID("microsoft signing"); !has(r, "1.3.6.1.4.1.311.10.3.12") || has(r, "1.3.6.1.5.5.7.3.1") {
+		t.Errorf("microsoft signing: %+v", r)
+	}
+	if !MatchOID("", OIDInfo{OID: "1.2"}) || !MatchOID("extension", OIDInfo{OID: "1.2"}, "Extension") {
+		t.Error("MatchOID: empty query or extra field")
+	}
+	for _, c := range []struct {
+		a, b string
+		want int
+	}{{"2.5.29.2", "2.5.29.17", -1}, {"2.5.29.17", "2.5.29.17", 0}, {"2.5.29", "2.5.29.0", -1}, {"1.10", "1.9", 1}} {
+		if got := CompareOID(c.a, c.b); got != c.want {
+			t.Errorf("CompareOID(%s, %s) = %d", c.a, c.b, got)
+		}
 	}
 }
