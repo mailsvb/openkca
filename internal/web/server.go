@@ -203,11 +203,13 @@ func (s *Server) routes() {
 	m.HandleFunc("POST /dh", s.requireServer(s.dhStart))
 	m.HandleFunc("POST /dh/cancel", s.requireServer(s.dhCancel))
 	m.HandleFunc("GET /dh/download", s.requireServer(s.dhDownload))
+	m.HandleFunc("GET /dh/status", s.requireServer(s.dhStatusJSON))
 	m.HandleFunc("GET /db/{name}/oid", s.requireServer(s.requireDB(s.oidPage)))
 	m.HandleFunc("GET /db/{name}/dh", s.requireServer(s.requireDB(s.dhPage)))
 	m.HandleFunc("POST /db/{name}/dh", s.requireServer(s.requireDB(s.dhStart)))
 	m.HandleFunc("POST /db/{name}/dh/cancel", s.requireServer(s.requireDB(s.dhCancel)))
 	m.HandleFunc("GET /db/{name}/dh/download", s.requireServer(s.requireDB(s.dhDownload)))
+	m.HandleFunc("GET /db/{name}/dh/status", s.requireServer(s.requireDB(s.dhStatusJSON)))
 	m.HandleFunc("POST /db/{name}/login", s.requireServer(s.dbLogin))
 	m.HandleFunc("POST /db/{name}/logout", s.requireServer(s.requireDBSession(s.dbLogout)))
 	m.HandleFunc("GET /db/{name}/converting", s.requireServer(s.requireDBSession(s.convertingPage)))
@@ -367,6 +369,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if !strings.HasPrefix(r.URL.Path, "/static/") {
 		h.Set("Cache-Control", "no-store")
+	}
+	if r.Method == http.MethodPost {
+		w = &activityWriter{ResponseWriter: w, r: r}
 	}
 	s.mux.ServeHTTP(w, r)
 }

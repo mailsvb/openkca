@@ -27,12 +27,18 @@ type page struct {
 	ErrorArg  string // its argument, if any
 	Notice    string // message key
 	NoticeArg string // its argument, if any
-	CSRF      string
-	DB        *dbHeader
-	Tab       string
-	Data      map[string]any
-	Lang      string
-	Side      *sideNav // the sidebar's database list, when no database is shown
+	// NoticeLevel colours the notice's popup: "success", or "warning" for
+	// notices that ask the user to do something (set by render).
+	NoticeLevel string
+	// Activity names the popup a form opened when it was submitted (an id
+	// the browser chose); the result's popup replaces it (set by render).
+	Activity string
+	CSRF     string
+	DB       *dbHeader
+	Tab      string
+	Data     map[string]any
+	Lang     string
+	Side     *sideNav // the sidebar's database list, when no database is shown
 	// ExpertForm names the page's form that the app bar's expert switch
 	// submits (so that typed input is kept), "" for its own form.
 	ExpertForm string
@@ -93,6 +99,14 @@ func (h *dbHeader) Level() string {
 		lv = "warn"
 	}
 	return lv
+}
+
+// warnNotices are the notices shown as warnings (yellow) rather than
+// successes: they ask the user to do something.
+var warnNotices = map[string]bool{
+	"methods.notice.codeused": true,
+	"methods.notice.rekeyed":  true,
+	"converted.ownpass":       true,
 }
 
 var tabs = []string{"certs", "keys", "requests", "templates", "connectors"}
@@ -205,6 +219,11 @@ func (s *Server) render(w http.ResponseWriter, r *http.Request, status int, name
 		t = s.templates["en"]
 	}
 	p.Lang = pr.Tag.String()
+	p.NoticeLevel = "success"
+	if warnNotices[p.Notice] {
+		p.NoticeLevel = "warning"
+	}
+	p.Activity = activityOf(r)
 	if ss := serverSession(r); ss != nil {
 		p.CSRF = ss.CSRF
 	}

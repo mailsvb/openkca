@@ -111,7 +111,7 @@
 <div class="actions">
   <span class="right"></span>
   <button type="submit" name="action" value="validate" class="secondary" hx-post="/db/{{$db}}/new/{{$f.Kind}}" hx-target="#preview" hx-vals='{"action":"validate"}'>{{T "editor.validate"}}</button>
-  <button type="submit" name="action" value="{{if eq $f.Kind "cert"}}review{{else}}create{{end}}">{{T (print "editor.create." $f.Kind)}}</button>
+  <button type="submit" name="action" value="{{if eq $f.Kind "cert"}}review{{else}}create{{end}}"{{if eq $f.Kind "request"}} data-activity="request" data-activity-label="{{T "activity.request"}}" data-activity-text="{{T "activity.request.running"}}"{{end}}>{{T (print "editor.create." $f.Kind)}}</button>
 </div>
 <div id="preview" aria-live="polite"></div>
 </form>

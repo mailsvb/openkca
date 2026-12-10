@@ -973,3 +973,234 @@
   document.addEventListener("input", changed);
   document.addEventListener("change", changed);
 })();
+
+// Notifications: popups in the bottom right corner, coloured by state
+// (running and warning yellow, success green, error red). The server
+// renders the page's notice and error into section[data-toasts]; this
+// keeps every popup in sessionStorage, so that it stays for its 15 seconds
+// across pages of this tab, shows at most three (a fourth closes the
+// oldest), and lets the close button and hovering work.
+// A form or submit button with data-activity starts a lengthy job: on
+// submit it opens a "running" popup and sends its id as "activity"; the
+// server hands the id back to the result's popup (activity.go), which then
+// updates the running one instead of opening another. With
+// data-activity-poll the popup asks that URL for the job's state every
+// two seconds, from any page. An update to a closed popup shows it again.
+(function () {
+  "use strict";
+  var KEY = "openkca.toasts", LIFE = 15000, MAX = 3, POLL = 2000;
+  var region, tpl, labels = {}, list = [], seq = 0, lastPoll = 0, polling = false;
+
+  function load() {
+    try { list = JSON.parse(sessionStorage.getItem(KEY) || "[]"); } catch (e) { list = []; }
+    if (!Array.isArray(list)) { list = []; }
+    list.forEach(function (t) { seq = Math.max(seq, t.order || 0); });
+  }
+  function save() {
+    try { sessionStorage.setItem(KEY, JSON.stringify(list)); } catch (e) { /* storage unavailable */ }
+  }
+  function newID() {
+    return "t" + Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
+  }
+  function find(id) {
+    for (var i = 0; i < list.length; i++) { if (list[i].id === id) { return list[i]; } }
+    return null;
+  }
+  function visible(t) { return !t.dismissed; }
+  function remove(t) { list = list.filter(function (x) { return x !== t; }); }
+
+  // close hides a popup; a running job's popup is kept (hidden) so that
+  // its result can show it again.
+  function close(t) {
+    if (t.level === "running") { t.dismissed = true; } else { remove(t); }
+  }
+  // show (re)starts a popup's 15 seconds and makes room for it.
+  function show(t, reorder) {
+    var hovered = !t.dismissed && t.left != null;
+    if (t.dismissed || reorder) { t.order = ++seq; }
+    t.dismissed = false;
+    t.deadline = Date.now() + LIFE;
+    t.left = hovered ? LIFE : null;
+    var shown = list.filter(visible).sort(function (a, b) { return a.order - b.order; });
+    while (shown.length > MAX) { close(shown.shift()); }
+  }
+
+  function fill(el, t) {
+    el.className = "toast toast-" + t.level;
+    el.setAttribute("role", t.level === "error" ? "alert" : "status");
+    el.setAttribute("data-level", t.level);
+    el.querySelector("[data-toast-state]").textContent = labels[t.level] || t.level;
+    el.querySelector("[data-toast-cat]").textContent = t.cat || "";
+    el.querySelector("[data-toast-msg]").textContent = t.msg || "";
+    var sub = el.querySelector("[data-toast-sub]");
+    sub.textContent = t.sub || "";
+    sub.hidden = !t.sub;
+    var a = el.querySelector("[data-toast-link]");
+    if (t.link) { a.href = t.link; a.textContent = t.linkText || t.link; a.hidden = false; } else { a.removeAttribute("href"); a.hidden = true; }
+    el.querySelector("[data-toast-close]").hidden = false;
+  }
+  function render() {
+    if (!region) { return; }
+    var want = list.filter(visible).sort(function (a, b) { return a.order - b.order; });
+    var ids = {};
+    want.forEach(function (t) { ids[t.id] = true; });
+    region.querySelectorAll("[data-toast-id]").forEach(function (el) {
+      if (!ids[el.getAttribute("data-toast-id")]) { el.remove(); }
+    });
+    want.forEach(function (t) {
+      var el = region.querySelector('[data-toast-id="' + t.id + '"]');
+      if (!el) {
+        el = tpl.content.firstElementChild.cloneNode(true);
+        el.setAttribute("data-toast-id", t.id);
+        region.appendChild(el);
+      }
+      fill(el, t);
+    });
+    save();
+  }
+
+  // Hovering or focusing a popup stops its clock.
+  function pause(el, on) {
+    var t = find(el.getAttribute("data-toast-id"));
+    if (!t || t.dismissed) { return; }
+    if (on && t.left == null) { t.left = Math.max(t.deadline - Date.now(), 1000); }
+    if (!on && t.left != null) { t.deadline = Date.now() + t.left; t.left = null; }
+    save();
+  }
+
+  // expire closes the popups whose time is up.
+  function expire() {
+    var now = Date.now(), changed = false;
+    list.slice().forEach(function (t) {
+      if (visible(t) && t.left == null && t.deadline <= now) { close(t); changed = true; }
+    });
+    return changed;
+  }
+  function tick() {
+    var now = Date.now();
+    if (expire()) { render(); }
+    if (!polling && now - lastPoll >= POLL) { lastPoll = now; poll(); }
+  }
+
+  // update applies a new state to a job's popup: a new state shows it
+  // again for 15 seconds; new progress text only changes what it says.
+  function update(t, level, msg, extra) {
+    var newState = t.level !== level;
+    t.level = level;
+    t.msg = msg;
+    extra = extra || {};
+    t.link = extra.link || null;
+    t.linkText = extra.linkText || null;
+    if (level !== "running") { t.poll = null; }
+    if (newState) { show(t, false); }
+  }
+
+  function poll() {
+    var jobs = list.filter(function (t) { return t.level === "running" && t.poll; });
+    if (!jobs.length) { return; }
+    polling = true;
+    Promise.all(jobs.map(function (t) {
+      return fetch(t.poll, { credentials: "same-origin", headers: { "Accept": "application/json" } })
+        .then(function (res) { if (!res.ok) { throw new Error(); } return res.json(); })
+        .then(function (st) {
+          if (!st || st.state === "none") { remove(t); return; }
+          if (["running", "success", "warning", "error"].indexOf(st.state) < 0) { return; }
+          update(t, st.state, st.msg || t.msg, st);
+        })
+        .catch(function () { /* try again at the next tick */ });
+    })).then(function () { polling = false; render(); });
+  }
+
+  // A submitted form with data-activity opens a running popup.
+  document.addEventListener("submit", function (ev) {
+    var form = ev.target, by = ev.submitter;
+    var src = by && by.hasAttribute("data-activity") ? by : (form.hasAttribute && form.hasAttribute("data-activity") ? form : null);
+    if (!src || !region) { return; }
+    var id = newID();
+    form.querySelectorAll("input[name=activity][data-activity-input]").forEach(function (i) { i.remove(); });
+    var input = document.createElement("input");
+    input.type = "hidden";
+    input.name = "activity";
+    input.value = id;
+    input.setAttribute("data-activity-input", "");
+    form.appendChild(input);
+    var t = { id: id, activity: true, level: "running", cat: src.getAttribute("data-activity-label") || "",
+      msg: src.getAttribute("data-activity-text") || "", poll: src.getAttribute("data-activity-poll") || null,
+      dismissed: true, started: Date.now() };
+    list.push(t);
+    show(t, true);
+    render();
+  }, true);
+
+  function adopt() {
+    var url = new URL(location.href), mine = url.searchParams.get("activity");
+    // A job's request ended without a result page (a download, the back
+    // button): its popup has nothing to wait for. Jobs that poll go on.
+    list.slice().forEach(function (t) {
+      if (t.activity && t.level === "running" && !t.poll && t.id !== mine) { remove(t); }
+    });
+    region.querySelectorAll(":scope > [data-toast]").forEach(function (el) {
+      var level = el.getAttribute("data-level"), msg = el.querySelector("[data-toast-msg]").textContent;
+      var job = el.getAttribute("data-activity") && find(el.getAttribute("data-activity"));
+      el.remove();
+      if (job) {
+        update(job, level, msg);
+        return;
+      }
+      var t = { id: newID(), level: level, cat: el.querySelector("[data-toast-cat]").textContent, msg: msg, dismissed: true };
+      list.push(t);
+      show(t, true);
+    });
+    // A job whose result page has no popup (nothing to report) ends quietly.
+    var left = mine && find(mine);
+    if (left && left.level === "running" && !left.poll) { remove(left); }
+    if (mine) {
+      url.searchParams.delete("activity");
+      try { history.replaceState(history.state, "", url.pathname + url.search + url.hash); } catch (e) { /* keep the address */ }
+    }
+  }
+
+  function init() {
+    region = document.querySelector("section[data-toasts]");
+    if (!region) { return; }
+    tpl = region.querySelector("template[data-toast-tpl]");
+    var l = region.querySelector("[data-toast-l-running]");
+    ["running", "success", "warning", "error"].forEach(function (k) {
+      labels[k] = l ? l.getAttribute("data-toast-l-" + k) : k;
+    });
+    load();
+    // A popup hovered when the last page was left keeps no clock.
+    list.forEach(function (t) { if (t.left != null) { t.deadline = Date.now() + t.left; t.left = null; } });
+    expire();
+    adopt();
+    render();
+    region.addEventListener("click", function (ev) {
+      var btn = ev.target.closest("[data-toast-close]");
+      if (!btn) { return; }
+      var t = find(btn.closest("[data-toast-id]").getAttribute("data-toast-id"));
+      if (t) { close(t); render(); }
+    });
+    region.addEventListener("mouseover", function (ev) {
+      var el = ev.target.closest("[data-toast-id]");
+      if (el && !el.contains(ev.relatedTarget)) { pause(el, true); }
+    });
+    region.addEventListener("mouseout", function (ev) {
+      var el = ev.target.closest("[data-toast-id]");
+      if (el && !el.contains(ev.relatedTarget)) { pause(el, false); }
+    });
+    region.addEventListener("focusin", function (ev) {
+      var el = ev.target.closest("[data-toast-id]");
+      if (el) { pause(el, true); }
+    });
+    region.addEventListener("focusout", function (ev) {
+      var el = ev.target.closest("[data-toast-id]");
+      if (el && !el.contains(ev.relatedTarget)) { pause(el, false); }
+    });
+    setInterval(tick, 250);
+  }
+  document.addEventListener("DOMContentLoaded", init);
+  // Back to a page from the browser's cache: show what is current.
+  window.addEventListener("pageshow", function (ev) {
+    if (ev.persisted && region) { load(); expire(); render(); }
+  });
+})();

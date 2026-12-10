@@ -15,7 +15,7 @@
     <input type="password" id="new-pw" name="password" autocomplete="new-password" required minlength="{{.Data.MinLen}}">
     <label for="new-pw2">{{T "create.password2"}}</label>
     <input type="password" id="new-pw2" name="password2" autocomplete="new-password" required minlength="{{.Data.MinLen}}">
-    <button type="submit">{{T "create.submit"}}</button>
+    <button type="submit" data-activity="dbcreate" data-activity-label="{{T "activity.dbcreate"}}" data-activity-text="{{T "activity.dbcreate.running"}}">{{T "create.submit"}}</button>
   </form>
 </section>
 {{else if eq $mode "import"}}

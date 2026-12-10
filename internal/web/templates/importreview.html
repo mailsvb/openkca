@@ -87,7 +87,7 @@
         <input type="hidden" name="back" value="{{$h.Here}}">
         <button type="submit" class="secondary">{{T "importitems.cancel"}}</button>
       </form>
-      {{if $rv.New}}<button type="submit" form="import-commit" data-import-submit autofocus>{{T "importitems.import"}} <span class="count" data-import-count>{{$rv.New}}</span></button>{{end}}
+      {{if $rv.New}}<button type="submit" form="import-commit" data-import-submit autofocus data-activity="import" data-activity-label="{{T "activity.import"}}" data-activity-text="{{T "activity.import.running"}}">{{T "importitems.import"}} <span class="count" data-import-count>{{$rv.New}}</span></button>{{end}}
     </div>
   </div>
 </dialog>

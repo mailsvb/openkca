@@ -7,7 +7,7 @@
     <input type="hidden" name="csrf" value="{{.CSRF}}">
     <label for="dh-bits">{{T "dh.bits"}}</label>
     <input type="number" id="dh-bits" name="bits" value="2048" min="{{.Data.Min}}" max="{{.Data.Max}}" step="1" required>
-    <button type="submit">{{T "dh.start"}}</button>
+    <button type="submit" data-activity="dh" data-activity-label="{{T "activity.dh"}}" data-activity-text="{{T "activity.dh.running"}}" data-activity-poll="{{.Data.Base}}dh/status">{{T "dh.start"}}</button>
   </form>
   <p class="muted small">{{T "dh.timing"}}</p>
 </section>

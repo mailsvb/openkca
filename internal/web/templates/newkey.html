@@ -8,7 +8,7 @@
     <span>{{T "col.keytype"}}</span>
     {{template "keypicker" .Data.Picker}}
     <span class="muted small">{{T "newkey.help"}}</span>
-    <button type="submit">{{T "newkey.submit"}}</button>
+    <button type="submit" data-activity="key" data-activity-label="{{T "activity.key"}}" data-activity-text="{{T "activity.key.running"}}">{{T "newkey.submit"}}</button>
   </form>
 </section>
 {{template "foot" .}}

@@ -54,7 +54,7 @@
     {{end}}
     <div class="confirm-actions">
       <form method="dialog"><button type="submit" class="secondary">{{T "confirm.cancel"}}</button></form>
-      {{if not $s.Err}}<button type="submit" form="{{$.Data.ConfirmForm}}" name="action" value="create" autofocus>{{T "confirm.create"}}</button>{{end}}
+      {{if not $s.Err}}<button type="submit" form="{{$.Data.ConfirmForm}}" name="action" value="create" autofocus data-activity="cert" data-activity-label="{{T "activity.cert"}}" data-activity-text="{{T "activity.cert.running"}}">{{T "confirm.create"}}</button>{{end}}
     </div>
   </div>
 </dialog>

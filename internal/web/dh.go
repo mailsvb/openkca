@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"encoding/json"
 	"mime"
 	"net/http"
 	"strconv"
@@ -152,4 +153,25 @@ func (s *Server) dhDownload(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/x-pem-file")
 	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": "dh" + strconv.Itoa(j.Bits) + ".pem"}))
 	w.Write(res)
+}
+
+// dhStatusJSON answers the popup of a running generation (app.js polls it
+// while the job runs): its state ("running", "success", "error", or
+// "none" once there is no job) with the text to show.
+func (s *Server) dhStatusJSON(w http.ResponseWriter, r *http.Request) {
+	out := map[string]string{"state": "none"}
+	if v := dhView(s.dh.get(serverSession(r).ID)); v != nil {
+		pr := s.printer(r)
+		switch {
+		case v.Failed != "":
+			out = map[string]string{"state": "error", "msg": pr.T("dh.failed", v.Failed)}
+		case v.Done:
+			out = map[string]string{"state": "success", "msg": pr.T("dh.done", v.Bits, v.Elapsed),
+				"link": toolBase(r) + "dh/download", "linkText": pr.T("dh.download")}
+		default:
+			out = map[string]string{"state": "running", "msg": pr.T("dh.running", v.Bits, v.Elapsed, v.Tried)}
+		}
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(out)
 }

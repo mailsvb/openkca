@@ -70,8 +70,6 @@
 <div class="public-toolbar">{{template "theme_switch" true}}</div>
 <main>
 {{end}}
-{{if .Error}}<p class="error" role="alert">{{if .ErrorArg}}{{T .Error .ErrorArg}}{{else}}{{T .Error}}{{end}}</p>{{end}}
-{{if .Notice}}<p class="notice" role="status">{{if .NoticeArg}}{{T .Notice .NoticeArg}}{{else}}{{T .Notice}}{{end}}</p>{{end}}
 {{end}}
 
 {{define "foot"}}
@@ -80,8 +78,41 @@
 {{if .DB}}{{template "dbdialogs" .}}{{end}}
 {{with .Side}}{{range .Databases}}{{if and .Status.Openable (not (index $.Side.Open .Name))}}{{template "dbopen" (dict "DB" . "Side" $.Side "CSRF" $.CSRF)}}{{end}}{{end}}{{end}}
 {{end}}
+{{template "toasts" .}}
 </body>
 </html>
+{{end}}
+
+{{/* toasts: the notification popups in the bottom right corner: the
+     page's error (red) and notice (green, or yellow for a warning). app.js
+     keeps them for 15 seconds, at most three at a time, and adds the
+     popups of lengthy jobs (see activity.go); it builds those from the
+     template inside. The error page shows its message in the page instead. */}}
+{{define "toasts"}}{{$cat := ""}}{{if .Title}}{{$cat = T .Title}}{{end}}
+<section class="toasts" aria-label="{{T "toast.region"}}" data-toasts>
+{{- if and .Error (ne .Title "error.title")}}{{$m := T .Error}}{{if .ErrorArg}}{{$m = T .Error .ErrorArg}}{{end}}
+{{template "toast" (dict "Level" "error" "Cat" $cat "Msg" $m "Activity" .Activity)}}{{end}}
+{{- if .Notice}}{{$m := T .Notice}}{{if .NoticeArg}}{{$m = T .Notice .NoticeArg}}{{end}}
+{{template "toast" (dict "Level" .NoticeLevel "Cat" $cat "Msg" $m "Activity" .Activity)}}{{end}}
+<template data-toast-tpl>{{template "toast" (dict "Level" "running" "Cat" "" "Msg" "" "Activity" "")}}</template>
+<span hidden data-toast-l-running="{{T "toast.state.running"}}" data-toast-l-success="{{T "toast.state.success"}}" data-toast-l-warning="{{T "toast.state.warning"}}" data-toast-l-error="{{T "toast.state.error"}}"></span>
+</section>
+{{end}}
+
+{{/* toast: one popup: Level (running, success, warning or error), Cat
+     (the category, shown in capitals), Msg, Activity (the popup id the
+     submitted form chose, "" for none). */}}
+{{define "toast"}}
+<div class="toast toast-{{.Level}}" role="{{if eq .Level "error"}}alert{{else}}status{{end}}" data-toast data-level="{{.Level}}"{{if .Activity}} data-activity="{{.Activity}}"{{end}}>
+  <div class="toast-head">
+    <span class="toast-pill"><span class="toast-dot" aria-hidden="true"></span><span data-toast-state>{{T (print "toast.state." .Level)}}</span></span>
+    <span class="toast-cat" data-toast-cat>{{.Cat}}</span>
+    <button type="button" class="icon-button toast-close" data-toast-close aria-label="{{T "toast.close"}}" title="{{T "toast.close"}}" hidden>{{template "icon" "close"}}</button>
+  </div>
+  <p class="toast-msg" data-toast-msg>{{.Msg}}</p>
+  <p class="toast-sub" data-toast-sub hidden></p>
+  <a class="toast-link" data-toast-link hidden></a>
+</div>
 {{end}}
 
 {{/* dbstatus_menu: the open database's state in the app bar: a green

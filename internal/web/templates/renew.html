@@ -29,7 +29,7 @@
     <input type="datetime-local" id="invaldate" name="invaldate" value="{{.Data.Now}}">
     {{end}}
     <label for="keypass">{{T "editor.keypass"}}</label><input type="password" id="keypass" name="keypass" autocomplete="off">
-    <span></span><div><button type="submit">{{T "renew.submit"}}</button></div>
+    <span></span><div><button type="submit" data-activity="renew" data-activity-label="{{T "activity.renew"}}" data-activity-text="{{T "activity.renew.running"}}">{{T "renew.submit"}}</button></div>
   </form>
   <p class="muted small">{{T "renew.help"}}</p>
 </section>

@@ -1,3 +1,4 @@
 {{template "head" .}}
+{{if .Error}}<p class="error" role="alert">{{T .Error}}</p>{{end}}
 <p><a href="/">{{T "error.back"}}</a></p>
 {{template "foot" .}}

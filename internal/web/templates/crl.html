@@ -20,7 +20,7 @@
       {{if .Data.HasSAN}}<label><input type="checkbox" name="issueralt" value="1"{{if $o.IssuerAlt}} checked{{end}}> {{T "crlgen.issueralt"}}</label>{{end}}
     </div>
     {{if .Data.KeyOwn}}<label for="keypass">{{T "editor.keypass"}}</label><input type="password" id="keypass" name="keypass" autocomplete="off">{{end}}
-    <span></span><div><button type="submit">{{T "crlgen.submit"}}</button></div>
+    <span></span><div><button type="submit" data-activity="crl" data-activity-label="{{T "activity.crl"}}" data-activity-text="{{T "activity.crl.running"}}">{{T "crlgen.submit"}}</button></div>
   </form>
   <p class="muted small">{{T "editor.utc"}}</p>
 </section>

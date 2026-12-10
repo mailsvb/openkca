@@ -71,7 +71,7 @@
     <select id="sub-usage" name="usage">{{range $f.Usages}}<option value="{{.}}">{{T (print "pgpkey.usage." .)}}</option>{{end}}</select>
     {{if $f.OwnPass}}<label for="sub-kp">{{T "editor.keypass"}}</label><input type="password" id="sub-kp" name="keypass" autocomplete="off">{{end}}
     <span class="muted small">{{T "pgpkey.addsubkey.help"}}</span>
-    <button type="submit" class="secondary">{{T "pgpkey.addsubkey.submit"}}</button>
+    <button type="submit" class="secondary" data-activity="pgpsubkey" data-activity-label="{{T "activity.pgpsubkey"}}" data-activity-text="{{T "activity.pgpsubkey.running"}}">{{T "pgpkey.addsubkey.submit"}}</button>
   </form>
 </section>
 {{end}}
@@ -98,7 +98,7 @@
     {{if $f.SubkeySpec}}<label><input type="checkbox" name="subkey" value="1" checked> {{T "pgpkey.create.subkey" $f.SubkeySpec}}</label>{{end}}
     {{template "pgpparams" (dict "Versions" $f.Versions "Version" (index $f.Versions 0) "Expiries" $f.Expiries "Expiry" (index $f.Expiries 0))}}
     {{if $f.OwnPass}}<label for="create-kp">{{T "editor.keypass"}}</label><input type="password" id="create-kp" name="keypass" autocomplete="off">{{end}}
-    <button type="submit">{{T "pgpkey.create.submit"}}</button>
+    <button type="submit" data-activity="pgpkey" data-activity-label="{{T "activity.pgpkey"}}" data-activity-text="{{T "activity.pgpkey.running"}}">{{T "pgpkey.create.submit"}}</button>
   </form>
 </section>
 {{end}}

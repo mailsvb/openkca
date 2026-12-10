@@ -18,7 +18,7 @@
     <select id="version" name="version">{{$v := .Data.Version}}{{range .Data.Versions}}<option value="{{.}}"{{if eq . $v}} selected{{end}}>{{T (print "pgpkey.version." .)}}</option>{{end}}</select>
     {{else}}<input type="hidden" name="version" value="{{index .Data.Versions 0}}">{{end}}
     <span class="muted small">{{T "newpgpkey.help"}}</span>
-    <button type="submit">{{T "newkey.submit"}}</button>
+    <button type="submit" data-activity="pgpkey" data-activity-label="{{T "activity.pgpkey"}}" data-activity-text="{{T "activity.pgpkey.running"}}">{{T "newkey.submit"}}</button>
   </form>
 </section>
 {{template "foot" .}}

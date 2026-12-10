@@ -10,7 +10,7 @@
     <label for="comment">{{T "newsshkey.comment"}}</label>
     <input type="text" id="comment" name="comment" value="{{.Data.Comment}}" placeholder="{{T "newsshkey.comment.placeholder"}}">
     <span class="muted small">{{T "newsshkey.help"}}</span>
-    <button type="submit">{{T "newkey.submit"}}</button>
+    <button type="submit" data-activity="sshkey" data-activity-label="{{T "activity.sshkey"}}" data-activity-text="{{T "activity.sshkey.running"}}">{{T "newkey.submit"}}</button>
   </form>
 </section>
 {{template "foot" .}}
