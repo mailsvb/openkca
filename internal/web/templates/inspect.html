@@ -2,34 +2,32 @@
      imported, one business card per object; related objects are stacked.
      Each card opens a Details and an ASN.1 overlay. */}}
 {{template "head" .}}
-<h1>{{T "inspect.heading"}}</h1>
-<section class="card inspect-upload">
-  <p class="muted">{{T "inspect.intro"}}</p>
-  <form class="importform inspect-form" hx-post="{{.Data.Base}}inspect" hx-encoding="multipart/form-data" hx-target="#inspect-board" hx-swap="outerHTML" data-import-form data-max="{{.Data.MaxUploadMB}}" data-toolarge="{{T "importitems.error.toolarge"}}">
-    <p class="error" role="alert" data-import-error hidden></p>
-    <label class="dropzone" data-dropzone>
-      <input type="file" name="file" multiple class="dropzone-input" data-dropinput>
-      <span class="dropzone-icon" aria-hidden="true">{{template "icon" "inspect"}}</span>
-      <strong class="dropzone-title">{{T "importitems.drop"}}</strong>
-      <span class="dropzone-cta">{{T "importitems.choose"}}</span>
-      <span class="muted small">{{T "inspect.formats"}}</span>
-      <span class="muted small">{{T "inspect.limit" .Data.MaxUploadMB}}</span>
-    </label>
-    <ul class="dropfiles" data-dropfiles data-remove="{{T "importitems.remove"}}" hidden></ul>
-    <details class="pastebox" data-pastebox>
-      <summary>{{T "importitems.pastetext"}}</summary>
-      <textarea name="pem" rows="6" class="mono small" aria-label="{{T "importitems.pastetext"}}" placeholder="{{T "importitems.paste.placeholder"}}"></textarea>
-    </details>
-    <div class="inspect-formrow">
-      <div class="inspect-pw">
+<div class="page-head">
+  <h1>{{T "inspect.heading"}}</h1>
+  <div class="newbuttons"><a class="button" href="?dialog=import" data-open-dialog="inspect-import">{{template "icon" "upload"}}<span class="btn-label">{{T "inspect.import.open"}}</span></a></div>
+</div>
+{{template "inspectboard" .}}
+{{template "dlg" (dict "ID" "inspect-import" "Open" .Data.ImportOpen "Icon" "upload" "Title" "inspect.import.heading" "Sub" (T "inspect.intro") "Wide" true)}}
+      <form class="importform inspect-form" hx-post="{{.Data.Base}}inspect" hx-encoding="multipart/form-data" hx-target="#inspect-board" hx-swap="outerHTML" data-import-form data-close-on-success data-max="{{.Data.MaxUploadMB}}" data-toolarge="{{T "importitems.error.toolarge"}}">
+        <p class="error" role="alert" data-import-error hidden></p>
+        <label class="dropzone" data-dropzone>
+          <input type="file" name="file" multiple class="dropzone-input" data-dropinput>
+          <span class="dropzone-icon" aria-hidden="true">{{template "icon" "inspect"}}</span>
+          <strong class="dropzone-title">{{T "importitems.drop"}}</strong>
+          <span class="dropzone-cta">{{T "importitems.choose"}}</span>
+          <span class="muted small">{{T "inspect.formats"}}</span>
+          <span class="muted small">{{T "inspect.limit" .Data.MaxUploadMB}}</span>
+        </label>
+        <ul class="dropfiles" data-dropfiles data-remove="{{T "importitems.remove"}}" hidden></ul>
+        <details class="pastebox" data-pastebox>
+          <summary>{{T "importitems.pastetext"}}</summary>
+          <textarea name="pem" rows="6" class="mono small" aria-label="{{T "importitems.pastetext"}}" placeholder="{{T "importitems.paste.placeholder"}}"></textarea>
+        </details>
         <label for="inspect-pw">{{T "inspect.password"}}</label>
         <input type="password" id="inspect-pw" name="password" autocomplete="off">
-      </div>
-      <button type="submit" data-import-check>{{T "inspect.submit"}}</button>
-    </div>
-  </form>
-</section>
-{{template "inspectboard" .}}
+        <div class="dialog-actions"><button type="submit" data-import-check>{{T "inspect.submit"}}</button><button type="button" class="secondary dialog-cancel" data-close-dialog>{{T "dialog.cancel"}}</button></div>
+      </form>
+{{template "dialogfoot"}}
 <dialog class="dialog dialog-wide confirm inspect-dlg" id="inspect-dlg" aria-labelledby="inspect-dlg-h"{{if .Data.Open}} open data-autoopen{{end}} data-inspect-dlg>
   <div class="confirm-box" id="inspect-dlg-body">{{if eq .Data.Open "details"}}{{template "inspectdetails" .}}{{else if eq .Data.Open "asn1"}}{{template "inspectasn1" .}}{{end}}</div>
 </dialog>
@@ -60,6 +58,7 @@
   <ul class="inspect-groups">
   {{range $b.Locked}}
     <li class="inspect-group">
+      <div class="inspect-single"><div class="stack-cards"><div class="stack-slot pos-0">
       <article class="inspect-card kind-locked">
         <header class="ic-head">
           <span class="ii-icon" aria-hidden="true">{{template "icon" "lock"}}</span>
@@ -74,6 +73,7 @@
           <button type="submit" class="secondary">{{T "inspect.unlock"}}</button>
         </form>
       </article>
+      </div></div><div class="stack-nav" aria-hidden="true"></div></div>
     </li>
   {{end}}
   {{range $b.Groups}}{{$n := len .Cards}}
@@ -100,7 +100,10 @@
         </div>
       </div>
     {{else}}
-      {{template "inspectcard" (dict "C" (index .Cards 0) "Base" $base "CSRF" $csrf)}}
+      <div class="inspect-single">
+        <div class="stack-cards"><div class="stack-slot pos-0">{{template "inspectcard" (dict "C" (index .Cards 0) "Base" $base "CSRF" $csrf)}}</div></div>
+        <div class="stack-nav" aria-hidden="true"></div>
+      </div>
     {{end}}
     </li>
   {{end}}
@@ -123,18 +126,14 @@
     <div class="ii-title"><span class="ii-kind">{{$c.Label}}</span><strong class="ic-name" title="{{$c.Title}}">{{$c.Title}}</strong></div>
     {{template "inspectremove" (dict "ID" $c.ID "Base" $base "CSRF" .CSRF)}}
   </header>
-  {{with $c.Item.Subject}}<p class="ii-dn mono">{{.}}</p>{{end}}
-  {{if eq $c.Kind "cert"}}<p class="ic-line"><span class="chain-label">{{T "confirm.issuedby"}}</span> <span>{{if $c.Item.SelfSigned}}{{T "editor.selfsigned"}}{{else}}{{$c.Item.Issuer}}{{end}}</span></p>
-  {{else if $c.Item.Issuer}}<p class="ic-line"><span class="chain-label">{{T "confirm.issuedby"}}</span> <span>{{$c.Item.Issuer}}</span></p>{{end}}
   {{with $c.Item.Facts}}<dl class="confirm-facts ic-facts">{{range .}}<div{{if .State}} class="fact-{{.State}}"{{end}}><dt>{{T .Label}}</dt><dd{{if .Mono}} class="mono"{{end}} title="{{if .Title}}{{.Title}}{{else}}{{.Value}}{{end}}">{{.Value}}</dd></div>{{end}}</dl>{{end}}
-  {{with $c.Item.Band}}
-  <div class="ic-band band-{{.State}}">
+  {{with $c.Item.Band}}{{$state := print (T (print "importitems.band." .State)) (and .Note (print " · " .Note))}}
+  <div class="ic-band band-{{.State}}" title="{{$state}}">
     <span class="mono">{{.From}}</span><span class="vline" aria-hidden="true"></span><span class="mono">{{.To}}</span>
-    <span class="band-state">{{T (print "importitems.band." .State)}}{{if .Note}} · {{.Note}}{{end}}</span>
+    <span class="sr-only">{{$state}}</span>
   </div>
   {{end}}
-  {{with $c.Item.Chips}}<div class="ii-chips">{{range .}}<span class="chip mono">{{.}}</span>{{end}}</div>{{end}}
-  {{with $c.Relations}}<ul class="ic-rels">{{range .}}<li>{{template "icon" .Icon}}<span>{{T .Key}}</span> <strong>{{.Name}}</strong></li>{{end}}</ul>{{end}}
+  {{with $c.Relations}}<ul class="ic-rels">{{range .}}<li>{{template "icon" .Icon}}<span>{{T .Key}}</span> <strong title="{{.Name}}">{{.Name}}</strong>{{with .Note}} <span class="ic-rel-note">({{.}})</span>{{end}}</li>{{end}}</ul>{{end}}
   <footer class="ic-foot">
     <span class="ic-src">
       {{with $c.Format}}<span class="chip">{{.}}</span>{{end}}

@@ -105,6 +105,11 @@ func TestInspector(t *testing.T) {
 	if b := body(t, r); r.StatusCode != 200 || !strings.Contains(b, `hx-post="/inspect"`) || !strings.Contains(b, `href="/inspect" aria-current="page"`) {
 		t.Fatalf("page: %d", r.StatusCode)
 	}
+	// the upload is an overlay behind the Import button, open with ?dialog=import
+	r, _ = c.Get(ts.URL + "/inspect?dialog=import")
+	if b := body(t, r); !strings.Contains(b, `data-open-dialog="inspect-import"`) || !strings.Contains(b, `id="inspect-import" aria-labelledby="inspect-import-h" open data-autoopen`) {
+		t.Error("no import overlay")
+	}
 	// a certificate, its key and an unsupported file: one stack, one rejection
 	b := inspectUpload(t, c, ts, "/", csrf, "", map[string][]byte{
 		"leaf.pem": fx.certPEM, "leaf.key": fx.keyPEM, "notes.txt": []byte("hello world"),
@@ -124,8 +129,15 @@ func TestInspector(t *testing.T) {
 	if leaf < 0 || caAt < 0 || leaf > caAt {
 		t.Errorf("order: leaf at %d, CA at %d", leaf, caAt)
 	}
-	if !strings.Contains(b, "Issued by</span> <strong>Inspect CA") {
+	if !strings.Contains(b, "Issued by</span> <strong title=\"Inspect CA\">Inspect CA") {
 		t.Error("no issuer relation")
+	}
+	// the self-signed CA names itself; the subject is a tile, the state only a colour
+	if !strings.Contains(b, `Issued by</span> <strong title="Inspect CA">Inspect CA</strong> <span class="ic-rel-note">(Self-signed)</span>`) {
+		t.Error("the CA is not marked self-signed")
+	}
+	if !strings.Contains(b, "<dt>Common name</dt>") || strings.Contains(b, "ii-dn") || strings.Contains(b, "band-state") || strings.Contains(b, "ii-chips") {
+		t.Errorf("card content:\n%s", b)
 	}
 	ids := cardRE.FindAllStringSubmatch(b, -1)
 	// details and ASN.1 of each card

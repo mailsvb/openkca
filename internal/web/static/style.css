@@ -1352,10 +1352,7 @@ form .toggle:not(.crit) { font-weight: 400; }
 
 /* ---------- Inspector: business cards, stacks of related cards, and the
    Details and ASN.1 overlay ---------- */
-.inspect-form { display: grid; gap: .8rem; }
 .inspect-form .dropzone-input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
-.inspect-formrow { display: flex; flex-wrap: wrap; gap: .6rem 1rem; align-items: end; justify-content: space-between; }
-.inspect-pw { display: grid; gap: 4px; flex: 1 1 240px; max-width: 360px; }
 .inspect-board { margin: 0 0 1.5rem; }
 .inspect-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin: 0 0 .9rem; flex-wrap: wrap; }
 .inspect-toolbar form { margin: 0; }
@@ -1368,15 +1365,19 @@ form .toggle:not(.crit) { font-weight: 400; }
 }
 .inspect-empty-art span:nth-child(2) { transform: translate(8px, 8px); opacity: .7; z-index: -1; }
 .inspect-empty-art span:nth-child(3) { transform: translate(16px, 16px); opacity: .4; z-index: -2; }
+/* every card has the same size: all rows are as high as the highest
+   (1fr rows in a grid of no set height), every group has the same frame
+   (a single card the stack's padding and an empty nav row), and the cards
+   of a stack lie in one grid cell, so the ones behind count too */
 .inspect-groups {
-  list-style: none; margin: 0; padding: 0; display: grid; gap: 1.4rem 1.1rem; align-items: start;
+  list-style: none; margin: 0; padding: 0; display: grid; gap: 1.4rem 1.1rem; grid-auto-rows: 1fr;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr));
 }
 .inspect-group { min-width: 0; }
 
 .inspect-card {
   --kind: var(--accent);
-  position: relative; display: grid; gap: .6rem; min-width: 0; padding: .9rem 1rem .75rem 1.2rem; overflow: hidden;
+  position: relative; display: flex; flex-direction: column; gap: .6rem; height: 100%; min-width: 0; padding: .9rem 1rem .75rem 1.2rem; overflow: hidden;
   border: 1px solid var(--border); border-radius: 14px; background: var(--surface); box-shadow: var(--elev-1);
   transition: box-shadow var(--dur) var(--ease), border-color var(--dur) var(--ease);
 }
@@ -1397,35 +1398,35 @@ form .toggle:not(.crit) { font-weight: 400; }
 .ic-name { display: block; font-size: 1.02rem; color: var(--heading); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ic-remove { margin: 0; align-self: start; position: relative; z-index: 1; }
 .ic-remove .icon-button { width: 30px; height: 30px; color: var(--muted); }
-.ic-line { margin: 0; font-size: .85rem; overflow-wrap: anywhere; }
 .ic-note { margin: 0; font-size: .88rem; color: var(--muted); }
 .ic-note.ic-bad { color: var(--bad); }
 .ic-unlock { display: flex; gap: .5rem; margin: 0; }
 .ic-unlock input { flex: 1; min-width: 0; }
-.ic-facts { grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: .45rem; }
+.ic-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .45rem; }
 .ic-facts > div { padding: .45rem .65rem; }
 .ic-facts dd { font-size: .86rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ic-facts .fact-ok dd { color: var(--ok); }
 .ic-facts .fact-bad dd { color: var(--bad); }
-.ic-band { display: grid; grid-template-columns: auto minmax(30px, 1fr) auto; align-items: center; gap: .1rem .6rem; font-size: .78rem; }
-.ic-band .vline { height: 3px; }
-.ic-band .band-state { grid-column: 1 / -1; text-align: center; font-weight: 600; color: var(--accent); }
-.ic-band.band-expired .band-state, .ic-band.band-overdue .band-state { color: var(--bad); }
+/* the validity only in colour: green, yellow (not yet or soon), red */
+.ic-band { display: grid; grid-template-columns: auto minmax(30px, 1fr) auto; align-items: center; gap: .6rem; font-size: .78rem; }
+.ic-band .vline { height: 3px; background: var(--ok); }
+.ic-band.band-soon .vline { background: var(--mitel-yellow); }
+.ic-band.band-future .vline { background: repeating-linear-gradient(90deg, var(--mitel-yellow) 0 6px, transparent 6px 11px); }
 .ic-band.band-expired .vline, .ic-band.band-overdue .vline { background: var(--bad-strong); }
-.ic-band.band-soon .band-state, .ic-band.band-future .band-state { color: var(--warn); }
 .ii-chips { display: flex; flex-wrap: wrap; gap: 4px; }
-.inspect-card .ii-chips { max-height: 3.4rem; overflow: hidden; }
 .ic-rels { list-style: none; margin: 0; padding: 0; display: grid; gap: 3px; font-size: .82rem; }
 .ic-rels li { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .ic-rels li > span { color: var(--muted); white-space: nowrap; }
-.ic-rels strong, .ic-rels a { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ic-rels strong, .ic-rels a { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ic-rels .ic-rel-note { flex: none; color: var(--muted); }
 .ic-rels svg.icon { width: 15px; height: 15px; flex: none; color: var(--kind, var(--accent)); }
 .ic-rels-list { font-size: .92rem; gap: 6px; }
-.ic-foot { display: flex; align-items: center; justify-content: space-between; gap: .5rem; flex-wrap: wrap; padding-top: .55rem; border-top: 1px solid var(--border); }
-.ic-src { display: flex; align-items: center; gap: 5px; min-width: 0; flex: 1 1 auto; flex-wrap: wrap; }
-.ic-src .chip { font-size: .72rem; }
+/* the source in one row, the buttons always in the last */
+.ic-foot { display: grid; gap: .5rem; margin-top: auto; padding-top: .55rem; border-top: 1px solid var(--border); }
+.ic-src { display: flex; align-items: center; gap: 5px; min-width: 0; }
+.ic-src .chip { flex: none; font-size: .72rem; }
 .chip-from { background: color-mix(in srgb, var(--kind) 15%, transparent); }
-.ic-file { font-size: .72rem; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 16ch; }
+.ic-file { flex: 1 1 auto; min-width: 0; font-size: .72rem; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ic-actions { display: flex; gap: 4px; align-items: center; }
 .ic-actions form { margin: 0; }
 a.mini, button.mini {
@@ -1437,14 +1438,11 @@ a.mini:hover, button.mini:hover { border-color: var(--kind, var(--accent)); colo
 button.mini svg.icon { width: 15px; height: 15px; }
 
 /* a stack: the cards lie in one grid cell; the ones behind peek out */
-.inspect-stack { display: grid; gap: .55rem; border-radius: 16px; outline: none; }
+.inspect-stack, .inspect-single { display: grid; grid-template-rows: minmax(0, 1fr) auto; gap: .55rem; height: 100%; border-radius: 16px; outline: none; }
 .inspect-stack:focus-visible { box-shadow: var(--ring); }
-/* the top card sets the size; the ones behind take the same box */
-.stack-cards { position: relative; padding: 0 18px 18px 0; }
-.stack-slot { min-width: 0; transition: transform .28s var(--ease), opacity .28s var(--ease); }
-.stack-slot.pos-0 { position: relative; z-index: 5; }
-.stack-slot:not(.pos-0) { position: absolute; inset: 0 18px 18px 0; }
-.stack-slot:not(.pos-0) .inspect-card { height: 100%; }
+.stack-cards { display: grid; min-width: 0; padding: 0 18px 18px 0; }
+.stack-slot { grid-area: 1 / 1; position: relative; min-width: 0; transition: transform .28s var(--ease), opacity .28s var(--ease); }
+.stack-slot.pos-0 { z-index: 5; }
 .stack-slot.pos-1 { z-index: 4; transform: translate(6px, 6px); cursor: pointer; }
 .stack-slot.pos-2 { z-index: 3; transform: translate(12px, 12px); cursor: pointer; }
 .stack-slot.pos-3 { z-index: 2; transform: translate(18px, 18px); cursor: pointer; }
@@ -1453,14 +1451,14 @@ button.mini svg.icon { width: 15px; height: 15px; }
 .stack-slot:not(.pos-0) .inspect-card > * { visibility: hidden; }
 .stack-slot.pos-1:hover .inspect-card { border-color: var(--kind); }
 .inspect-stack:not([data-top]) .stack-slot:not(.pos-0) { display: none; }
-.stack-nav { display: flex; align-items: center; gap: .35rem; flex-wrap: wrap; }
-.stack-nav .icon-button { width: 30px; height: 30px; }
+.stack-nav { display: flex; align-items: center; gap: .35rem; min-height: 30px; min-width: 0; }
+.stack-nav .icon-button { flex: none; width: 30px; height: 30px; }
 .stack-nav .stack-next svg.icon { transform: scaleX(-1); }
 .stack-pos { min-width: 2.6rem; text-align: center; font-size: .8rem; color: var(--muted); }
-.stack-chips { display: flex; gap: 4px; flex-wrap: wrap; margin-right: auto; }
+.stack-chips { display: flex; gap: 4px; min-width: 0; margin-right: auto; overflow-x: auto; scrollbar-width: none; }
 .stack-chip {
   --kind: var(--accent);
-  display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; min-height: 0; padding: 0;
+  display: inline-flex; flex: none; align-items: center; justify-content: center; width: 28px; height: 28px; min-height: 0; padding: 0;
   border-radius: 9px; border: 1px solid transparent; background: color-mix(in srgb, var(--kind) 12%, transparent); color: var(--kind); box-shadow: none;
 }
 .stack-chip svg.icon { width: 16px; height: 16px; }
@@ -1471,7 +1469,7 @@ button.mini svg.icon { width: 15px; height: 15px; }
 .stack-chip.kind-crl { --kind: var(--bad-strong); }
 .stack-chip.kind-template { --kind: var(--ok); }
 .stack-chip.kind-params { --kind: var(--muted); }
-.stack-import { margin: 0; }
+.stack-import { flex: none; margin: 0; }
 
 /* the overlay */
 dialog.inspect-dlg { width: min(860px, calc(100vw - 2rem)); }
@@ -1522,5 +1520,4 @@ dialog.inspect-dlg { width: min(860px, calc(100vw - 2rem)); }
   .inspect-tabs { padding: 0 1rem; }
   .asn1-pos { min-width: 0; }
   .asn1-n > summary, .asn1-leaf { flex-wrap: wrap; }
-  .ic-file { max-width: 12ch; }
 }

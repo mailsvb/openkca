@@ -2,6 +2,7 @@ package web
 
 import (
 	"bytes"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"io"
@@ -170,7 +171,7 @@ func (s *Server) inspectPage(w http.ResponseWriter, r *http.Request) {
 	pr := s.printer(r)
 	b := s.inspectBoard(r, false)
 	p := &page{Title: "inspect.title", Data: map[string]any{"Base": toolBase(r), "InDB": r.PathValue("name") != "",
-		"MaxUploadMB": s.cfg.MaxUpload >> 20, "Open": ""}}
+		"MaxUploadMB": s.cfg.MaxUpload >> 20, "Open": "", "ImportOpen": r.URL.Query().Get("dialog") == "import"}}
 	if b != nil {
 		b.mu.Lock()
 		p.Data["Board"] = s.inspectView(pr.T, b, r.PathValue("name") != "")
@@ -471,8 +472,9 @@ type inspectCard struct {
 type inspectRel struct {
 	Key  string // message key
 	Name string
-	ID   string
+	ID   string // the other item; "" when it is not on the board
 	Icon string // the other item's kind
+	Note string // shown in brackets after the name, such as "Self-signed"
 }
 
 func (s *Server) inspectView(t func(string, ...any) string, b *inspectBoard, inDB bool) *inspectBoardView {
@@ -527,6 +529,17 @@ func (s *Server) inspectCardOf(t func(string, ...any) string, it *inspect.Item, 
 		if ca, _ := pki.CAPathLen(o.DER); ca {
 			c.Label = t("inspect.kind.ca")
 		}
+		c.Item.Facts = append(c.Item.Facts, cnFact(pki.DescribeCert(o.DER).CommonName, c.Item.Subject))
+	case inspect.KindRequest:
+		c.Label = t("importitems.kind." + c.Kind)
+		c.Item.Facts = append(c.Item.Facts, cnFact(pki.DescribeRequest(o.DER).CommonName, c.Item.Subject))
+	case inspect.KindCRL:
+		c.Label = t("importitems.kind." + c.Kind)
+		if l, err := x509.ParseRevocationList(o.DER); err == nil {
+			if cn := pki.CommonName(l.RawIssuer); cn != "" {
+				c.Item.Issuer = cn
+			}
+		}
 	case inspect.KindKey:
 		c.Private = o.Private != nil
 		c.Label = t("inspect.kind.publickey")
@@ -552,7 +565,34 @@ func (s *Server) inspectCardOf(t func(string, ...any) string, it *inspect.Item, 
 				Icon: kindIcons[typeKinds[rel.Other.Obj.Type]]})
 		}
 	}
+	// The issuer is named among the relations: the item itself when it is
+	// self-signed, its name on the board, else the issuer's common name.
+	switch {
+	case it.Kind == inspect.KindCert && c.Item.SelfSigned:
+		c.Relations = append([]inspectRel{{Key: "inspect.rel.issuedby", Name: c.Title, Icon: c.Icon,
+			Note: t("editor.selfsigned")}}, c.Relations...)
+	case c.Item.Issuer != "" && !hasIssuerRel(c.Relations):
+		c.Relations = append([]inspectRel{{Key: "inspect.rel.issuedby", Name: c.Item.Issuer, Icon: kindIcons["cert"]}}, c.Relations...)
+	}
 	return c
+}
+
+// cnFact is the common name tile of a certificate or request; the whole
+// subject is its tooltip.
+func cnFact(cn, subject string) importFact {
+	if cn == "" {
+		cn = "—"
+	}
+	return importFact{Label: "inspect.fact.cn", Value: cn, Title: subject}
+}
+
+func hasIssuerRel(rels []inspectRel) bool {
+	for _, r := range rels {
+		if r.Key == "inspect.rel.issuedby" || r.Key == "inspect.rel.maybeby" {
+			return true
+		}
+	}
+	return false
 }
 
 // inspectDetail is the content of the Details overlay.

@@ -787,6 +787,9 @@
       check.removeAttribute("aria-busy");
       // A form on a page stays for the next files.
       if (!dlg && ev.detail && ev.detail.successful) { clearForm(); return; }
+      // An overlay that only adds to the page (the inspector) closes; its
+      // close listener clears it for the next files.
+      if (dlg && form.hasAttribute("data-close-on-success") && ev.detail && ev.detail.successful) { dlg.close(); return; }
       update();
     });
     if (dlg) { dlg.addEventListener("close", clearForm); }
