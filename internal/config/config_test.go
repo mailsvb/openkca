@@ -264,3 +264,23 @@ func TestWebAuthn(t *testing.T) {
 		}
 	}
 }
+
+func TestCheckRPID(t *testing.T) {
+	for rp, ok := range map[string]bool{"": true, "ca.example.org": true, "localhost": true,
+		"192.0.2.1": false, "https://ca.example.org": false, "ca.example.org:443": false, "ca.example.org/x": false} {
+		if err := CheckRPID(rp); (err == nil) != ok {
+			t.Errorf("CheckRPID(%q) = %v", rp, err)
+		}
+	}
+}
+
+func TestNewFileRPID(t *testing.T) {
+	b := NewFile(Settings{Listen: DefaultListen, CRLListen: DefaultCRLListen, HTTPS: true, RPID: "ca.example.org"})
+	c, err := Parse(b, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w := c.General.WebAuthn; w.RPID != "ca.example.org" || len(w.Origins) != 2 || w.Origins[1] != "https://ca.example.org:9080" {
+		t.Errorf("webauthn = %+v", w)
+	}
+}

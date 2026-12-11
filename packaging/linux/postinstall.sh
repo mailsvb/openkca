@@ -8,9 +8,12 @@
 # /etc/openkca/config.yaml is removed by rpm after this script, or kept as
 # config.yaml.rpmsave if it had been changed.
 #
-# A first install has no configuration: OpenKCA does not start without a
-# server password, so openkca setup writes the default configuration with a
-# random one, which goes into initial-password, readable by root alone.
+# A first install has no configuration: the service then serves the setup
+# wizard over HTTPS on port 9080, which asks for the server password, HTTPS
+# or plain HTTP and the passkey host name and writes the configuration. It
+# asks for a one-time token, which is in the service's log. (Installs
+# up to 0.20 wrote a random server password into initial-password instead;
+# an upgrade keeps it.)
 #
 # Then the service is enabled and started on an install, and restarted into
 # the new binary on an upgrade, unless it had been stopped. Without systemd
@@ -50,17 +53,6 @@ if [ ! -e "$config" ] && [ -f "$old_dir/config.yaml" ]; then
     fi
 fi
 
-if [ ! -e "$config" ]; then
-    pw=$(head -c 18 /dev/urandom | base64)
-    if printf '%s\n' "$pw" | runuser -u openkca -- /usr/bin/openkca setup --config "$config" --password-stdin >/dev/null 2>&1; then
-        (umask 077 && printf '%s\n' "$pw" > "$initial")
-        chown root:root "$initial"
-        echo "openkca: the initial server password is in $initial"
-    else
-        echo "openkca: no configuration written; run: sudo -u openkca openkca setup"
-    fi
-fi
-
 if [ -d /run/systemd/system ]; then
     systemctl daemon-reload >/dev/null 2>&1 || :
     if [ "${1:-1}" -eq 1 ]; then
@@ -68,6 +60,12 @@ if [ -d /run/systemd/system ]; then
     else
         systemctl try-restart openkca.service >/dev/null 2>&1 || :
     fi
+fi
+if [ ! -e "$config" ]; then
+    echo "openkca: finish the first start in the browser at https://<this host>:9080/"
+    echo "openkca: it asks for the one-time setup token in the log: sudo journalctl -u openkca | grep setup_token"
+    echo "openkca: or set it up in a terminal instead: sudo -u openkca openkca setup && sudo systemctl restart openkca"
+    exit 0
 fi
 # the port of general.listen, the first listen line
 port=$(sed -n 's/^  listen: *"\{0,1\}[^"]*:\([0-9]*\)"\{0,1\}.*/\1/p' "$config" 2>/dev/null | head -n 1)

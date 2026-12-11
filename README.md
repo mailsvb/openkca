@@ -35,8 +35,7 @@ openSUSE and SLES (Fedora and RHEL: see the
 ```sh
 sudo zypper addrepo https://mailsvb.github.io/openkca/rpm/openkca.repo
 sudo zypper refresh && sudo zypper install openkca
-sudo cat /var/lib/openkca/initial-password   # → http://<host>:9080/
-sudo openkca setup                       # optional: HTTP/HTTPS, ports, password
+sudo journalctl -u openkca | grep setup_token   # → https://<host>:9080/, enter the token
 ```
 
 The service is configured in `/var/lib/openkca/config.yaml`
@@ -46,22 +45,26 @@ Or run the container image, a minimal one built on `scratch`
 ([details](docs/CONFIGURATION.md#container)):
 
 ```sh
-docker run --rm -it -v openkca:/var/lib/openkca ghcr.io/mailsvb/openkca setup
 docker run -d --name openkca -p 9080:9080 -p 9081:9081 -v openkca:/var/lib/openkca \
-  --read-only --tmpfs /tmp --cap-drop ALL ghcr.io/mailsvb/openkca   # → http://<host>:9080/
+  --read-only --tmpfs /tmp --cap-drop ALL ghcr.io/mailsvb/openkca
+docker logs openkca                     # → https://<host>:9080/, enter the token
 ```
 
 ## Run it
 
 ```sh
-./openkca                # → http://<host>:9080/
+./openkca                # first start: prints a setup token → https://localhost:9080/
 ```
 
-The first start asks only for the server password and writes the default
-`config.yaml` next to the binary: plain HTTP on port 9080, the CRL server
-on 9081 and the data folder `data/` beside it. Run `./openkca setup` to
-switch to HTTPS or change the ports later. Every setting is explained in
-`config.example.yaml`.
+The first start has no configuration yet: OpenKCA serves a setup wizard
+over HTTPS on port 9080 with a self-issued certificate and prints a
+one-time setup token to the console. Open `https://localhost:9080/` (or
+the machine's address from elsewhere) and paste the token. The wizard also
+asks for the server password, HTTPS or plain HTTP and the host name for passkeys, writes
+`config.yaml` next to the binary (the CRL server on 9081, the data folder
+`data/` beside it), starts OpenKCA on the same port and sends the browser
+there. Run `./openkca setup` to use your own certificate or change the
+ports later. Every setting is explained in `config.example.yaml`.
 
 > **Security note:** a database password in `config.yaml` is stored in plain
 > text and keeps that CA's keys unlocked while OpenKCA runs. Set one only for

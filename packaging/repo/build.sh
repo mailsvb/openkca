@@ -94,11 +94,13 @@ sudo zypper update openkca</pre>
 <pre>sudo dnf config-manager addrepo --from-repofile=$url/rpm/openkca.repo
 sudo dnf install openkca</pre>
 <h2>After the install</h2>
-<p>The openkca service runs on <code>http://&lt;host&gt;:9080/</code>. The
-initial server password is in <code>/var/lib/openkca/initial-password</code>, the
-configuration in <code>/var/lib/openkca/config.yaml</code> and the databases in
+<p>The openkca service starts with a setup wizard on
+<code>https://&lt;host&gt;:9080/</code>. It asks for the one-time setup token
+that <code>sudo journalctl -u openkca | grep setup_token</code> shows, the server password,
+HTTPS or HTTP and the host name for passkeys. The
+configuration is then in <code>/var/lib/openkca/config.yaml</code> and the databases in
 <code>/var/lib/openkca/data</code>. Run <code>sudo openkca setup</code> to
-switch to HTTPS or change the ports. Restart the service after changing the
+use your own certificate or change the ports. Restart the service after changing the
 configuration: <code>sudo systemctl restart openkca</code>.</p>
 <h2>Other systems</h2>
 <p>Archives for Linux, Windows and macOS are on the

@@ -119,26 +119,33 @@ var tabs = []string{"certs", "keys", "requests", "templates", "connectors"}
 var dbTabs = []string{"trash", "audit", "options"}
 
 func (s *Server) parseTemplates() error {
-	s.templates = map[string]*template.Template{}
+	t, err := parseTemplateSet(s.cfg.Catalog)
+	s.templates = t
+	return err
+}
+
+// parseTemplateSet parses every template once per language of cat.
+func parseTemplateSet(cat *i18n.Catalog) (map[string]*template.Template, error) {
+	set := map[string]*template.Template{}
 	files, err := templateFS.ReadDir("templates")
 	if err != nil {
-		return err
+		return nil, err
 	}
-	for _, tag := range s.cfg.Catalog.Languages() {
-		pr := s.cfg.Catalog.Match(tag.String())
+	for _, tag := range cat.Languages() {
+		pr := cat.Match(tag.String())
 		t := template.New("").Funcs(funcs(pr))
 		for _, f := range files {
 			b, err := templateFS.ReadFile(path.Join("templates", f.Name()))
 			if err != nil {
-				return err
+				return nil, err
 			}
 			if _, err := t.New(strings.TrimSuffix(f.Name(), ".html")).Parse(string(b)); err != nil {
-				return fmt.Errorf("template %s: %w", f.Name(), err)
+				return nil, fmt.Errorf("template %s: %w", f.Name(), err)
 			}
 		}
-		s.templates[tag.String()] = t
+		set[tag.String()] = t
 	}
-	return nil
+	return set, nil
 }
 
 func funcs(pr *i18n.Printer) template.FuncMap {

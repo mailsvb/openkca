@@ -196,6 +196,9 @@ type Settings struct {
 	TLSCert      string // "" = self-issued certificate
 	TLSKey       string
 	PasswordHash string
+	// RPID is general.webauthn.rp_id, "" = no security keys and passkeys.
+	// Only a new file gets it; the edits of an existing file leave it.
+	RPID string
 }
 
 // NewFile returns a configuration for a new installation; its data folder
@@ -226,7 +229,7 @@ general:
   # Host name for security keys and passkeys as unlock methods, e.g.
   # ca.example.org; without it they are not offered.
   webauthn:
-    rp_id: ""
+    rp_id: %q
 
 # Publication of CRLs and CA certificates over plain HTTP; "" turns it off.
 crl:
@@ -237,5 +240,5 @@ crl:
 
 # Databases OpenKCA knows by name; the files in data are listed anyway.
 databases: []
-`, s.Listen, s.HTTPS, s.TLSCert, s.TLSKey, s.PasswordHash, s.CRLListen))
+`, s.Listen, s.HTTPS, s.TLSCert, s.TLSKey, s.PasswordHash, s.RPID, s.CRLListen))
 }

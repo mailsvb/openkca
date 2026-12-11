@@ -1,0 +1,44 @@
+{{/* setup: the first-start wizard (wizard.go), shown before there is a
+     configuration file. It asks for the server password, HTTPS or plain
+     HTTP and the host name for security keys and passkeys; its last page
+     sends the browser to the configured server (meta refresh in head). */}}
+{{template "head" .}}
+<section class="login setup">
+  <img class="login-logo" src="{{asset "logo.svg"}}" alt="" width="64" height="64">
+  <h1>{{T "app.brand.a"}}<span class="accent">{{T "app.brand.b"}}</span></h1>
+  {{with .Data}}
+  {{if .Done}}
+  <p class="subtitle">{{T "setup.done.subtitle"}}</p>
+  <p class="notice" role="status">{{T "setup.done.text" .Seconds}}</p>
+  <a class="button block" href="{{.Target}}">{{T "setup.done.link"}}</a>
+  {{else}}
+  <p class="subtitle">{{T "setup.subtitle"}}</p>
+  {{if .Error}}<p class="error" role="alert">{{T .Error}}</p>{{end}}
+  <form method="post" action="/setup">
+    <label class="field"><span class="field-label">{{T "setup.token"}}</span>
+      <input type="text" name="token" value="{{.Token}}" autocomplete="off" spellcheck="false" autocapitalize="off" required{{if not .Token}} autofocus{{end}}>
+      <span class="muted small">{{T "setup.token.help"}}</span>
+    </label>
+    <label class="field"><span class="field-label">{{T "setup.password"}}</span>
+      <input type="password" name="password" autocomplete="new-password" minlength="8" required{{if .Token}} autofocus{{end}}>
+    </label>
+    <label class="field"><span class="field-label">{{T "setup.password2"}}</span>
+      <input type="password" name="password2" autocomplete="new-password" minlength="8" required>
+    </label>
+    <fieldset class="setup-scheme">
+      <legend>{{T "setup.scheme"}}</legend>
+      <label class="setup-choice"><input type="radio" name="scheme" value="https"{{if ne .Scheme "http"}} checked{{end}}>
+        <span><strong>{{T "setup.scheme.https"}}</strong><span class="muted small">{{T "setup.scheme.https.help"}}</span></span></label>
+      <label class="setup-choice"><input type="radio" name="scheme" value="http"{{if eq .Scheme "http"}} checked{{end}}>
+        <span><strong>{{T "setup.scheme.http"}}</strong><span class="muted small">{{T "setup.scheme.http.help"}}</span></span></label>
+    </fieldset>
+    <label class="field"><span class="field-label">{{T "setup.rpid"}}</span>
+      <input type="text" name="rp_id" value="{{.RPID}}" placeholder="{{T "setup.rpid.placeholder"}}" autocomplete="off" spellcheck="false" autocapitalize="off">
+      <span class="muted small">{{T "setup.rpid.help"}}</span>
+    </label>
+    <button type="submit" class="block">{{T "setup.apply"}}</button>
+  </form>
+  {{end}}
+  {{end}}
+</section>
+{{template "foot" .}}

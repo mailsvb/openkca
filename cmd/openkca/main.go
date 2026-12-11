@@ -10,9 +10,16 @@
 // The configuration file defaults to config.yaml next to the executable, or
 // to the package's (/var/lib/openkca/config.yaml for the rpm and the
 // container). On Windows the MSI's service runs "openkca serve" under the
-// service control manager. Started in a terminal without a configuration
-// file or a server password, the server asks for the server password only
-// and writes the default configuration (plain HTTP on :9080, CRLs on :9081).
+// service control manager.
+//
+// The first start, without a configuration file in a writable folder,
+// serves a setup wizard over HTTPS on :9080 with the self-issued
+// certificate. Its URL carries a one-time token and is printed to the
+// console and the log. The wizard asks for the server password, HTTPS or
+// plain HTTP and the WebAuthn rp_id, writes the default configuration with
+// them (CRLs on :9081), and the server starts on the same port. Started in
+// a terminal with a configuration file without a server password, the
+// server asks for the password.
 package main
 
 import (
@@ -26,6 +33,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -160,10 +168,20 @@ func serve(args []string) error {
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
 	slog.SetDefault(log)
 
-	// The first start in a terminal sets OpenKCA up.
-	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) && stdinIsTerminal() {
-		fmt.Fprintf(os.Stderr, "There is no configuration file %s yet; writing the default one.\n", path)
-		if _, err := firstSetup(path); err != nil {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	// The first start, without a configuration file, is finished in the
+	// browser: the setup wizard writes the file.
+	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
+		dir := filepath.Dir(path)
+		if err := canWrite(dir); err != nil {
+			return fmt.Errorf("there is no configuration file %s and it cannot be written: %w", path, withAdminHint(err))
+		}
+		if err := firstRun(ctx, path, log); err != nil {
+			if ctx.Err() != nil {
+				return nil
+			}
 			return err
 		}
 	}
@@ -180,8 +198,6 @@ func serve(args []string) error {
 	if cfg, err = prepare(cfg.File, log); err != nil {
 		return err
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
 	return run(ctx, cfg, log)
 }
 

@@ -3,10 +3,10 @@
 # The OpenKCA container image: the static binary on scratch, nothing else
 # but an empty /tmp, the data folder and the htmx license. It runs as
 # 1000:1000 and keeps its configuration and databases in the volume
-# /var/lib/openkca (config.yaml and the data folder data/); run
-# "openkca setup" once to create the configuration there
-# (docs/CONFIGURATION.md#container). It serves plain HTTP on 9080 and the
-# CRLs on 9081 by default.
+# /var/lib/openkca (config.yaml and the data folder data/). On an empty
+# volume it serves the setup wizard over HTTPS on 9080, which asks for the
+# one-time token in the log (docs/CONFIGURATION.md#container). The CRLs
+# are on 9081 by default.
 #
 #   docker build --build-arg VERSION=$(cat VERSION) -t openkca .
 #

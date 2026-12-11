@@ -132,7 +132,7 @@ func loadCurrent(path string) (*current, error) {
 	g := c.General
 	cur.b = b
 	cur.values = config.Settings{Listen: g.Listen, CRLListen: c.CRL.ListenAddr(), HTTPS: g.TLS(),
-		TLSCert: g.TLSCert, TLSKey: g.TLSKey, PasswordHash: g.PasswordHash}
+		TLSCert: g.TLSCert, TLSKey: g.TLSKey, PasswordHash: g.PasswordHash, RPID: g.WebAuthn.RPID}
 	return cur, nil
 }
 

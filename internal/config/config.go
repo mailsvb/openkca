@@ -385,6 +385,13 @@ func parsePrefix(s string) (netip.Prefix, error) {
 	return netip.PrefixFrom(a.Unmap(), a.Unmap().BitLen()), nil
 }
 
+// CheckRPID checks rp_id, the host name for security keys and passkeys,
+// as general.webauthn.rp_id; "" (off) is valid.
+func CheckRPID(rpID string) error {
+	w := WebAuthn{RPID: rpID}
+	return w.check("")
+}
+
 // check validates the WebAuthn section: rp_id a domain name (WebAuthn does
 // not work with IP addresses), each origin an https:// URL on rp_id or a
 // subdomain of it. Without origins, https://<rp_id> and, for another port

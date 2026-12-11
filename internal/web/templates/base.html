@@ -7,6 +7,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+{{with .Data}}{{with .Refresh}}<meta http-equiv="refresh" content="{{.}}">{{end}}{{end}}
 <meta name="htmx-config" content='{"includeIndicatorStyles":false,"allowEval":false,"allowScriptTags":false}'>
 <title>{{T .Title}} · {{T "app.name"}}</title>
 <link rel="icon" href="{{asset "logo.svg"}}" type="image/svg+xml">

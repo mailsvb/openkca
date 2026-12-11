@@ -56,12 +56,11 @@ docker build --build-arg VERSION=$(cat VERSION) -t openkca .
 The rpm package is described by `packaging/linux/nfpm.yaml` (built with
 [nfpm](https://nfpm.goreleaser.com)): the binary, the `openkca` systemd
 service running as the `openkca` user and `/var/lib/openkca`. On the first
-install the postinstall script runs `openkca setup` to write the default
-`/var/lib/openkca/config.yaml` with a random server password, kept in
-`/var/lib/openkca/initial-password` (an upgrade from 0.13.0 or earlier moves
-`/etc/openkca` and the databases into place instead),
-starts the service and points to `openkca setup` for other ports and
-another password (an rpm scriptlet cannot ask questions).
+install the postinstall script writes no configuration: it starts the
+service, which serves the first-start setup wizard, and points to the
+wizard's address in the journal (an rpm scriptlet cannot ask questions).
+An upgrade from 0.13.0 or earlier moves `/etc/openkca` and the databases
+into place.
 
 The Windows MSI is described by `packaging/windows/openkca.wxs` and
 `ui.wxs` and built with [WiX](https://wixtoolset.org) v5 on a Windows

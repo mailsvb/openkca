@@ -31,12 +31,45 @@ echo "$PASSWORD" | ./openkca setup --https=true --port 9443 --password-stdin
 ./openkca version
 ```
 
-Started in a terminal without a configuration file, OpenKCA asks only for
-the server password, writes the default configuration (plain HTTP on
-`:9080`, the CRL server on `:9081`) and serves; with a configuration
-without `password_hash` it asks for the password only as well. The
-default configuration is written only when there is no file yet. Without a
-terminal (as a service) it stops with an error instead. `setup` changes
+### First start
+
+Without a configuration file, `serve` checks that it can write one in its
+folder and then serves the **setup wizard** over HTTPS on `:9080`, with the
+self-issued certificate in `data/.openkca` (the browser warns about it
+once). The server prints a one-time **setup token** to the console and
+the log (`journalctl -u openkca`, `docker logs`; the log field is
+`setup_token`):
+
+```
+Finish the first start in the browser: open https://localhost:9080/
+(from another machine: https://<this host>:9080/; the certificate is self-issued)
+and enter this one-time setup token:
+
+  3q2-…
+```
+
+Open `https://localhost:9080/`, or the machine's own address from another
+computer, and paste the token. The wizard applies nothing without it
+(`https://<host>:9080/setup?token=…` fills it in). It asks for
+
+- the **server password** (at least 8 characters, twice),
+- **HTTPS** (keeps the self-issued certificate; your own one later with
+  `setup`) or **HTTP** (for a TLS proxy in front; the self-issued
+  certificate is deleted),
+- the **host name for passkeys**, `general.webauthn.rp_id` (optional; a
+  domain name, no IP address).
+
+**Apply** writes the default configuration with these answers (the CRL
+server on `:9081`), stops the wizard and starts OpenKCA on the same port;
+after a few seconds the browser is sent to `https://` or `http://` on the
+host and port it used for the wizard. When the folder of the configuration
+file cannot be written, `serve` stops with an error instead. A
+configuration without `password_hash`, started in a terminal, asks for the
+password there; without a terminal OpenKCA stops with an error.
+
+### `setup`
+
+`setup` changes
 only the lines it asks about and keeps everything else in the file,
 comments included. When it changed the configuration of the rpm's or the
 MSI's service it offers to restart it; otherwise restart OpenKCA yourself.
@@ -331,8 +364,8 @@ The rpm package (see the [README](../README.md#get-it)) runs OpenKCA as the
 
 | Path                              | What                                              |
 | --------------------------------- | ------------------------------------------------- |
-| `/var/lib/openkca/config.yaml`    | configuration, written at the first install and kept on updates |
-| `/var/lib/openkca/initial-password` | server password set at the first install (root only) |
+| `/var/lib/openkca/config.yaml`    | configuration, written by the setup wizard and kept on updates |
+| `/var/lib/openkca/initial-password` | server password of an install up to 0.20 (root only) |
 | `/var/lib/openkca/data/`          | data folder                                       |
 | `/usr/share/doc/openkca/`         | `config.example.yaml` and these documents         |
 
@@ -345,8 +378,11 @@ offers to restart the service; a new password also deletes
 `openkca` user and must not be under `/home` or `/root`
 (`ProtectHome=yes`). The service may only write to `/var/lib/openkca`.
 
-The first install writes the default configuration: plain HTTP on port
-9080 and the CRL server on 9081. The upgrade from 0.13.0 or earlier
+The first install writes no configuration: the service starts with the
+[setup wizard](#first-start) on `https://<host>:9080/`, and
+`sudo journalctl -u openkca | grep setup_token` shows the token it asks
+for. Alternatively run `sudo -u openkca openkca setup` and restart the
+service. The upgrade from 0.13.0 or earlier
 moves `/etc/openkca/config.yaml` and `initial-password` to
 `/var/lib/openkca`, drops its `data_dir` line and moves everything that was
 in `/var/lib/openkca` (databases, `.openkca`, backups) into
@@ -399,14 +435,14 @@ and group `1000` and keeps everything in the volume `/var/lib/openkca`:
 
 | Path                                | What                                          |
 | ----------------------------------- | --------------------------------------------- |
-| `/var/lib/openkca/config.yaml`      | configuration, written by `openkca setup`     |
+| `/var/lib/openkca/config.yaml`      | configuration, written by the setup wizard or `openkca setup` |
 | `/var/lib/openkca/tls.crt`, `tls.key` | certificate and key copied by `setup --copy-tls` |
 | `/var/lib/openkca/data/`            | data folder                                   |
 
-OpenKCA does not start without a server password, so create the
-configuration once with `setup` before the first start. It finds
-`/var/lib/openkca/config.yaml` without `--config`. Keep the default ports
-inside the container and map other ones with `-p`:
+Started on an empty volume, OpenKCA serves the [setup wizard](#first-start)
+on port 9080; `docker logs openkca` shows the setup token it asks for. Instead, the configuration can be written with `setup` before
+the first start; it finds `/var/lib/openkca/config.yaml` without
+`--config`:
 
 ```sh
 docker run --rm -it -v openkca:/var/lib/openkca ghcr.io/mailsvb/openkca setup
@@ -416,8 +452,9 @@ printf '%s\n' "$PASSWORD" | docker run --rm -i -v openkca:/var/lib/openkca \
   ghcr.io/mailsvb/openkca setup --password-stdin
 ```
 
-Then run it with a read-only root filesystem and no capabilities (the ports
-are above 1024):
+Keep the default ports inside the container and map other ones with `-p`.
+Run it with a read-only root filesystem and no capabilities (the ports are
+above 1024):
 
 ```sh
 docker run -d --name openkca --restart unless-stopped \
@@ -426,7 +463,7 @@ docker run -d --name openkca --restart unless-stopped \
   ghcr.io/mailsvb/openkca:X.Y.Z
 ```
 
-or with Compose (`docker compose run --rm openkca setup` first):
+or with Compose:
 
 ```yaml
 services:
