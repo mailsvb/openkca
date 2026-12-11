@@ -6,10 +6,11 @@
   still apply after it. Both logins are rate limited, and at most two Argon2id runs
   happen at a time, so parallel login attempts cannot exhaust memory.
 - With `general.webauthn.rp_id` set, passkeys can replace the server
-  password at the login (any number of devices, up to 32). They only prove
-  who signs in (discoverable WebAuthn assertion with user verification);
-  they do not open databases. `data/.openkca/server-passkeys.json` holds
-  only their public keys. Adding one needs the server password: typed into
+  password at the login (any number of devices, up to 32). They prove who
+  signs in (discoverable WebAuthn assertion with user verification), and
+  open only the databases that let them (below).
+  `data/.openkca/server-passkeys.json` holds only their public keys and the
+  salt the logins evaluate the passkeys' PRF over. Adding one needs the server password: typed into
   the form, or at the login of this session less than 2 minutes before, when
   the browser's password manager adds a passkey on its own (an automatic
   upgrade, once per login). A session opened with a passkey cannot add one
@@ -27,6 +28,21 @@
   a passkey from a database therefore also removes it from the password
   manager, and a copy of the file made before can no longer be opened with
   it.
+- A database may let a server passkey open it (unlock method type
+  `server_passkey`): every server passkey login asks for the passkey's PRF
+  output for one fixed salt (a discoverable login cannot ask per passkey),
+  and that output wraps the database's data key as for a database passkey.
+  The method is added like any other: in a confirmed database session,
+  with a touch of that passkey. It is bound to that one passkey's PRF
+  secret, so neither the server password nor another passkey opens the
+  database, and adding a server passkey gives no access to databases. At
+  the login the output opens each such database and is cleared; it is not
+  kept in the session. A login without a PRF output (a security key in
+  Safari) signs in and leaves the databases locked. The salt is not secret
+  and never changes. Removing the passkey from the server login stops it
+  opening the databases (their method is marked and can be removed); the
+  other unlock methods keep working. A synced server passkey makes the
+  account it syncs with a way into the server and those databases.
 - New security keys and passkeys may use ML-DSA (FIPS 204, post-quantum)
   signatures; the browser chooses from ML-DSA-44/65/87, EdDSA, ES256 and
   RS256, in that order.

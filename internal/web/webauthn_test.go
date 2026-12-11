@@ -206,9 +206,12 @@ func (k *softKey) get(t *testing.T, raw []byte) []byte {
 		resp["userHandle"] = b64u(k.userHandle)
 	}
 	ext := map[string]any{}
-	if p := opts.Response.Extensions.PRF; p != nil {
+	if p := opts.Response.Extensions.PRF; p != nil && !k.noPRF {
+		// A salt for this credential, else the one for every credential.
 		if v, ok := p.EvalByCredential[b64u(k.id)]; ok {
 			ext["prf"] = map[string]any{"results": map[string]string{"first": k.prf(v.First)}}
+		} else if len(p.Eval.First) > 0 {
+			ext["prf"] = map[string]any{"results": map[string]string{"first": k.prf(p.Eval.First)}}
 		}
 	}
 	out, _ := json.Marshal(map[string]any{"id": b64u(k.id), "rawId": b64u(k.id), "type": "public-key",

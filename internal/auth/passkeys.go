@@ -23,6 +23,10 @@ const MaxPasskeys = 32
 // MaxPasskeyLabel is the longest passkey name, in characters.
 const MaxPasskeyLabel = 64
 
+// PRFSaltLen is the length of the salt every server passkey login asks the
+// passkey's PRF for.
+const PRFSaltLen = 32
+
 // Errors of PasskeyStore.Add.
 var (
 	ErrPasskeyLabel     = errors.New("passkey name missing or too long")
@@ -49,7 +53,12 @@ type Passkey struct {
 type passkeyFile struct {
 	// UserID is the WebAuthn user handle of the server login; every
 	// passkey is registered for it.
-	UserID   []byte    `json:"user_id"`
+	UserID []byte `json:"user_id"`
+	// PRFSalt is what every server passkey login evaluates the passkey's
+	// PRF over (a discoverable login cannot ask for one per passkey). A
+	// database that opens with a server passkey stores it in its unlock
+	// method, so it never changes. It is not secret.
+	PRFSalt  []byte    `json:"prf_salt,omitempty"`
 	Passkeys []Passkey `json:"passkeys"`
 }
 
@@ -72,6 +81,7 @@ func ValidPasskeyLabel(label string) (string, bool) {
 func OpenPasskeys(dataDir string) (*PasskeyStore, error) {
 	p := &PasskeyStore{path: filepath.Join(dataDir, StateDir, PasskeysFile)}
 	b, err := os.ReadFile(p.path)
+	exists := err == nil
 	switch {
 	case errors.Is(err, os.ErrNotExist):
 	case err != nil:
@@ -82,6 +92,9 @@ func OpenPasskeys(dataDir string) (*PasskeyStore, error) {
 		}
 		if len(p.f.UserID) != 16 {
 			return nil, fmt.Errorf("%s: invalid user_id", p.path)
+		}
+		if p.f.PRFSalt != nil && len(p.f.PRFSalt) != PRFSaltLen {
+			return nil, fmt.Errorf("%s: invalid prf_salt", p.path)
 		}
 		for i := range p.f.Passkeys {
 			k := &p.f.Passkeys[i]
@@ -97,6 +110,19 @@ func OpenPasskeys(dataDir string) (*PasskeyStore, error) {
 			return nil, err
 		}
 	}
+	if p.f.PRFSalt == nil {
+		p.f.PRFSalt = make([]byte, PRFSaltLen)
+		if _, err := rand.Read(p.f.PRFSalt); err != nil {
+			return nil, err
+		}
+		// A file from before the salt gets it now: the logins from here
+		// on ask for it. Without a file it is saved with the first passkey.
+		if exists {
+			if err := p.save(); err != nil {
+				return nil, err
+			}
+		}
+	}
 	return p, nil
 }
 
@@ -105,6 +131,14 @@ func (p *PasskeyStore) UserID() []byte {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return bytes.Clone(p.f.UserID)
+}
+
+// PRFSalt returns the salt every server passkey login asks the passkey's
+// PRF for.
+func (p *PasskeyStore) PRFSalt() []byte {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return bytes.Clone(p.f.PRFSalt)
 }
 
 // List returns a copy of all passkeys, oldest first.

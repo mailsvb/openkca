@@ -1,9 +1,12 @@
 package auth
 
 import (
+	"bytes"
+	"encoding/base64"
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -68,5 +71,63 @@ func TestPasskeyStore(t *testing.T) {
 	}
 	if _, err := OpenPasskeys(dir); err == nil {
 		t.Fatal("a corrupt file was accepted")
+	}
+}
+
+// TestPasskeyPRFSalt: the salt of the server passkey logins is made once
+// and never changes; a file from before it gets one when opened.
+func TestPasskeyPRFSalt(t *testing.T) {
+	dir := t.TempDir()
+	p, err := OpenPasskeys(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	salt := p.PRFSalt()
+	if len(salt) != PRFSaltLen {
+		t.Fatalf("salt %x", salt)
+	}
+	path := filepath.Join(dir, StateDir, PasskeysFile)
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("a store without passkeys wrote its file: %v", err)
+	}
+	if _, err := p.Add(Passkey{Label: "Mac", CredentialID: []byte{1}, PublicKey: []byte{2}}); err != nil {
+		t.Fatal(err)
+	}
+	q, err := OpenPasskeys(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(q.PRFSalt(), salt) {
+		t.Fatal("salt changed on reopening")
+	}
+
+	// A file from before the salt: it gets one, saved at once.
+	b, _ := os.ReadFile(path)
+	old := strings.Replace(string(b), `"prf_salt": "`+base64.StdEncoding.EncodeToString(salt)+`",`, "", 1)
+	if old == string(b) {
+		t.Fatalf("salt not in the file: %s", b)
+	}
+	if err := os.WriteFile(path, []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r, err := OpenPasskeys(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := OpenPasskeys(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(r.PRFSalt()) != PRFSaltLen || !bytes.Equal(r.PRFSalt(), s.PRFSalt()) || bytes.Equal(r.PRFSalt(), salt) {
+		t.Fatal("the salt of an older file was not made and saved once")
+	}
+
+	// A salt of the wrong length is refused.
+	bad := strings.Replace(old, `"passkeys":`, `"prf_salt": "AAEC", "passkeys":`, 1)
+	if err := os.WriteFile(path, []byte(bad), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := OpenPasskeys(dir); err == nil {
+		t.Fatal("a short salt was accepted")
 	}
 }

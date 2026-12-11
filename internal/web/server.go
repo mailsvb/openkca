@@ -283,6 +283,8 @@ func (s *Server) routes() {
 	m.HandleFunc("POST /db/{name}/webauthn/register/begin", s.requireServer(s.requireDB(s.registerBegin)))
 	m.HandleFunc("POST /db/{name}/webauthn/register/finish", s.requireServer(s.requireDB(s.registerFinish)))
 	m.HandleFunc("POST /db/{name}/webauthn/register/prf", s.requireServer(s.requireDB(s.registerPRF)))
+	m.HandleFunc("POST /db/{name}/webauthn/server/begin", s.requireServer(s.requireDB(s.serverSlotBegin)))
+	m.HandleFunc("POST /db/{name}/webauthn/server/finish", s.requireServer(s.requireDB(s.serverSlotFinish)))
 	m.HandleFunc("GET /db/{name}/new/keytype", s.requireServer(s.requireDB(s.keyTypePage)))
 	m.HandleFunc("GET /db/{name}/new/key", s.requireServer(s.requireDB(s.newKeyPage)))
 	m.HandleFunc("POST /db/{name}/new/key", s.requireServer(s.requireDB(s.newKey)))

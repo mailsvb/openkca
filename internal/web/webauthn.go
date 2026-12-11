@@ -161,7 +161,9 @@ func credentialOf(m *db.UnlockMethod) webauthn.Credential {
 	}
 }
 
-// user builds the WebAuthn user of a database with its credentials.
+// user builds the WebAuthn user of a database with its credentials: its
+// security keys and passkeys, and the server passkeys that open it (they
+// belong to the server login's user handle; see verifyServerSlot).
 func (s *Server) user(r *http.Request, h *store.Handle, label string) (*dbUser, []db.UnlockMethod, error) {
 	id, err := h.WebAuthnUser(r.Context())
 	if err != nil {
@@ -329,7 +331,12 @@ func (s *Server) verifyAssertion(r *http.Request, h *store.Handle, ce *ceremony)
 	if err != nil {
 		return nil, nil, err
 	}
-	cred, err := s.webauthn.ValidateLogin(u, ce.data, parsed)
+	var cred *webauthn.Credential
+	if m.ServerPasskey() {
+		cred, err = s.verifyServerSlot(u, ce, parsed)
+	} else {
+		cred, err = s.webauthn.ValidateLogin(u, ce.data, parsed)
+	}
 	if err != nil {
 		return nil, nil, err
 	}
@@ -390,6 +397,12 @@ func (s *Server) webauthnLoginFinish(w http.ResponseWriter, r *http.Request) {
 // openSession starts a database session after a successful login: it owns
 // h and kr from here on.
 func (s *Server) openSession(w http.ResponseWriter, r *http.Request, name string, h *store.Handle, kr *vault.Keyring, m *db.UnlockMethod) {
+	s.openSessionFor(w, r, serverSession(r).ID, name, h, kr, m)
+}
+
+// openSessionFor is openSession for the server session serverID: the
+// server passkey login opens databases while it starts that session.
+func (s *Server) openSessionFor(w http.ResponseWriter, r *http.Request, serverID, name string, h *store.Handle, kr *vault.Keyring, m *db.UnlockMethod) {
 	detail := ""
 	if m != nil {
 		detail = m.Type + " " + m.Label
@@ -398,7 +411,7 @@ func (s *Server) openSession(w http.ResponseWriter, r *http.Request, name string
 	if c, err := r.Cookie(dbCookie); err == nil {
 		s.dbs.End(c.Value)
 	}
-	ds := s.dbs.Create(serverSession(r).ID, name, h, kr, nil)
+	ds := s.dbs.Create(serverID, name, h, kr, nil)
 	if m != nil {
 		ds.SetMethod(m.UUID)
 	}
@@ -462,9 +475,14 @@ func (s *Server) registerBegin(w http.ResponseWriter, r *http.Request) {
 		s.jsonError(w, r, http.StatusConflict, "methods.error.toomany")
 		return
 	}
-	exclude := make([]protocol.CredentialDescriptor, 0, len(u.creds))
-	for i := range u.creds {
-		exclude = append(exclude, u.creds[i].Descriptor())
+	// Not the server passkeys: the password manager that holds one would
+	// refuse to make a passkey for the database.
+	exclude := make([]protocol.CredentialDescriptor, 0, len(keys))
+	for i := range keys {
+		if !keys[i].ServerPasskey() {
+			c := credentialOf(&keys[i])
+			exclude = append(exclude, c.Descriptor())
+		}
 	}
 	salt := make([]byte, prfSaltLen)
 	rand.Read(salt)

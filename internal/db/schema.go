@@ -37,8 +37,10 @@ const ApplicationID = 0x6f6b6331
 // The schema was reset to 1 during development (last for 0.12.0, which
 // replaced the single database password with unlock methods); OpenKCA
 // databases from before the reset are not supported. Schema 2 added
-// connectors (EST) and the issuing connector of a certificate.
-const Schema = 2
+// connectors (EST) and the issuing connector of a certificate; schema 3
+// the server_passkey unlock method (a server passkey that opens the
+// database at the server login).
+const Schema = 3
 
 var ddl = []string{
 	`CREATE TABLE settings (
@@ -151,27 +153,10 @@ var ddl = []string{
 	)`,
 	// One row per way to unlock the database: each wraps the data key
 	// (package vault). At most one backup code.
-	`CREATE TABLE unlock_methods (
-		id            INTEGER PRIMARY KEY AUTOINCREMENT,
-		uuid          TEXT NOT NULL UNIQUE CHECK (length(uuid) = 36 AND uuid = lower(uuid)),
-		type          TEXT NOT NULL CHECK (type IN ('password', 'security_key', 'passkey', 'backup_code')),
-		label         TEXT NOT NULL,
-		created       TEXT NOT NULL,
-		last_used     TEXT,
-		kdf           TEXT NOT NULL,
-		wrapped       BLOB NOT NULL,
-		credential_id BLOB UNIQUE,
-		public_key    BLOB,
-		sign_count    INTEGER NOT NULL DEFAULT 0,
-		prf_salt      BLOB,
-		transports    TEXT NOT NULL DEFAULT '',
-		aaguid        BLOB,
-		flags         INTEGER NOT NULL DEFAULT 0,
-		CHECK ((type IN ('security_key', 'passkey')) = (credential_id IS NOT NULL AND public_key IS NOT NULL AND prf_salt IS NOT NULL))
-	)`,
-	`CREATE UNIQUE INDEX unlock_methods_one_backup ON unlock_methods (type) WHERE type = 'backup_code'`,
+	unlockMethodsDDL("unlock_methods"),
+	unlockMethodsOneBackup,
 	// A method's UUID is bound into its wrapped data key.
-	`CREATE TRIGGER unlock_methods_uuid_fixed BEFORE UPDATE OF uuid ON unlock_methods BEGIN SELECT RAISE(ABORT, 'an unlock method''s uuid never changes'); END`,
+	unlockMethodsUUIDFixed,
 	connectorsDDL,
 	`CREATE INDEX audit_item ON audit (item)`,
 	`CREATE INDEX audit_item_uuid ON audit (item_uuid)`,
@@ -272,6 +257,55 @@ func migrateConnectors(ctx context.Context, t *Tx) error {
 	return nil
 }
 
+// unlockMethodsDDL creates the unlock methods table under name. Security
+// keys, passkeys and server passkeys carry a WebAuthn credential and the
+// salt their PRF is evaluated over; passwords and the backup code do not.
+func unlockMethodsDDL(name string) string {
+	return `CREATE TABLE ` + name + ` (
+		id            INTEGER PRIMARY KEY AUTOINCREMENT,
+		uuid          TEXT NOT NULL UNIQUE CHECK (length(uuid) = 36 AND uuid = lower(uuid)),
+		type          TEXT NOT NULL CHECK (type IN ('password', 'security_key', 'passkey', 'server_passkey', 'backup_code')),
+		label         TEXT NOT NULL,
+		created       TEXT NOT NULL,
+		last_used     TEXT,
+		kdf           TEXT NOT NULL,
+		wrapped       BLOB NOT NULL,
+		credential_id BLOB UNIQUE,
+		public_key    BLOB,
+		sign_count    INTEGER NOT NULL DEFAULT 0,
+		prf_salt      BLOB,
+		transports    TEXT NOT NULL DEFAULT '',
+		aaguid        BLOB,
+		flags         INTEGER NOT NULL DEFAULT 0,
+		CHECK ((type IN ('security_key', 'passkey', 'server_passkey')) = (credential_id IS NOT NULL AND public_key IS NOT NULL AND prf_salt IS NOT NULL))
+	)`
+}
+
+const (
+	unlockMethodsOneBackup = `CREATE UNIQUE INDEX unlock_methods_one_backup ON unlock_methods (type) WHERE type = 'backup_code'`
+	unlockMethodsUUIDFixed = `CREATE TRIGGER unlock_methods_uuid_fixed BEFORE UPDATE OF uuid ON unlock_methods BEGIN SELECT RAISE(ABORT, 'an unlock method''s uuid never changes'); END`
+)
+
+// migrateServerPasskey upgrades schema 2 to 3: the unlock methods table
+// accepts the server_passkey type. SQLite cannot change a CHECK
+// constraint, so the table is rebuilt with its index and trigger; the rows
+// keep their IDs and UUIDs.
+func migrateServerPasskey(ctx context.Context, t *Tx) error {
+	for _, stmt := range []string{
+		unlockMethodsDDL("unlock_methods_new"),
+		`INSERT INTO unlock_methods_new (` + methodCols + `) SELECT ` + methodCols + ` FROM unlock_methods`,
+		`DROP TABLE unlock_methods`,
+		`ALTER TABLE unlock_methods_new RENAME TO unlock_methods`,
+		unlockMethodsOneBackup,
+		unlockMethodsUUIDFixed,
+	} {
+		if _, err := t.ExecContext(ctx, stmt); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // A migration step upgrades a database by one schema version, inside the
 // transaction Migrate runs it in.
 type step func(ctx context.Context, t *Tx) error
@@ -279,7 +313,7 @@ type step func(ctx context.Context, t *Tx) error
 // steps upgrade schema MinMigratable+i to MinMigratable+i+1. Append a
 // step for every schema change (and raise Schema to match); a reset before
 // the first release empties the list again.
-var steps = []step{migrateConnectors}
+var steps = []step{migrateConnectors, migrateServerPasskey}
 
 // MinMigratable is the oldest OpenKCA schema Migrate upgrades.
 const MinMigratable = 1

@@ -18,10 +18,13 @@ const (
 	SlotSecurityKey = "security_key"
 	SlotPasskey     = "passkey"
 	SlotBackupCode  = "backup_code"
+	// SlotServerPasskey is a passkey of the server login: its PRF output
+	// for the server's salt opens the database at the server login.
+	SlotServerPasskey = "server_passkey"
 )
 
 // SlotTypes lists the unlock method types in display order.
-var SlotTypes = []string{SlotPassword, SlotSecurityKey, SlotPasskey, SlotBackupCode}
+var SlotTypes = []string{SlotPassword, SlotSecurityKey, SlotPasskey, SlotServerPasskey, SlotBackupCode}
 
 // ValidSlotType reports whether t is an unlock method type.
 func ValidSlotType(t string) bool {

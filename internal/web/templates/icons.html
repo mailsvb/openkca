@@ -29,7 +29,7 @@
 {{- else if eq . "search"}}<circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/>
 {{- else if eq . "dh"}}<path d="M17 5H7l6 7-6 7h10"/>
 {{- else if eq . "inspect"}}<rect x="3" y="5" width="13" height="9" rx="1.8"/><path d="M6 8.5h5M6 11h3"/><path d="M7 17.5h7"/><circle cx="16.5" cy="15.5" r="3.5"/><path d="m19 18 2.5 2.5"/>
-{{- else if eq . "passkey"}}<circle cx="9" cy="8" r="4"/><path d="M2.5 20a6.5 6.5 0 0 1 10-5.5"/><circle cx="17.5" cy="13.5" r="2.5"/><path d="M17.5 16v5l1.5-1.2M17.5 18.5H19"/>
+{{- else if or (eq . "passkey") (eq . "server_passkey")}}<circle cx="9" cy="8" r="4"/><path d="M2.5 20a6.5 6.5 0 0 1 10-5.5"/><circle cx="17.5" cy="13.5" r="2.5"/><path d="M17.5 16v5l1.5-1.2M17.5 18.5H19"/>
 {{- else if eq . "account"}}<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>
 {{- else if eq . "logout"}}<path d="M9 21H5.5A2.5 2.5 0 0 1 3 18.5v-13A2.5 2.5 0 0 1 5.5 3H9"/><path d="m16 17 5-5-5-5M21 12H9"/>
 {{- else if eq . "chevron"}}<path d="m6 9 6 6 6-6"/>

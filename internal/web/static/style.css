@@ -249,7 +249,7 @@ input[type=file]:hover::file-selector-button { border-color: var(--accent); back
   white-space: nowrap;
 }
 .badge-supported { background: var(--info-bg); color: var(--info); }
-.badge-upgradable { background: var(--warn-bg); color: var(--warn); }
+.badge-upgradable, .badge-warn { background: var(--warn-bg); color: var(--warn); }
 .badge-background { background: var(--accent); color: var(--accent-text); }
 .badge-outdated, .badge-newer, .badge-legacy, .badge-invalid { background: var(--bad-bg); color: var(--bad); }
 .st-status\.revoked, .st-status\.expired, .st-status\.notyet { background: var(--bad-bg); color: var(--bad); }

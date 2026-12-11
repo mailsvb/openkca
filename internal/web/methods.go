@@ -19,6 +19,7 @@ type methodRow struct {
 	db.UnlockMethod
 	Configured bool // the configuration file opens the database with it
 	Current    bool // this session was opened with it
+	Orphan     bool // a server passkey that was removed from the server login
 }
 
 func (s *Server) methodsData(r *http.Request) (map[string]any, error) {
@@ -39,6 +40,9 @@ func (s *Server) methodsData(r *http.Request) (map[string]any, error) {
 				continue
 			}
 			row := methodRow{UnlockMethod: m, Configured: m.UUID == cfg, Current: m.UUID == cur}
+			if m.ServerPasskey() {
+				row.Orphan = !s.serverPasskeyExists(m.CredentialID)
+			}
 			switch m.Type {
 			case vault.SlotBackupCode:
 				backup = &row
@@ -51,7 +55,7 @@ func (s *Server) methodsData(r *http.Request) (map[string]any, error) {
 		}
 	}
 	q := r.URL.Query()
-	cards, off := s.newMethodCards(r, passwords, keys, backup != nil)
+	cards, off := s.newMethodCards(r, passwords, keys, backup != nil, s.serverPasskeysFree(ms))
 	signal, err := s.methodsSignal(r, ds.Handle, ms)
 	if err != nil {
 		return nil, err
@@ -79,17 +83,38 @@ func (s *Server) methodsSignal(r *http.Request, h *store.Handle, ms []db.UnlockM
 	if err != nil || !ok {
 		return "", err
 	}
+	// Not the server passkeys: they belong to the server login's user
+	// handle, whose list the Passkeys page sends.
 	u := &dbUser{id: id, name: h.Name}
 	for i := range ms {
-		if ms[i].WebAuthn() {
+		if ms[i].WebAuthn() && !ms[i].ServerPasskey() {
 			u.creds = append(u.creds, credentialOf(&ms[i]))
 		}
 	}
 	return signalJSON(protocol.NewSignalAllAcceptedCredentials(s.cfg.WebAuthn.RPID, u)), nil
 }
 
+// serverPasskeyExists reports whether credID is a passkey of the server
+// login.
+func (s *Server) serverPasskeyExists(credID []byte) bool {
+	if s.passkeys == nil {
+		return false
+	}
+	_, ok := s.passkeys.ByCredential(credID)
+	return ok
+}
+
+// serverPasskeysFree counts the server login's passkeys that do not open
+// the database yet (ms are its unlock methods).
+func (s *Server) serverPasskeysFree(ms []db.UnlockMethod) int {
+	if s.webauthn == nil || s.passkeys == nil {
+		return 0
+	}
+	return len(s.serverSlotsFree(ms).creds)
+}
+
 // newMethodKinds are the kinds of unlock method the Create overlay offers.
-var newMethodKinds = []string{"password", "passkey", "security-key", "backup-code"}
+var newMethodKinds = []string{"password", "passkey", "security-key", "server-passkey", "backup-code"}
 
 // newMethodStep is the step of the Create overlay that ?dialog= opens:
 // "choose" for newmethod, the kind for newmethod-<kind>, else "" (closed).
@@ -105,18 +130,26 @@ func newMethodStep(dialog string) string {
 
 // newMethodCards are the choices of the Create overlay, and why a kind
 // cannot be added now (by kind; absent when it can).
-func (s *Server) newMethodCards(r *http.Request, passwords, keys int, backup bool) ([]purposeCard, map[string]string) {
+// serverFree counts the server passkeys that do not open the database yet.
+func (s *Server) newMethodCards(r *http.Request, passwords, keys int, backup bool, serverFree int) ([]purposeCard, map[string]string) {
 	pr := s.printer(r)
 	off := map[string]string{}
 	if passwords >= store.MaxPasswords {
 		off["password"] = pr.T("methods.limit.passwords", store.MaxPasswords)
 	}
-	for _, k := range []string{"passkey", "security-key"} {
+	for _, k := range []string{"passkey", "security-key", "server-passkey"} {
 		switch {
 		case s.webauthn == nil:
 			off[k] = pr.T("methods.webauthn.off")
 		case keys >= store.MaxWebAuthn:
 			off[k] = pr.T("methods.limit.keys", store.MaxWebAuthn)
+		}
+	}
+	if _, ok := off["server-passkey"]; !ok && serverFree == 0 {
+		if s.passkeys == nil || s.passkeys.Count() == 0 {
+			off["server-passkey"] = pr.T("methods.new.server-passkey.none")
+		} else {
+			off["server-passkey"] = pr.T("methods.error.serverpasskey_all")
 		}
 	}
 	if backup {

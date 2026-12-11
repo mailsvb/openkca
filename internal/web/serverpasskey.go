@@ -1,6 +1,7 @@
 package web
 
 import (
+	"bytes"
 	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
@@ -17,6 +18,7 @@ import (
 	"github.com/go-webauthn/webauthn/webauthn"
 
 	"github.com/mailsvb/openkca/internal/auth"
+	"github.com/mailsvb/openkca/internal/store"
 )
 
 // preCookie names the browser during a passkey login, before it has a
@@ -92,8 +94,11 @@ func (s *Server) passkeyLoginBegin(w http.ResponseWriter, r *http.Request) {
 	if conditional {
 		mediation, ttl = protocol.MediationConditional, conditionalTTL
 	}
+	// The PRF output for the server's salt opens the databases that a
+	// server passkey opens (openWithServerPasskey).
 	opts, data, err := s.webauthn.BeginDiscoverableMediatedLogin(mediation,
-		webauthn.WithUserVerification(protocol.VerificationRequired))
+		webauthn.WithUserVerification(protocol.VerificationRequired),
+		webauthn.WithAssertionExtensions(webauthn.WithExtensionPRF(protocol.PRFValues{First: s.passkeys.PRFSalt()})))
 	if err != nil {
 		s.log.Error("server passkey login begin", logAttrs([]any{"ip", ip}, webauthnErrAttrs(err))...)
 		s.jsonError(w, r, http.StatusInternalServerError, "passkeys.error.webauthn")
@@ -162,8 +167,73 @@ func (s *Server) passkeyLoginFinish(w http.ResponseWriter, r *http.Request) {
 		s.log.Error("saving the server passkeys", "err", err)
 	}
 	s.srvLimit.Reset(ip)
-	s.startServerSession(w, r, "passkey", k.Label)
-	s.writeJSON(w, http.StatusOK, map[string]any{"redirect": "/", "signal": s.serverSignal()})
+	ss := s.startServerSession(w, r, "passkey", k.Label)
+	redirect := "/"
+	if prf := prfResult(parsed.ClientExtensionResults); prf != nil {
+		opened := s.openWithServerPasskey(w, r, ss.ID, &k, prf)
+		clear(prf)
+		if len(opened) == 1 {
+			redirect = dbPath(opened[0])
+		}
+	} else {
+		s.log.Debug("server passkey login: no PRF output; no database is opened with it", "passkey", k.Label, "ip", ip)
+	}
+	s.writeJSON(w, http.StatusOK, map[string]any{"redirect": redirect, "signal": s.serverSignal()})
+}
+
+// openWithServerPasskey opens, for the server session serverID, every
+// database that opens with the server passkey k: prf, the passkey's PRF
+// output for the server's salt, unwraps their server passkey method. The
+// assertion is verified; a database that does not open is logged and left
+// locked. It returns the names of the databases it opened.
+func (s *Server) openWithServerPasskey(w http.ResponseWriter, r *http.Request, serverID string, k *auth.Passkey, prf []byte) []string {
+	ip := clientIP(r)
+	infos, err := s.store.Scan(r.Context())
+	if err != nil {
+		s.log.Error("server passkey login: listing the databases failed", "err", err)
+		return nil
+	}
+	salt := s.passkeys.PRFSalt()
+	var opened []string
+	for _, info := range infos {
+		if info.Status != store.Supported || info.XCA || !info.HasServerPasskey() {
+			continue
+		}
+		name := info.Name
+		if s.dbLimit.Blocked(name) {
+			s.log.Info("server passkey login: database not opened: rate limit", "db", name, "ip", ip)
+			continue
+		}
+		h, err := s.store.Acquire(r.Context(), name)
+		if err != nil {
+			s.log.Warn("server passkey login: database not opened", "db", name, "ip", ip, "err", err)
+			continue
+		}
+		m, ok := h.ServerPasskeyMethod(r.Context(), k.CredentialID)
+		if !ok {
+			h.Release()
+			continue
+		}
+		if !bytes.Equal(m.PRFSalt, salt) {
+			s.log.Warn("server passkey login: database not opened: its server passkey method was made for another salt in server-passkeys.json",
+				"db", name, "passkey", k.Label, "ip", ip)
+			h.Release()
+			continue
+		}
+		kr, err := h.UnlockSecret(r.Context(), m, prf, m.SignCount)
+		if err != nil {
+			s.log.Warn("server passkey login: database not opened", "db", name, "passkey", k.Label, "ip", ip, "err", err)
+			h.Audit(r.Context(), "database.unlock_failed", 0, "server passkey")
+			h.Release()
+			continue
+		}
+		s.openSessionFor(w, r, serverID, name, h, kr, m)
+		opened = append(opened, name)
+	}
+	if len(opened) > 0 {
+		s.log.Info("databases opened with the server passkey", "passkey", k.Label, "databases", len(opened), "ip", ip)
+	}
+	return opened
 }
 
 // serverSignal is what the browser passes to the Signal API's
@@ -349,7 +419,7 @@ func (s *Server) passkeyRegisterFinish(w http.ResponseWriter, r *http.Request) {
 		s.jsonError(w, r, http.StatusBadRequest, "passkeys.error.webauthn")
 		return
 	}
-	if _, ok := s.storeServerPasskey(w, r, cred, ce.label, "added"); ok {
+	if _, ok := s.storeServerPasskey(w, r, parsed, cred, ce.label, "added"); ok {
 		s.writeJSON(w, http.StatusOK, map[string]string{"redirect": "/passkeys?notice=added"})
 	}
 }
@@ -371,13 +441,22 @@ func serverRegistrationOptions(u *serverUser, uv protocol.UserVerificationRequir
 			UserVerification: uv}),
 		webauthn.WithPublicKeyCredentialHints([]protocol.PublicKeyCredentialHints{
 			protocol.PublicKeyCredentialHintClientDevice, protocol.PublicKeyCredentialHintHybrid}),
+		// A security key turns its PRF (hmac-secret) on only when asked at
+		// creation; it opens databases at the login.
+		webauthn.WithExtensions(webauthn.WithExtensionPRFSupport()),
 	}
+}
+
+// prfEnabled reports whether a new credential's PRF is on, for the log.
+func prfEnabled(parsed *protocol.ParsedCredentialCreationData) bool {
+	out := parsed.ClientExtensionResults.PRF
+	return out != nil && out.Enabled != nil && *out.Enabled
 }
 
 // storeServerPasskey saves a verified new passkey under label. On failure
 // it answers the request itself and returns false. how says how it was
 // added, for the log ("added", "added at sign-in").
-func (s *Server) storeServerPasskey(w http.ResponseWriter, r *http.Request, cred *webauthn.Credential, label, how string) (auth.Passkey, bool) {
+func (s *Server) storeServerPasskey(w http.ResponseWriter, r *http.Request, parsed *protocol.ParsedCredentialCreationData, cred *webauthn.Credential, label, how string) (auth.Passkey, bool) {
 	ip := clientIP(r)
 	var tr []string
 	for _, t := range cred.Transport {
@@ -408,7 +487,8 @@ func (s *Server) storeServerPasskey(w http.ResponseWriter, r *http.Request, cred
 	}
 	s.log.Info("server passkey "+how, "label", k.Label, "ip", ip, "aaguid", hex.EncodeToString(k.AAGUID),
 		"algorithm", credentialAlgorithm(cred), "transports", strings.Join(tr, ","),
-		"backup_eligible", cred.Flags.BackupEligible, "backed_up", cred.Flags.BackupState, "passkeys", s.passkeys.Count())
+		"backup_eligible", cred.Flags.BackupEligible, "backed_up", cred.Flags.BackupState, "prf_enabled", prfEnabled(parsed),
+		"passkeys", s.passkeys.Count())
 	return k, true
 }
 
@@ -586,7 +666,7 @@ func (s *Server) passkeyUpgradeFinish(w http.ResponseWriter, r *http.Request) {
 		s.jsonError(w, r, http.StatusBadRequest, "passkeys.error.webauthn")
 		return
 	}
-	if _, ok := s.storeServerPasskey(w, r, cred, s.autoPasskeyLabel(r), "added at sign-in"); ok {
+	if _, ok := s.storeServerPasskey(w, r, parsed, cred, s.autoPasskeyLabel(r), "added at sign-in"); ok {
 		s.writeJSON(w, http.StatusOK, map[string]bool{"added": true})
 	}
 }

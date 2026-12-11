@@ -40,8 +40,13 @@ type UnlockMethod struct {
 	Flags        byte // the authenticator data flags at registration (backup eligibility)
 }
 
-// WebAuthn reports whether the method is a security key or a passkey.
+// WebAuthn reports whether the method is a security key, a passkey or a
+// server passkey: it carries a WebAuthn credential.
 func (m *UnlockMethod) WebAuthn() bool { return m.CredentialID != nil }
+
+// ServerPasskey reports whether the method is a passkey of the server login
+// (type server_passkey): it opens the database at the server login.
+func (m *UnlockMethod) ServerPasskey() bool { return m.Type == "server_passkey" }
 
 const methodCols = `id, uuid, type, label, created, last_used, kdf, wrapped,
 	credential_id, public_key, sign_count, prf_salt, transports, aaguid, flags`

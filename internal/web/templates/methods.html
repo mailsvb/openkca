@@ -26,7 +26,8 @@
       <td><span class="methodtype">{{template "icon" .Type}}{{T (print "methods.type." .Type)}}</span></td>
       <td class="col-name"><a href="?dialog=method-{{.UUID}}" data-open-dialog="dlg-method-{{.UUID}}" tabindex="-1">{{.Label}}</a>
         {{if .Configured}} <span class="badge badge-background" title="{{T "methods.badge.configured.help"}}">{{T "methods.badge.configured"}}</span>{{end}}
-        {{if .Current}} <span class="badge">{{T "methods.badge.current"}}</span>{{end}}</td>
+        {{if .Current}} <span class="badge">{{T "methods.badge.current"}}</span>{{end}}
+        {{if .Orphan}} <span class="badge badge-warn" title="{{T "methods.server.orphan"}}">{{T "methods.server.orphan.badge"}}</span>{{end}}</td>
       <td>{{date .Created}}</td>
       <td>{{if .LastUsed.IsZero}}<span class="muted">{{T "methods.never"}}</span>{{else}}{{time .LastUsed}}{{end}}</td>
     </tr>
@@ -163,6 +164,14 @@
         <p class="muted small">{{T "methods.backup.help"}}</p>
         <div class="dialog-actions"><button type="submit">{{T "methods.backup.generate"}}</button><button type="submit" class="secondary dialog-cancel" formmethod="dialog" formnovalidate>{{T "dialog.cancel"}}</button></div>
       </form>
+      {{else if eq $kind "server-passkey"}}
+      <p class="muted small">{{T "methods.new.server-passkey.intro"}}</p>
+      <form data-webauthn="server" data-auth data-db="{{$db}}" data-csrf="{{$csrf}}">
+        <p class="muted small" data-webauthn-status hidden>{{T "methods.addkey.touch"}}</p>
+        <p class="muted small" data-webauthn-unsupported hidden>{{T "methods.webauthn.browser"}}</p>
+        <div class="dialog-actions"><button type="submit">{{T "methods.new.server-passkey.button"}}</button><button type="button" class="secondary dialog-cancel" data-close-dialog>{{T "dialog.cancel"}}</button></div>
+      </form>
+      <p class="error" role="alert" data-webauthn-error data-cancelled="{{T "methods.error.cancelled"}}" data-failed="{{T "methods.error.webauthn"}}" hidden></p>
       {{else}}
       <p class="muted small">{{T "methods.addkey.help"}}</p>
       <form data-webauthn="register" data-auth data-db="{{$db}}" data-csrf="{{$csrf}}">

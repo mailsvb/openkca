@@ -197,6 +197,16 @@ func (h *Handle) MethodByCredential(ctx context.Context, credID []byte) (*db.Unl
 	return h.DB.UnlockMethodByCredential(ctx, credID)
 }
 
+// ServerPasskeyMethod returns the server passkey method of the server
+// login's credential credID, false if the database has none.
+func (h *Handle) ServerPasskeyMethod(ctx context.Context, credID []byte) (*db.UnlockMethod, bool) {
+	m, err := h.DB.UnlockMethodByCredential(ctx, credID)
+	if err != nil || !m.ServerPasskey() {
+		return nil, false
+	}
+	return m, true
+}
+
 // SetConfiguredMethod records the password slot the configuration file's
 // password opens; it cannot be changed or removed while OpenKCA runs.
 func (h *Handle) SetConfiguredMethod(id string) {
@@ -269,11 +279,12 @@ func (h *Handle) AddPassword(ctx context.Context, kr *vault.Keyring, label strin
 	return &m, nil
 }
 
-// AddWebAuthn adds a security key or passkey: m carries the type, label
-// and the verified credential (ID, public key, counter, transports,
-// AAGUID, PRF salt); prf is the authenticator's PRF output for that salt.
+// AddWebAuthn adds a security key, passkey or server passkey: m carries
+// the type, label and the verified credential (ID, public key, counter,
+// transports, AAGUID, PRF salt); prf is the authenticator's PRF output for
+// that salt.
 func (h *Handle) AddWebAuthn(ctx context.Context, kr *vault.Keyring, m db.UnlockMethod, prf []byte) (*db.UnlockMethod, error) {
-	if m.Type != vault.SlotSecurityKey && m.Type != vault.SlotPasskey {
+	if m.Type != vault.SlotSecurityKey && m.Type != vault.SlotPasskey && m.Type != vault.SlotServerPasskey {
 		return nil, ErrBadMethodType
 	}
 	if len(m.CredentialID) == 0 || len(m.PublicKey) == 0 || len(m.PRFSalt) == 0 {
@@ -288,7 +299,7 @@ func (h *Handle) AddWebAuthn(ctx context.Context, kr *vault.Keyring, m db.Unlock
 	if err != nil {
 		return nil, err
 	}
-	if countType(ms, vault.SlotSecurityKey, vault.SlotPasskey) >= MaxWebAuthn {
+	if countType(ms, vault.SlotSecurityKey, vault.SlotPasskey, vault.SlotServerPasskey) >= MaxWebAuthn {
 		return nil, ErrTooManyMethods
 	}
 	m.ID, m.Created = 0, m.Created.UTC()

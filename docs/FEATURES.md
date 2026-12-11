@@ -18,6 +18,10 @@
   Signal API), for the server login and for databases.
 - New security keys and passkeys may use post-quantum ML-DSA signatures
   where the authenticator offers them.
+- One gesture for the server and the databases: a database can let a
+  server passkey open it (Unlock methods → Server passkey). Signing in with
+  that passkey then opens the database too, and goes straight to it when
+  it is the only one; the passkey must support the PRF extension.
 
 **Databases**
 
@@ -35,9 +39,10 @@
   files and databases still to be upgraded are listed as not counted. The
   charts are computed at start, every 15 minutes and on request.
 - Unlock methods: a database opens with any of its passwords (up to 5, at
-  least 8 characters each), security keys such as a YubiKey and passkeys
-  (up to 16 together, through WebAuthn with the PRF extension, when
-  `general.webauthn.rp_id` is set) or its one-time backup code. Each
+  least 8 characters each), security keys such as a YubiKey, passkeys and
+  passkeys of the server login (up to 16 together, through WebAuthn with
+  the PRF extension, when `general.webauthn.rp_id` is set) or its one-time
+  backup code. Each
   method wraps the same data key, so methods are added, renamed, changed
   and removed without touching a private key. Changes need a confirmation
   with an existing method in the last 5 minutes (logging in counts). The
@@ -292,8 +297,8 @@
 
 | Database                                | OpenKCA                                       |
 | --------------------------------------- | --------------------------------------------- |
-| OpenKCA `.okca` (schema 1)              | supported                                     |
-| older OpenKCA `.okca` schema (none yet) | upgraded in place when opened, after a backup |
+| OpenKCA `.okca` (schema 3)              | supported                                     |
+| older OpenKCA `.okca` schema (1, 2)     | upgraded in place when opened, after a backup |
 | XCA schema 5 to 8 (XCA 2.x and later)   | imported into a new `.okca` on first login    |
 | XCA schema below 5, pre-2.0 format      | refused                                       |
 | newer XCA or OpenKCA schema             | refused until supported                       |
@@ -302,15 +307,17 @@ OpenKCA was called go-ca until version 0.11.0. Its `.gca` files from
 those development versions are not supported; import the databases again
 from XCA. From schema 1 on, every schema change comes with a migration step
 (`internal/db`, `steps`) that upgrades older databases when they are
-opened.
+opened. Schema 2 added connectors (EST); schema 3 the `server_passkey`
+unlock method. An older OpenKCA refuses a database migrated to a newer
+schema; the backup taken before the migration still opens with it.
 
 An OpenKCA database is an SQLite file with its own schema (`internal/db`)
 and SQLite's application ID `okc1`: every item with a UUID (version 7)
 next to its row ID, DER objects as BLOBs with SHA-256
 fingerprints, links as foreign keys, templates as JSON, a trash and an
 append-only audit table. The `unlock_methods` table holds one wrapped data
-key per unlock method (and, for security keys and passkeys, the WebAuthn
-credential and PRF salt); the `argon2id` setting is the cost for new
+key per unlock method (and, for security keys, passkeys and server
+passkeys, the WebAuthn credential and PRF salt); the `argon2id` setting is the cost for new
 passwords. Private keys and wraps are sealed by `internal/vault`. The
 schema was reset to 1 for 0.12.0: databases from earlier development
 versions are listed as invalid. Reading XCA's schema is `internal/xcaimport`'s job only,

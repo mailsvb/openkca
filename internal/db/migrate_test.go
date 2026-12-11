@@ -147,3 +147,112 @@ func TestMigrateConnectors(t *testing.T) {
 		t.Fatalf("connector after migration: %+v", got)
 	}
 }
+
+// schema2DB creates a database as schema 2 wrote it: unlock methods without
+// the server_passkey type. It holds a password, a passkey and a backup code.
+func schema2DB(t *testing.T) *sql.DB {
+	t.Helper()
+	db, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "v2.okca"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	db.SetMaxOpenConns(1)
+	t.Cleanup(func() { db.Close() })
+	for _, stmt := range ddl {
+		if stmt == unlockMethodsDDL("unlock_methods") {
+			stmt = strings.Replace(stmt, "'passkey', 'server_passkey', 'backup_code'", "'passkey', 'backup_code'", 1)
+			stmt = strings.Replace(stmt, "('security_key', 'passkey', 'server_passkey')", "('security_key', 'passkey')", 1)
+			if strings.Contains(stmt, "server_passkey") {
+				t.Fatal("schema 2 fixture still knows server_passkey")
+			}
+		}
+		if _, err := db.Exec(stmt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, stmt := range []string{
+		fmt.Sprintf("PRAGMA application_id = %d", ApplicationID),
+		"INSERT INTO settings (key, value) VALUES ('schema', '2')",
+		`INSERT INTO unlock_methods (uuid, type, label, created, kdf, wrapped) VALUES
+			('00000000-0000-7000-8000-000000000001', 'password', 'Main', '2026-01-01T00:00:00Z', 'k1', x'01')`,
+		`INSERT INTO unlock_methods (uuid, type, label, created, last_used, kdf, wrapped, credential_id, public_key, sign_count, prf_salt, transports, aaguid, flags) VALUES
+			('00000000-0000-7000-8000-000000000002', 'passkey', 'Phone', '2026-01-02T00:00:00Z', '2026-02-01T00:00:00Z', 'k2', x'02', x'aa', x'bb', 7, x'cc', 'internal', x'dd', 24)`,
+		`INSERT INTO unlock_methods (uuid, type, label, created, kdf, wrapped) VALUES
+			('00000000-0000-7000-8000-000000000003', 'backup_code', 'Backup code', '2026-01-03T00:00:00Z', 'k3', x'03')`,
+	} {
+		if _, err := db.Exec(stmt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := db.Exec(`INSERT INTO unlock_methods (uuid, type, label, created, kdf, wrapped, credential_id, public_key, prf_salt) VALUES
+		('00000000-0000-7000-8000-000000000009', 'server_passkey', 'Mac', '2026-01-04T00:00:00Z', 'k', x'09', x'01', x'02', x'03')`); err == nil {
+		t.Fatal("schema 2 fixture accepts server_passkey")
+	}
+	return db
+}
+
+func TestMigrateServerPasskey(t *testing.T) {
+	ctx := context.Background()
+	sdb := schema2DB(t)
+	dump := func() string {
+		t.Helper()
+		rows, err := sdb.Query("SELECT " + methodCols + " FROM unlock_methods ORDER BY id")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rows.Close()
+		var b strings.Builder
+		for rows.Next() {
+			m, err := scanMethod(rows)
+			if err != nil {
+				t.Fatal(err)
+			}
+			fmt.Fprintf(&b, "%+v\n", m)
+		}
+		return b.String()
+	}
+	before := dump()
+	changed, err := Migrate(ctx, sdb, func() error { return nil })
+	if err != nil || !changed {
+		t.Fatalf("migrate: %v %v", changed, err)
+	}
+	if s, _, _ := ReadSchema(ctx, sdb); s != Schema {
+		t.Fatalf("schema %d after migration", s)
+	}
+	if after := dump(); after != before {
+		t.Fatalf("methods changed by the migration:\n%s\n%s", before, after)
+	}
+	d, err := Open(ctx, sdb)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := UnlockMethod{UUID: "00000000-0000-7000-8000-000000000004", Type: "server_passkey", Label: "Mac",
+		KDF: "k4", Wrapped: []byte{4}, CredentialID: []byte{0xee}, PublicKey: []byte{1}, PRFSalt: []byte{2}}
+	if err := d.Write(ctx, func(tx *Tx) error { return tx.InsertUnlockMethod(ctx, &m) }); err != nil {
+		t.Fatalf("server passkey after migration: %v", err)
+	}
+	if got, err := d.UnlockMethodByCredential(ctx, []byte{0xee}); err != nil || !got.ServerPasskey() || !got.WebAuthn() {
+		t.Fatalf("server passkey read back: %+v %v", got, err)
+	}
+	// The table's rules came along: credentials required, one backup code,
+	// fixed UUIDs, unique credential IDs.
+	for name, stmt := range map[string]string{
+		"server passkey without credential": `INSERT INTO unlock_methods (uuid, type, label, created, kdf, wrapped) VALUES
+			('00000000-0000-7000-8000-000000000005', 'server_passkey', 'X', '2026-01-05T00:00:00Z', 'k', x'05')`,
+		"second backup code": `INSERT INTO unlock_methods (uuid, type, label, created, kdf, wrapped) VALUES
+			('00000000-0000-7000-8000-000000000006', 'backup_code', 'Backup code', '2026-01-06T00:00:00Z', 'k', x'06')`,
+		"changed uuid": `UPDATE unlock_methods SET uuid='00000000-0000-7000-8000-000000000007' WHERE type='password'`,
+		"duplicate credential": `INSERT INTO unlock_methods (uuid, type, label, created, kdf, wrapped, credential_id, public_key, prf_salt) VALUES
+			('00000000-0000-7000-8000-000000000008', 'passkey', 'Y', '2026-01-08T00:00:00Z', 'k', x'08', x'aa', x'01', x'02')`,
+	} {
+		if _, err := sdb.Exec(stmt); err == nil {
+			t.Errorf("%s accepted after the migration", name)
+		}
+	}
+	// New rows continue after the copied IDs.
+	var maxID int64
+	sdb.QueryRow("SELECT MAX(id) FROM unlock_methods").Scan(&maxID)
+	if m.ID != 4 || maxID != 4 {
+		t.Fatalf("new method id %d, max %d", m.ID, maxID)
+	}
+}

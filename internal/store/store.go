@@ -73,8 +73,14 @@ type Info struct {
 	Background bool   // OpenKCA keeps it open on its own (configured with a password)
 }
 
-// HasWebAuthn reports whether the database has a security key or passkey.
-func (i Info) HasWebAuthn() bool { return i.Methods["security_key"]+i.Methods["passkey"] > 0 }
+// HasWebAuthn reports whether the database has a security key, passkey
+// or server passkey.
+func (i Info) HasWebAuthn() bool {
+	return i.Methods["security_key"]+i.Methods["passkey"]+i.Methods["server_passkey"] > 0
+}
+
+// HasServerPasskey reports whether a server passkey opens the database.
+func (i Info) HasServerPasskey() bool { return i.Methods["server_passkey"] > 0 }
 
 // HasBackupCode reports whether the database has a backup code.
 func (i Info) HasBackupCode() bool { return i.Methods["backup_code"] > 0 }

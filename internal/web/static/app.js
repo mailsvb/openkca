@@ -186,7 +186,7 @@
 })();
 
 // Security keys and passkeys (WebAuthn): logging in, re-confirming and
-// adding one. Buttons and forms carry data-webauthn="login|confirm|register"
+// adding one. Buttons and forms carry data-webauthn="login|confirm|register|server"
 // with data-db and data-csrf; the server answers with JSON.
 (function () {
   "use strict";
@@ -571,6 +571,10 @@
     root.querySelectorAll("form[data-webauthn=register]").forEach(function (form) {
       form.addEventListener("submit", function (ev) { ev.preventDefault(); register(form); });
     });
+    // A server passkey for the database: one assertion, like a login.
+    root.querySelectorAll("form[data-webauthn=server]").forEach(function (form) {
+      form.addEventListener("submit", function (ev) { ev.preventDefault(); assert(form, "server"); });
+    });
   }
   document.addEventListener("DOMContentLoaded", function () {
     setup(document);
@@ -584,7 +588,7 @@
   "use strict";
   document.addEventListener("DOMContentLoaded", function () {
     if (window.PublicKeyCredential && navigator.credentials) { return; }
-    document.querySelectorAll("form[data-webauthn=register], form[data-passkey-register]").forEach(function (form) {
+    document.querySelectorAll("form[data-webauthn=register], form[data-webauthn=server], form[data-passkey-register]").forEach(function (form) {
       form.querySelectorAll("button:not([data-close-dialog])").forEach(function (b) { b.disabled = true; });
       var note = form.querySelector("[data-webauthn-unsupported]");
       if (note) { note.hidden = false; }
