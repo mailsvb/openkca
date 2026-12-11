@@ -639,7 +639,7 @@ main { padding: 1.6rem 1.75rem 3rem; width: 100%; max-width: 1680px; }
   color: var(--text);
   transition: border-color var(--dur) var(--ease), box-shadow var(--dur) var(--ease), transform var(--dur) var(--ease);
 }
-.choice-card:hover { border-color: color-mix(in srgb, var(--accent) 60%, var(--border)); box-shadow: var(--elev-2); }
+.choice-card:hover { border-color: color-mix(in srgb, var(--accent) 60%, var(--border)); box-shadow: var(--elev-2); text-decoration: none; }
 .choice-card:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 @media (prefers-reduced-motion: no-preference) { .choice-card:hover { transform: translateY(-2px); } }
 .choice-icon { color: var(--accent); margin-bottom: .6rem; }
@@ -1264,6 +1264,8 @@ button.purpose:active { transform: none; }
 /* The Create overlay of unlock methods: one dialog in steps. */
 .dialog-box[hidden] { display: none; }
 .stepdialog .methodgrid { grid-template-columns: repeat(2, minmax(0, 1fr)); margin: 0; }
+/* The list scrolls, and a scroll box clips what it holds: room on every side keeps the lifted card and its ring whole. */
+.stepdialog [data-step="choose"] .dialog-content { padding: 6px; margin: calc(.9rem - 6px) -6px -6px; }
 .stepdialog a.purpose { position: relative; padding: 16px 36px 16px 16px; border-radius: 12px; transition: border-color var(--dur) var(--ease), box-shadow var(--dur) var(--ease), transform var(--dur) var(--ease); }
 .stepdialog a.purpose:hover, .stepdialog a.purpose:focus-visible {
   border-color: var(--accent); text-decoration: none;
