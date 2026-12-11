@@ -116,7 +116,8 @@
         {{if .Off}}
         <div class="purpose purpose-off" aria-disabled="true" data-kind="{{.ID}}">
           <span class="picon methodicon">{{template "icon" (methodIcon .ID)}}</span>
-          <span><strong>{{T .Title}}</strong><span class="muted small">{{T .Help}}</span><span class="warn small">{{.Off}}</span></span>
+          <span><strong>{{T .Title}}</strong><span class="muted small">{{T .Help}}</span></span>
+          {{template "whybutton" (dict "Why" .Off "Cat" (T .Title))}}
         </div>
         {{else}}
         <a class="purpose" href="{{.Href}}" data-step-to="{{.ID}}" data-kind="{{.ID}}">

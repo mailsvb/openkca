@@ -80,6 +80,7 @@
 {{with .Side}}{{range .Databases}}{{if and .Status.Openable (not (index $.Side.Open .Name))}}{{template "dbopen" (dict "DB" . "Side" $.Side "CSRF" $.CSRF)}}{{end}}{{end}}{{end}}
 {{end}}
 {{template "toasts" .}}
+{{template "whypop"}}
 </body>
 </html>
 {{end}}

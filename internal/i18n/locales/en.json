@@ -352,6 +352,7 @@
   "purpose.title": "Create certificate",
   "purpose.heading": "Create certificate",
   "purpose.intro": "Pick the purpose. OpenKCA chooses the key type, lifetime and extensions; you can change them before creating.",
+  "purpose.why": "Why is this unavailable?",
   "purpose.carry": "The CA or request you came from is preselected in the form.",
   "purpose.group.ca": "Certificate authority",
   "purpose.group.cert": "Certificates",

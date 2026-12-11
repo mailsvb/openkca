@@ -928,8 +928,15 @@ a.purpose > span { display: grid; gap: 4px; align-content: start; min-width: 0; 
 .picon { color: var(--accent); flex: none; }
 .purpose { display: flex; gap: 14px; padding: 16px; background: var(--card); border: 1px solid var(--line); border-radius: 8px; color: var(--fg); }
 .purpose > span { display: grid; gap: 4px; align-content: start; min-width: 0; }
-.purpose-off { opacity: .62; cursor: not-allowed; border-style: dashed; }
+/* A disabled card: dimmed and dashed; the yellow info icon in its top right
+   corner (not dimmed) shows why in a popup. */
+.purpose-off { position: relative; padding-right: 48px; cursor: not-allowed; border-style: dashed; }
+.purpose-off > :not(.purpose-why) { opacity: .62; }
 .purpose-off .picon { color: var(--muted); }
+.purpose-why { position: absolute; top: 8px; right: 8px; width: 32px; height: 32px; border-radius: 8px; color: var(--mitel-yellow); cursor: pointer; }
+.purpose-why svg.icon { width: 20px; height: 20px; }
+.purpose-why:hover { background: var(--warn-bg); color: var(--mitel-yellow); }
+.purpose-why:focus-visible { outline: 2px solid var(--mitel-yellow); outline-offset: 1px; }
 form.quick { display: grid; gap: 16px; overflow: visible; }
 .field { display: grid; gap: 6px; min-width: 0; }
 .field > label, .field > span:first-child { color: var(--fg); font-weight: 600; }
@@ -1312,6 +1319,43 @@ form .toggle:not(.crit) { font-weight: 400; }
 .toggle input:checked + .toggle-track { background: var(--accent); }
 .toggle input:checked + .toggle-track::after { transform: translateX(20px); }
 .toggle input:focus-visible + .toggle-track { box-shadow: var(--ring); }
+
+/* ---------- why bubble: the reason a card is disabled, pointing at the
+   card's info icon. app.js places it (fixed) below the icon, or above it
+   when there is no room, and sets --arrow-x to the icon's centre. ---------- */
+.whypop {
+  --whypop-bg: color-mix(in srgb, var(--surface) 90%, var(--mitel-yellow));
+  --whypop-line: color-mix(in srgb, var(--mitel-yellow) 55%, transparent);
+  position: fixed; z-index: 1001; width: min(320px, calc(100vw - 16px));
+  padding: .6rem .7rem .75rem .85rem; border-radius: 12px;
+  background: var(--whypop-bg); color: var(--text);
+  border: 1px solid var(--whypop-line); box-shadow: var(--elev-3);
+}
+.whypop[hidden] { display: none; }
+.whypop-arrow {
+  position: absolute; top: -7px; left: var(--arrow-x, 50%); width: 12px; height: 12px; margin-left: -6px;
+  background: var(--whypop-bg); border: 1px solid var(--whypop-line); border-right: 0; border-bottom: 0;
+  transform: rotate(45deg); border-top-left-radius: 2px;
+}
+.whypop-up .whypop-arrow { top: auto; bottom: -7px; transform: rotate(225deg); }
+.whypop-head { display: flex; align-items: center; gap: .5rem; min-height: 28px; }
+.whypop-icon { display: inline-flex; color: var(--mitel-yellow); flex: none; }
+.whypop-icon svg.icon { width: 18px; height: 18px; }
+.whypop-cat {
+  flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  color: var(--muted); font-size: .8rem; letter-spacing: .05em; text-transform: uppercase;
+}
+.whypop-close { width: 28px; height: 28px; margin: 0 -.2rem 0 auto; color: var(--muted); }
+.whypop-close svg.icon { width: 16px; height: 16px; }
+.whypop-msg { margin: .3rem 0 0; font-weight: 600; line-height: 1.4; overflow-wrap: anywhere; }
+.purpose-why[aria-expanded="true"] { background: var(--warn-bg); }
+@media (prefers-reduced-motion: no-preference) {
+  .whypop { animation: whypop-in .16s var(--ease); }
+  .whypop-up { animation-name: whypop-in-up; }
+}
+@keyframes whypop-in { from { opacity: 0; transform: translateY(-4px); } }
+@keyframes whypop-in-up { from { opacity: 0; transform: translateY(4px); } }
+@media print { .whypop { display: none !important; } }
 
 /* ---------- notification popups (toasts) ---------- */
 .toasts {

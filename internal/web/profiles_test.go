@@ -50,7 +50,7 @@ func TestProfiles(t *testing.T) {
 	page := get("/db/p/new")
 	for _, want := range []string{"/db/p/create/root-ca", "/db/p/create/tls-server",
 		"ECDSA P-384 · 20 years · CA, pathlen 1", "ECDSA P-384 · 1 year · serverAuth",
-		`<div class="purpose purpose-off" aria-disabled="true">`, "create a root CA first",
+		`<div class="purpose purpose-off" aria-disabled="true">`, `class="icon-button purpose-why" data-why="Needs a CA that may sign another CA: create a root CA first."`,
 		`class="back-button" href="/db/p/certs"`, "<h1>Create certificate</h1>", `<a class="purpose" href="/db/p/new/cert">`, "<strong>Manual</strong>"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("purpose page lacks %q", want)
@@ -328,5 +328,39 @@ func TestBackPath(t *testing.T) {
 		if got := backPath(in, "x"); got != want {
 			t.Errorf("backPath(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+// A disabled card keeps its reason behind the info icon, not in the card.
+func TestDisabledCardReasonInIcon(t *testing.T) {
+	ts, _ := newTestServer(t)
+	c := client(t, ts)
+	csrf := login(t, ts, c)
+	r, err := c.PostForm(ts.URL+"/", url.Values{"csrf": {csrf}, "name": {"w"}, "password": {"password1"}, "password2": {"password1"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	body(t, r)
+	r, err = c.PostForm(ts.URL+"/db/w/login", url.Values{"csrf": {csrf}, "password": {"password1"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	body(t, r)
+	r, err = c.Get(ts.URL + "/db/w/new")
+	if err != nil {
+		t.Fatal(err)
+	}
+	page := body(t, r)
+	i := strings.Index(page, `purpose-off`)
+	if i < 0 {
+		t.Fatal("no disabled card")
+	}
+	card := page[i : i+strings.Index(page[i:], "</div>")]
+	if strings.Contains(card, `class="warn`) || !strings.Contains(card, `data-why-cat="Intermediate CA"`) ||
+		!strings.Contains(card, `aria-label="Why is this unavailable?"`) {
+		t.Errorf("disabled card: %s", card)
+	}
+	if !strings.Contains(page, `<template data-whypop-tpl>`) {
+		t.Error("the page lacks the bubble of the info icon")
 	}
 }

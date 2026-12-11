@@ -258,7 +258,7 @@ func TestServerPasskeyCardOff(t *testing.T) {
 	r, _ := c.Get(ts.URL + "/db/solo/methods")
 	page := body(t, r)
 	if !strings.Contains(page, `purpose-off" aria-disabled="true" data-kind="server-passkey"`) ||
-		!strings.Contains(page, "The server login has no passkey yet.") {
+		!strings.Contains(page, `class="icon-button purpose-why" data-why="The server login has no passkey yet.`) {
 		t.Fatal("server passkey card not disabled without server passkeys")
 	}
 	if st, _, _ := postJSON(t, c, ts.URL+"/db/solo/webauthn/server/begin", csrf, "", nil); st != http.StatusNotFound {

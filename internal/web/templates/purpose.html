@@ -36,8 +36,8 @@
 <div class="purpose purpose-off" aria-disabled="true">
   {{template "picon" .ID}}
   <span><strong>{{T .Title}}</strong>
-    <span class="muted small">{{T .Help}}</span>
-    <span class="warn small">{{T .Off}}</span></span>
+    <span class="muted small">{{T .Help}}</span></span>
+  {{template "whybutton" (dict "Why" (T .Off) "Cat" (T .Title))}}
 </div>
 {{else}}
 <a class="purpose" href="{{.Href}}">
@@ -48,6 +48,24 @@
 </a>
 {{end}}
 {{end}}
+
+{{/* whybutton: the yellow info icon in the top right corner of a disabled
+     card; a click shows Why (the reason) in a bubble titled Cat that points
+     at the icon (whypop, app.js). Without JavaScript the title shows it. */}}
+{{define "whybutton"}}<button type="button" class="icon-button purpose-why" data-why="{{.Why}}" data-why-cat="{{.Cat}}" aria-label="{{T "purpose.why"}}" aria-expanded="false" title="{{.Why}}">{{template "icon" "info"}}</button>{{end}}
+
+{{/* whypop: the bubble of a whybutton, built by app.js from this template. */}}
+{{define "whypop"}}<template data-whypop-tpl>
+<div class="whypop" id="whypop" role="status" data-whypop>
+  <span class="whypop-arrow" aria-hidden="true"></span>
+  <div class="whypop-head">
+    <span class="whypop-icon" aria-hidden="true">{{template "icon" "info"}}</span>
+    <strong class="whypop-cat" data-whypop-cat></strong>
+    <button type="button" class="icon-button whypop-close" data-whypop-close aria-label="{{T "toast.close"}}" title="{{T "toast.close"}}">{{template "icon" "close"}}</button>
+  </div>
+  <p class="whypop-msg" data-whypop-msg></p>
+</div>
+</template>{{end}}
 
 {{define "picon"}}<svg class="picon" aria-hidden="true" width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
 {{- if eq . "root-ca"}}<path d="M12 3l8 3v6c0 4.5-3.4 8-8 9-4.6-1-8-4.5-8-9V6z"/><path d="M9 12l2 2 4-4"/>

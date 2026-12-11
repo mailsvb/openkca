@@ -1596,6 +1596,119 @@
   });
 })();
 
+// Why a card is disabled: its info icon (data-why) opens a bubble that
+// points at the icon, with the card's title and the reason. It closes after
+// 10 seconds (not while the pointer or focus is on it), with its close
+// button, Escape, a click elsewhere or another click on the icon. Inside a
+// modal dialog it lives in the dialog, so it shows above the backdrop.
+(function () {
+  "use strict";
+  var LIFE = 10000, GAP = 10, EDGE = 8;
+  var pop = null, anchor = null, timer = null, deadline = 0, left = null;
+
+  function close() {
+    if (!pop) { return; }
+    clearTimeout(timer);
+    timer = null;
+    left = null;
+    pop.remove();
+    pop = null;
+    if (anchor) { anchor.setAttribute("aria-expanded", "false"); anchor.removeAttribute("aria-controls"); }
+    anchor = null;
+  }
+  function arm(ms) {
+    clearTimeout(timer);
+    deadline = Date.now() + ms;
+    timer = setTimeout(close, ms);
+  }
+  function pause(on) {
+    if (!pop) { return; }
+    if (on && left == null) { left = Math.max(deadline - Date.now(), 1000); clearTimeout(timer); timer = null; }
+    if (!on && left != null) { arm(left); left = null; }
+  }
+
+  // place puts the bubble below the icon, its arrow at the icon's centre,
+  // the bubble reaching from there towards the card; above the icon when
+  // there is no room below.
+  function place() {
+    if (!pop || !anchor) { return; }
+    var r = anchor.getBoundingClientRect();
+    if (!anchor.isConnected || (r.width === 0 && r.height === 0)) { close(); return; }
+    var vw = document.documentElement.clientWidth, vh = window.innerHeight;
+    var w = pop.offsetWidth, h = pop.offsetHeight, cx = r.left + r.width / 2;
+    var x = Math.max(EDGE, Math.min(cx - w + 24, vw - EDGE - w));
+    var y = r.bottom + GAP, up = false;
+    if (y + h > vh - EDGE && r.top - GAP - h >= EDGE) { y = r.top - GAP - h; up = true; }
+    pop.classList.toggle("whypop-up", up);
+    pop.style.left = x + "px";
+    pop.style.top = y + "px";
+    pop.style.setProperty("--arrow-x", Math.max(14, Math.min(cx - x, w - 14)) + "px");
+  }
+
+  function open(btn) {
+    close();
+    var tpl = document.querySelector("template[data-whypop-tpl]");
+    if (!tpl) { return; }
+    pop = tpl.content.firstElementChild.cloneNode(true);
+    anchor = btn;
+    pop.querySelector("[data-whypop-cat]").textContent = btn.getAttribute("data-why-cat") || "";
+    pop.querySelector("[data-whypop-msg]").textContent = btn.getAttribute("data-why") || "";
+    pop.addEventListener("mouseenter", function () { pause(true); });
+    pop.addEventListener("mouseleave", function () { if (!pop.contains(document.activeElement)) { pause(false); } });
+    pop.addEventListener("focusin", function () { pause(true); });
+    pop.addEventListener("focusout", function (ev) { if (!pop.contains(ev.relatedTarget) && !pop.matches(":hover")) { pause(false); } });
+    (btn.closest("dialog[open]") || document.body).appendChild(pop);
+    btn.setAttribute("aria-expanded", "true");
+    btn.setAttribute("aria-controls", pop.id);
+    place();
+    arm(LIFE);
+  }
+
+  // Capture: the click on an icon or the bubble must not reach the handler
+  // that closes a dialog on a click outside its box.
+  document.addEventListener("click", function (ev) {
+    var t = ev.target;
+    if (!t.closest) { return; }
+    var btn = t.closest("[data-why]");
+    if (btn) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      if (btn === anchor) { close(); } else { open(btn); }
+      return;
+    }
+    if (!pop) { return; }
+    if (t.closest("[data-whypop-close]")) {
+      ev.stopPropagation();
+      var a = anchor;
+      close();
+      if (a) { a.focus(); }
+      return;
+    }
+    if (pop.contains(t)) { ev.stopPropagation(); return; }
+    close();
+  }, true);
+  // Escape closes the bubble first, not the dialog around it: browsers
+  // close a modal dialog on Escape even when the keydown is cancelled, so
+  // the dialog's cancel event that follows is cancelled too.
+  var swallow = false;
+  document.addEventListener("keydown", function (ev) {
+    if (ev.key !== "Escape" || !pop) { return; }
+    ev.preventDefault();
+    ev.stopPropagation();
+    var a = anchor;
+    close();
+    if (a) { a.focus(); }
+    swallow = true;
+    setTimeout(function () { swallow = false; }, 0);
+  }, true);
+  document.addEventListener("cancel", function (ev) {
+    if (swallow) { ev.preventDefault(); swallow = false; }
+  }, true);
+  document.addEventListener("close", function () { close(); }, true);
+  window.addEventListener("resize", place);
+  document.addEventListener("scroll", place, true);
+})();
+
 // Inspector: related cards lie in a stack; the arrows, the small kind
 // buttons, the arrow keys or a click on a card behind bring a card to the
 // top, which is remembered for the tab. Details and ASN.1 load into one
