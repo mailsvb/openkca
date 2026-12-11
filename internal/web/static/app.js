@@ -1049,7 +1049,7 @@
       var next = row.cloneNode(true);
       next.querySelectorAll("input, select").forEach(function (el) {
         el.name = el.name.replace(/\.\d+$/, "." + n);
-        if (el.tagName === "SELECT") { el.value = "optional"; } else { el.value = ""; }
+        el.value = /^c\.rmode\./.test(el.name) ? "optional" : "";
       });
       list.appendChild(next);
     }
@@ -1057,7 +1057,7 @@
     row.classList.add("rule-on");
     btn.remove();
     row.querySelectorAll("input, select").forEach(function (el) { el.disabled = false; });
-    row.querySelector("input").focus();
+    row.querySelector("select, input").focus();
   });
 })();
 

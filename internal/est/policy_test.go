@@ -148,12 +148,14 @@ func testCA(t *testing.T, notBefore, notAfter time.Time) *x509.Certificate {
 	return c
 }
 
-// testConfig is the default with credentials and DNS names below
-// example.com.
+// testConfig is the default with credentials, the CN required, DNS names
+// below example.com and nothing else: no wildcards, IP addresses or copied
+// names.
 func testConfig() Config {
 	c := Default()
 	c.Auth = Auth{User: "device", PassHash: "$argon2id$placeholder"}
-	c.SAN.DNS = DNSRule{Enabled: true, Patterns: []string{"*.example.com"}}
+	c.Subject.Rules = []DNRule{{Attr: "CN", Mode: ModeRequired}}
+	c.SAN = SANRules{DNS: DNSRule{Enabled: true, Patterns: []string{"*.example.com"}}, Max: 10}
 	return c
 }
 
@@ -459,6 +461,49 @@ func TestEvaluate(t *testing.T) {
 			}},
 		{name: "CA expired", key: ecP256, subject: cn("dev1"), ca: testCA(t, now.AddDate(-2, 0, 0), now.AddDate(0, 0, -1)),
 			want: []string{"validity: the CA expired"}},
+		{name: "SAN copied to an empty CN", key: ecP256, sans: "IP:10.0.0.7, DNS:dev1.example.com",
+			cfg: func(c *Config) {
+				c.Subject.Rules[0].Mode = ModeOptional
+				c.SAN.CopySANToCN = true
+				c.SAN.IP = IPRule{Enabled: true, CIDRs: []string{"10.0.0.0/8"}}
+			},
+			check: subjectIs(pki.DNAttr{Name: "CN", Value: "dev1.example.com"})},
+		{name: "IP SAN copied to an empty CN", key: ecP256, sans: "IP:10.0.0.7",
+			cfg: func(c *Config) {
+				c.Subject.Rules[0].Mode = ModeOptional
+				c.SAN.CopySANToCN = true
+				c.SAN.IP = IPRule{Enabled: true, CIDRs: []string{"10.0.0.0/8"}}
+			},
+			check: subjectIs(pki.DNAttr{Name: "CN", Value: "10.0.0.7"})},
+		{name: "SAN not copied over a CN", key: ecP256, subject: cn("dev1"), sans: "DNS:dev2.example.com",
+			cfg:   func(c *Config) { c.SAN.CopySANToCN = true },
+			check: subjectIs(cn("dev1")...)},
+		{name: "SAN not copied when off", key: ecP256, sans: "DNS:dev2.example.com",
+			cfg:   func(c *Config) { c.Subject.Rules[0].Mode = ModeOptional },
+			check: subjectIs()},
+		{name: "SAN not copied to a forbidden CN", key: ecP256, sans: "DNS:dev2.example.com",
+			cfg:   func(c *Config) { c.Subject.Rules[0].Mode = ModeForbidden; c.SAN.CopySANToCN = true },
+			check: subjectIs()},
+		{name: "SAN copied in the CN rule's place", key: ecP256, subject: []pki.DNAttr{{Name: "O", Value: "Acme"}, {Name: "C", Value: "DE"}}, sans: "DNS:dev2.example.com",
+			cfg: func(c *Config) {
+				c.Subject.Rules = []DNRule{{Attr: "C", Mode: ModeOptional}, {Attr: "CN", Mode: ModeOptional}, {Attr: "O", Mode: ModeOptional}}
+				c.SAN.CopySANToCN = true
+			},
+			check: subjectIs(pki.DNAttr{Name: "C", Value: "DE"}, pki.DNAttr{Name: "CN", Value: "dev2.example.com"}, pki.DNAttr{Name: "O", Value: "Acme"})},
+		{name: "SAN copy skips names the CN pattern refuses", key: ecP256, sans: "DNS:dev2.example.com, IP:10.0.0.7",
+			cfg: func(c *Config) {
+				c.Subject.Rules[0] = DNRule{Attr: "CN", Mode: ModeOptional, Pattern: `[0-9.]+`}
+				c.SAN.CopySANToCN = true
+				c.SAN.IP = IPRule{Enabled: true, CIDRs: []string{"10.0.0.0/8"}}
+			},
+			check: subjectIs(pki.DNAttr{Name: "CN", Value: "10.0.0.7"})},
+		{name: "SAN copy skips wildcards", key: ecP256, sans: "DNS:*.example.com",
+			cfg: func(c *Config) {
+				c.Subject.Rules[0].Mode = ModeOptional
+				c.SAN.CopySANToCN = true
+				c.SAN.Wildcards = true
+			},
+			check: subjectIs()},
 		{name: "no CA", key: ecP256, subject: cn("dev1"), noCA: true, want: []string{"ca: no issuing CA"}},
 	}
 
@@ -554,6 +599,11 @@ func TestValidate(t *testing.T) {
 	if r := Default().Validate(); len(r) != 2 {
 		t.Errorf("default without credentials: %v", r)
 	}
+	d := Default()
+	if !d.Auth.Reenroll || d.Subject.Rules[0] != (DNRule{Attr: "CN", Mode: ModeOptional}) || !d.SAN.DNS.Enabled || !d.SAN.Wildcards ||
+		!d.SAN.IP.Enabled || len(d.SAN.IP.CIDRs) != 3 || !d.SAN.CopyCN || !d.SAN.CopySANToCN {
+		t.Errorf("default = %+v", d)
+	}
 	for _, tt := range []struct {
 		name string
 		mod  func(c *Config)
@@ -612,6 +662,7 @@ func TestConfigJSON(t *testing.T) {
 	c.Version = 0
 	c.SAN.IP = IPRule{Enabled: true, CIDRs: []string{"10.0.0.0/8"}}
 	c.Subject.Rules = append(c.Subject.Rules, DNRule{Attr: "O", Mode: ModeFixed, Value: "Acme"})
+	c.SAN.CopySANToCN, c.Preset = true, "p:tls-client"
 	b, err := c.Marshal()
 	if err != nil {
 		t.Fatal(err)

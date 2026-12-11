@@ -78,12 +78,16 @@ func TestEditorSANAndFolds(t *testing.T) {
 		}
 	}
 
-	// Extensions open, Key folded: switching expert mode either way keeps both.
-	for _, action := range []string{"expert-on", "expert-off"} {
-		r = post("/db/ed/new/cert", url.Values{"action": {action}, "fold.ext": {"1"}, "fold.key": {"0"}, "fold.validity": {"1"}})
-		ed := body(t, r)
-		if !strings.Contains(ed, `data-fold="ext" open`) || strings.Contains(ed, `data-fold="key" open`) {
-			t.Errorf("%s changed the folded sections", action)
+	// Extensions open, Key folded: switching expert mode either way keeps
+	// both, in every kind of editor.
+	for _, kind := range []string{"cert", "request", "template"} {
+		for _, action := range []string{"expert-on", "expert-off"} {
+			r = post("/db/ed/new/"+kind, url.Values{"action": {action}, "fold.ext": {"1"}, "fold.key": {"0"}, "fold.validity": {"1"}})
+			ed := body(t, r)
+			if !strings.Contains(ed, `data-fold="ext" open`) || strings.Contains(ed, `data-fold="key" open`) ||
+				kind != "request" && !strings.Contains(ed, `data-fold="validity" open`) || strings.Contains(ed, `data-fold="ext" open hidden`) {
+				t.Errorf("%s %s changed the folded sections", kind, action)
+			}
 		}
 	}
 	// A fresh form, not in expert mode, starts folded.

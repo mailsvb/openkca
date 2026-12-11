@@ -47,6 +47,10 @@ type Config struct {
 	// attributes for attributes no rule names; Profile.Ext.SubAltName holds
 	// fixed SANs appended to the CSR's.
 	Profile store.TemplateData `json:"profile"`
+	// Preset names the purpose ("p:<id>") or template (its ID) the profile
+	// was last filled from, while the profile still matches it; "" when
+	// none was applied or the profile was changed since.
+	Preset string `json:"preset,omitempty"`
 }
 
 // Auth is how clients authenticate.
@@ -104,6 +108,10 @@ type SANRules struct {
 	// CopyEmail adds the subject's emailAddress as an e-mail name when it
 	// passes the e-mail rules.
 	CopyEmail bool `json:"copy_email"`
+	// CopySANToCN sets the CN of a subject without one to the first
+	// accepted SAN: a DNS name, else an IP address, an e-mail address or a
+	// URI.
+	CopySANToCN bool `json:"copy_san_cn"`
 }
 
 // DNSRule allows DNS names. A pattern is a host name (exact match),
@@ -143,22 +151,33 @@ const (
 	kuCRLSign          = 1 << 6
 )
 
-// Default is a new connector's configuration: CN required, every other
-// attribute dropped, no SANs, EC P-256/P-384 and RSA from 2048 bits, CSRs
-// signed with at least SHA-256, a one-year TLS client profile.
+// Default is a new connector's configuration: CN optional, every other
+// attribute dropped; DNS names below .internal and .local (wildcards too)
+// and IP addresses from the private ranges, the CN copied to a DNS name
+// and the first SAN to an empty CN; EC P-256/P-384 and RSA from 2048 bits,
+// CSRs signed with at least SHA-256; re-enrollment with the current
+// certificate; a one-year TLS client profile.
 func Default() Config {
 	return Config{
 		Version: Version,
+		Auth:    Auth{Reenroll: true},
 		Keys: KeyRules{
 			RSAMinBits: 2048,
 			ECCurves:   []string{"P-256", "P-384"},
 			MinCSRHash: "SHA-256",
 		},
 		Subject: SubjectRules{
-			Rules:    []DNRule{{Attr: "CN", Mode: ModeRequired}},
+			Rules:    []DNRule{{Attr: "CN", Mode: ModeOptional}},
 			Unlisted: UnlistedDrop,
 		},
-		SAN: SANRules{Max: 10},
+		SAN: SANRules{
+			DNS:         DNSRule{Enabled: true, Patterns: []string{"*.internal", "*.local"}},
+			IP:          IPRule{Enabled: true, CIDRs: []string{"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"}},
+			Wildcards:   true,
+			Max:         10,
+			CopyCN:      true,
+			CopySANToCN: true,
+		},
 		Profile: store.TemplateData{
 			Ext: pki.ExtSpec{CA: 2, SubKey: true, AuthKey: true, KeyUse: kuDigitalSignature | kuKeyAgreement | kuKeyEncipherment,
 				KUCritical: true, EKU: []string{"clientAuth"}},

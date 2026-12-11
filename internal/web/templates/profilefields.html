@@ -1,7 +1,7 @@
-{{define "profilefields"}}{{/* validity, extensions and expert fields of the editor; also the certificate properties of a connector */}}
+{{define "profilefields"}}{{/* validity, extensions and expert fields of the editor; also the certificate properties of a connector, whose validity and extensions are hidden (still sent) without expert mode (HideProfile) */}}
 {{$f := .Data.F}}{{$e := $f.Ext}}{{$sum := .Data.Sum}}{{$folds := .Data.Folds}}
 {{if ne $f.Kind "request"}}
-<details class="card fold" data-fold="validity"{{if index $folds "validity"}} open{{end}}>
+<details class="card fold" data-fold="validity"{{if index $folds "validity"}} open{{end}}{{if .Data.HideProfile}} hidden{{end}}>
   <summary><h2 class="inline-h">{{T "editor.validity"}}{{template "infobtn" "validity"}}</h2> <span class="foldsum" data-sum="validity">{{$sum.Validity}}</span></summary>
   <input type="hidden" name="fold.validity" value="{{if index $folds "validity"}}1{{else}}0{{end}}">
   <div class="grid-form">
@@ -31,7 +31,7 @@
 </details>
 {{end}}
 
-<details class="card fold" data-fold="ext"{{if index $folds "ext"}} open{{end}}>
+<details class="card fold" data-fold="ext"{{if index $folds "ext"}} open{{end}}{{if .Data.HideProfile}} hidden{{end}}>
   <summary><h2 class="inline-h">{{T "editor.extensions"}}{{template "infobtn" "ext"}}</h2> <span class="foldsum" data-sum="ext">{{$sum.Ext}}</span></summary>
   <input type="hidden" name="fold.ext" value="{{if index $folds "ext"}}1{{else}}0{{end}}">
   <div class="grid-form">

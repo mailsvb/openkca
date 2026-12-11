@@ -2,13 +2,18 @@ package web
 
 import (
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/google/uuid"
 
 	"github.com/mailsvb/openkca/internal/auth"
 	"github.com/mailsvb/openkca/internal/db"
@@ -280,6 +285,7 @@ func parseConnectorForm(r *http.Request, snap *db.Snapshot, base *connectorForm)
 	san.Email = est.EmailRule{Enabled: on("c.email"), Domains: splitList(g("c.emaildom"))}
 	san.URI = est.URIRule{Enabled: on("c.uri"), Prefixes: splitList(g("c.uripre"))}
 	san.Wildcards, san.CopyCN, san.CopyEmail = on("c.wild"), on("sancopycn"), on("sancopyemail")
+	san.CopySANToCN = on("c.sancn")
 	san.Max, _ = strconv.Atoi(g("c.max"))
 	ef := parseEditor(r, "template", snap)
 	// The names added to every certificate: the SAN rows alone, the copy
@@ -288,7 +294,32 @@ func parseConnectorForm(r *http.Request, snap *db.Snapshot, base *connectorForm)
 	d := ef.templateData()
 	d.Subject = nil
 	c.Profile = d
+	// The purpose or template applied last stays while the properties it
+	// set are as it left them.
+	c.Preset = ""
+	if p := g("c.preset"); p != "" && g("c.presetsig") == presetSig(d) {
+		c.Preset = p
+	}
 	return &f
+}
+
+// presetSig fingerprints the certificate properties a purpose or template
+// sets (validity and extensions, without the fixed SANs), so that the form
+// can tell whether they were changed since it was applied.
+func presetSig(d store.TemplateData) string {
+	e := d.Ext
+	e.SubAltName = ""
+	for _, l := range []*[]string{&e.EKU, &e.CRLMirrors, &e.CAIssuers} {
+		if len(*l) == 0 {
+			*l = nil
+		}
+	}
+	b, _ := json.Marshal(struct {
+		Ext      pki.ExtSpec
+		Validity any
+	}{e, d.Validity})
+	h := sha256.Sum256(b)
+	return hex.EncodeToString(h[:12])
 }
 
 func curveNames() []string {
@@ -339,6 +370,8 @@ func (s *Server) renderConnectorForm(w http.ResponseWriter, r *http.Request, sta
 	f.Rules = rules
 	sanRows := newSANRows(f.Cfg.Profile.Ext.SubAltName)
 	sanRows.CopyCN, sanRows.CopyEmail = f.Cfg.SAN.CopyCN, f.Cfg.SAN.CopyEmail
+	toCN := f.Cfg.SAN.CopySANToCN
+	sanRows.SANToCN = &toCN
 	var cas []choice
 	for _, c := range store.ConnectorCAs(snap, time.Now()) {
 		cas = append(cas, choice{ID: c.ID, Label: c.Name})
@@ -366,14 +399,19 @@ func (s *Server) renderConnectorForm(w http.ResponseWriter, r *http.Request, sta
 		action = s.connectorPath(r, "/"+strconv.FormatInt(f.ID, 10)+"/edit")
 	}
 	tab := "connectors"
-	s.render(w, r, status, "connectoredit", &page{Title: "connector.title.edit", Tab: tab, Error: errKey, Data: map[string]any{
+	presetSigV := ""
+	if f.Cfg.Preset != "" {
+		presetSigV = presetSig(f.Cfg.Profile)
+	}
+	s.render(w, r, status, "connectoredit", &page{Title: "connector.title.edit", Tab: tab, Error: errKey, ExpertForm: "connector", Data: map[string]any{
 		"CF": f, "F": ef, "Action": action, "CAs": cas, "Modes": ruleModes, "Templates": templates, "Profiles": profileIDs,
 		"Curves": curveNames(), "EdDSA": []string{"Ed25519", "Ed448"}, "MLDSA": mldsaNames(), "SLHDSA": slhdsaNames(), "Composite": compositeNames(),
 		"Hashes": []string{"SHA-256", "SHA-384", "SHA-512"}, "Problems": problems, "Served": s.est.Served(dbSession(r).DBName),
 		"Published": s.published(), "BaseURLs": s.store.BaseURLs, "KU": pki.KeyUsageNames, "EKU": pki.EKUNames,
 		"NS": pki.NSCertTypeNames, "NoNetscape": snap.Settings["disable_netscape"] == "yes", "Expert": expert,
 		"Sum": ef.summaries(pr.T, snap), "ExpertUsed": ef.expertUsed(pr.T, snap), "Folds": foldState(r, expert),
-		"SANRows": sanRows, "NewRule": est.DNRule{Mode: est.ModeOptional},
+		"SANRows": sanRows, "NewRule": est.DNRule{Mode: est.ModeOptional}, "Keys": subjectKeys,
+		"PresetSig": presetSigV, "HideProfile": !expert,
 		"Help": append(connectorHelp(pr.T), editorHelp(pr.T, helpOptions{Kind: "template", Published: s.published(), BaseURLs: s.store.BaseURLs,
 			NoNetscape: snap.Settings["disable_netscape"] == "yes", Connector: true})...),
 	}})
@@ -430,6 +468,24 @@ func (s *Server) connectorSave(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	f := parseConnectorForm(r, snap, base)
+	switch action := r.PostFormValue("action"); action {
+	case "expert-on", "expert-off":
+		// The app bar's expert switch: the form is shown again as it was.
+		v := map[string]string{"expert": "no"}
+		if action == "expert-on" {
+			v["expert"] = "yes"
+		}
+		if err := ds.Handle.SetSettings(ctx, v); err != nil {
+			s.fail(w, r, err)
+			return
+		}
+		if snap, err = ds.Handle.Snapshot(ctx); err != nil {
+			s.fail(w, r, err)
+			return
+		}
+		s.renderConnectorForm(w, r, http.StatusOK, f, snap, "", nil)
+		return
+	}
 	if r.PostFormValue("action") == "summaries" {
 		s.writeJSON(w, http.StatusOK, f.editor(snap).summaries(s.printer(r).T, snap))
 		return
@@ -441,23 +497,36 @@ func (s *Server) connectorSave(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.PostFormValue("action") == "apply" {
+		// The purpose or template applied is kept with the connector (until
+		// the properties it set are changed); the empty choice drops it.
 		ef := f.editor(snap)
 		sel := r.PostFormValue("template")
+		applied := false
 		if id, ok := strings.CutPrefix(sel, "p:"); ok {
 			if p := profileByID(id); p != nil {
 				ef.applyProfile(p, snap)
+				applied = true
 			}
 		} else if id, _ := strconv.ParseInt(sel, 10, 64); id != 0 {
 			if d, err := ds.Handle.LoadTemplate(ctx, id); err == nil {
 				ef.applyTemplate(d, false, true)
+				applied = true
 			}
 		}
 		san := f.Cfg.Profile.Ext.SubAltName
 		f.Cfg.Profile = ef.templateData()
 		f.Cfg.Profile.Subject, f.Cfg.Profile.Ext.SubAltName = nil, san
 		f.Cfg.Profile.Ext.CA = 2
+		f.Cfg.Preset = ""
+		if applied {
+			f.Cfg.Preset = sel
+		}
 		s.renderConnectorForm(w, r, http.StatusOK, f, snap, "", nil)
 		return
+	}
+	if f.Label == "" {
+		// A label left empty: a random one (UUID version 4).
+		f.Label = uuid.NewString()
 	}
 	generated := ""
 	if f.Password == "" && f.Cfg.Auth.PassHash == "" {

@@ -129,6 +129,9 @@ type sanRows struct {
 	Types     []sanType
 	CopyCN    bool
 	CopyEmail bool
+	// SANToCN is set for a connector: its switch that copies the first SAN
+	// to an empty common name, shown with the others.
+	SANToCN *bool
 }
 
 // newSANRows splits an OpenSSL name list ("DNS:copycn, IP:192.0.2.1")

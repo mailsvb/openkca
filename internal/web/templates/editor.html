@@ -147,6 +147,7 @@
   <div class="checks">
     <label class="toggle"><input type="checkbox" name="sancopycn" value="1"{{if .CopyCN}} checked{{end}}><span class="toggle-track" aria-hidden="true"></span><span>{{T "editor.sancopycn"}}</span></label>
     <label class="toggle"><input type="checkbox" name="sancopyemail" value="1"{{if .CopyEmail}} checked{{end}}><span class="toggle-track" aria-hidden="true"></span><span>{{T "editor.sancopyemail"}}</span></label>
+    {{with .SANToCN}}<label class="toggle"><input type="checkbox" name="c.sancn" value="1"{{if .}} checked{{end}}><span class="toggle-track" aria-hidden="true"></span><span>{{T "connector.san.tocn"}}</span></label>{{end}}
   </div>
 </div>
 {{end}}

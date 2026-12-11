@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/netip"
 	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -77,7 +78,7 @@ func Evaluate(cfg Config, ca *x509.Certificate, csrDER []byte, now time.Time) (D
 	}
 
 	// 3. The subject.
-	subject := evalSubject(cfg, pki.NameAttrs(r.RawSubject), bad)
+	subject, cnAt := evalSubject(cfg, pki.NameAttrs(r.RawSubject), bad)
 
 	// 4. The SANs: the CSR's, filtered; the CN; the profile's fixed ones.
 	// 5. Every other requested extension is ignored.
@@ -91,6 +92,11 @@ func Evaluate(cfg Config, ca *x509.Certificate, csrDER []byte, now time.Time) (D
 	for _, n := range splitSANs(cfg.Profile.Ext.SubAltName) {
 		if !isCopyToken(n) && !containsSAN(sans, n) {
 			sans = append(sans, n)
+		}
+	}
+	if cfg.SAN.CopySANToCN && attrOf(subject, "CN") == "" {
+		if cn := sanForCN(cfg.Subject.Rules, sans); cn != "" {
+			subject = slices.Insert(subject, min(cnAt, len(subject)), pki.DNAttr{Name: "CN", Value: cn})
 		}
 	}
 	// An empty subject is allowed when the SANs carry the identity
@@ -295,9 +301,10 @@ func curveOf(spkiDER []byte) string {
 
 // evalSubject applies the subject rules to the CSR's attributes. The
 // result is in rule order; the profile's fixed attributes no rule names
-// follow.
-func evalSubject(cfg Config, csr []pki.DNAttr, bad func(field, format string, a ...any)) []pki.DNAttr {
-	var out []pki.DNAttr
+// follow. cnAt is where a CN belongs in it: after the attributes of the
+// rules before the CN rule, or at the end without a CN rule.
+func evalSubject(cfg Config, csr []pki.DNAttr, bad func(field, format string, a ...any)) (out []pki.DNAttr, cnAt int) {
+	cnAt = -1
 	ruled := map[string]bool{}
 	values := func(attr string) []string {
 		var vs []string
@@ -317,6 +324,9 @@ func evalSubject(cfg Config, csr []pki.DNAttr, bad func(field, format string, a 
 			continue
 		}
 		ruled[attr] = true
+		if attr == "CN" && cnAt < 0 {
+			cnAt = len(out)
+		}
 		got := values(attr)
 		switch d.Mode {
 		case ModeFixed:
@@ -360,7 +370,45 @@ func evalSubject(cfg Config, csr []pki.DNAttr, bad func(field, format string, a 
 			}
 		}
 	}
-	return out
+	if cnAt < 0 {
+		cnAt = len(out)
+	}
+	return out, cnAt
+}
+
+// ubCommonName is the longest CN RFC 5280 allows (ub-common-name).
+const ubCommonName = 64
+
+// sanForCN picks the SAN that becomes the CN of a subject without one: the
+// first DNS name, else the first IP address, e-mail address or URI. Names
+// longer than a CN may be, wildcard names and names the CN rule's pattern
+// refuses are passed over; a forbidden CN gets none.
+func sanForCN(rules []DNRule, sans []string) string {
+	var re *regexp.Regexp
+	for _, d := range rules {
+		if canonAttr(d.Attr) != "CN" {
+			continue
+		}
+		if d.Mode == ModeForbidden {
+			return ""
+		}
+		var err error
+		if re, err = compilePattern(d.Pattern); err != nil {
+			return ""
+		}
+		break
+	}
+	for _, typ := range []string{"DNS", "IP", "email", "URI"} {
+		for _, n := range sans {
+			t, v, _ := strings.Cut(n, ":")
+			if !strings.EqualFold(t, typ) || v == "" || len(v) > ubCommonName ||
+				typ == "DNS" && strings.HasPrefix(v, "*.") || re != nil && !re.MatchString(v) {
+				continue
+			}
+			return v
+		}
+	}
+	return ""
 }
 
 // attrOf is the first value of a subject attribute, "" without one.
