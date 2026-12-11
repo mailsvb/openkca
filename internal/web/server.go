@@ -113,7 +113,7 @@ func New(cfg Config) (*Server, error) {
 		loginSlots: make(chan struct{}, 2),
 		log:        cfg.Logger,
 	}
-	s.dh.m = map[string]*dhJob{}
+	s.dh.m = map[string]*dhBoard{}
 	s.inspect.m = map[string]*inspectBoard{}
 	if w := cfg.WebAuthn; w.RPID != "" {
 		name := w.RPName
@@ -148,6 +148,7 @@ func New(cfg Config) (*Server, error) {
 	s.auth.OnEnd = func(id string) {
 		s.dbs.EndServer(id)
 		s.inspect.end(id)
+		s.dh.end(id)
 	}
 	if err := s.parseTemplates(); err != nil {
 		return nil, err
@@ -204,11 +205,6 @@ func (s *Server) routes() {
 	// The tools, outside a database and inside one (where the database
 	// stays in the sidebar: its session cookie is scoped to /db/{name}/).
 	m.HandleFunc("GET /oid", s.requireServer(s.oidPage))
-	m.HandleFunc("GET /dh", s.requireServer(s.dhPage))
-	m.HandleFunc("POST /dh", s.requireServer(s.dhStart))
-	m.HandleFunc("POST /dh/cancel", s.requireServer(s.dhCancel))
-	m.HandleFunc("GET /dh/download", s.requireServer(s.dhDownload))
-	m.HandleFunc("GET /dh/status", s.requireServer(s.dhStatusJSON))
 	m.HandleFunc("GET /db/{name}/oid", s.requireServer(s.requireDB(s.oidPage)))
 	for _, base := range []string{"", "/db/{name}"} {
 		wrap := s.requireServer
@@ -222,13 +218,14 @@ func (s *Server) routes() {
 		m.HandleFunc("POST "+base+"/inspect/{id}/remove", wrap(s.inspectRemove))
 		m.HandleFunc("GET "+base+"/inspect/{id}/details", wrap(s.inspectDetails))
 		m.HandleFunc("GET "+base+"/inspect/{id}/asn1", wrap(s.inspectASN1))
+		m.HandleFunc("GET "+base+"/dh", wrap(s.dhPage))
+		m.HandleFunc("POST "+base+"/dh", wrap(s.dhStart))
+		m.HandleFunc("POST "+base+"/dh/clear", wrap(s.dhRemove))
+		m.HandleFunc("POST "+base+"/dh/{id}/remove", wrap(s.dhRemove))
+		m.HandleFunc("GET "+base+"/dh/{id}/download", wrap(s.dhDownload))
+		m.HandleFunc("GET "+base+"/dh/{id}/status", wrap(s.dhStatusJSON))
 	}
 	m.HandleFunc("POST /db/{name}/inspect/import", s.requireServer(s.requireDB(s.inspectImport)))
-	m.HandleFunc("GET /db/{name}/dh", s.requireServer(s.requireDB(s.dhPage)))
-	m.HandleFunc("POST /db/{name}/dh", s.requireServer(s.requireDB(s.dhStart)))
-	m.HandleFunc("POST /db/{name}/dh/cancel", s.requireServer(s.requireDB(s.dhCancel)))
-	m.HandleFunc("GET /db/{name}/dh/download", s.requireServer(s.requireDB(s.dhDownload)))
-	m.HandleFunc("GET /db/{name}/dh/status", s.requireServer(s.requireDB(s.dhStatusJSON)))
 	m.HandleFunc("POST /db/{name}/login", s.requireServer(s.dbLogin))
 	m.HandleFunc("POST /db/{name}/logout", s.requireServer(s.requireDBSession(s.dbLogout)))
 	m.HandleFunc("GET /db/{name}/converting", s.requireServer(s.requireDBSession(s.convertingPage)))

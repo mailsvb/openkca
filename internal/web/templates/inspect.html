@@ -2,10 +2,7 @@
      imported, one business card per object; related objects are stacked.
      Each card opens a Details and an ASN.1 overlay. */}}
 {{template "head" .}}
-<div class="page-head">
-  <h1>{{T "inspect.heading"}}</h1>
-  <div class="newbuttons"><a class="button" href="?dialog=import" data-open-dialog="inspect-import">{{template "icon" "upload"}}<span class="btn-label">{{T "inspect.import.open"}}</span></a></div>
-</div>
+<h1 class="sr-only">{{T "inspect.heading"}}</h1>
 {{template "inspectboard" .}}
 {{template "dlg" (dict "ID" "inspect-import" "Open" .Data.ImportOpen "Icon" "upload" "Title" "inspect.import.heading" "Sub" (T "inspect.intro") "Wide" true)}}
       <form class="importform inspect-form" hx-post="{{.Data.Base}}inspect" hx-encoding="multipart/form-data" hx-target="#inspect-board" hx-swap="outerHTML" data-import-form data-close-on-success data-max="{{.Data.MaxUploadMB}}" data-toolarge="{{T "importitems.error.toolarge"}}">
@@ -41,20 +38,18 @@
 
 {{define "inspectboard"}}{{$b := .Data.Board}}{{$base := .Data.Base}}{{$csrf := .CSRF}}{{$indb := .Data.InDB}}
 <section id="inspect-board" class="inspect-board" aria-label="{{T "inspect.board"}}" data-inspect-board>
-  {{if $b.Count}}
-  <div class="inspect-toolbar">
-    <span class="muted">{{T "inspect.count" $b.Count}}</span>
-    <form method="post" action="{{$base}}inspect/clear" hx-post="{{$base}}inspect/clear" hx-target="#inspect-board" hx-swap="outerHTML">
+  {{/* the view's row: the count on the left, Clear all and Import on the right */}}
+  <div class="toolbar listbar inspect-toolbar">
+    {{if $b.Count}}<span class="muted inspect-count">{{T "inspect.count" $b.Count}}</span>
+    <form id="inspect-clear" method="post" action="{{$base}}inspect/clear" hx-post="{{$base}}inspect/clear" hx-target="#inspect-board" hx-swap="outerHTML" hidden>
       <input type="hidden" name="csrf" value="{{$csrf}}">
-      <button type="submit" class="secondary">{{template "icon" "trash"}}{{T "inspect.clear"}}</button>
-    </form>
+    </form>{{end}}
+    <div class="newbuttons">
+      {{if $b.Count}}<button type="submit" form="inspect-clear" class="secondary" aria-label="{{T "inspect.clear"}}">{{template "icon" "trash"}}<span class="btn-label">{{T "inspect.clear"}}</span></button>{{end}}
+      <a class="button" href="?dialog=import" data-open-dialog="inspect-import" aria-label="{{T "inspect.import.open"}}">{{template "icon" "upload"}}<span class="btn-label">{{T "inspect.import.open"}}</span></a>
+    </div>
   </div>
-  {{else}}
-  <div class="inspect-empty">
-    <span class="inspect-empty-art" aria-hidden="true"><span></span><span></span><span></span></span>
-    <p class="muted">{{T "inspect.empty"}}</p>
-  </div>
-  {{end}}
+  {{if not $b.Count}}{{template "ghostcard" (T "inspect.empty")}}{{end}}
   <ul class="inspect-groups">
   {{range $b.Locked}}
     <li class="inspect-group">
@@ -109,6 +104,20 @@
   {{end}}
   </ul>
 </section>
+{{end}}
+
+{{/* ghostcard: an empty board: a card with nothing in it, its parts drawn
+     in dotted lines, and the message (translated) below. */}}
+{{define "ghostcard"}}
+  <div class="inspect-empty">
+    <div class="inspect-ghost" aria-hidden="true">
+      <span class="g-head"><span class="g-icon"></span><span class="g-title"><span class="g-line g-short"></span><span class="g-line"></span></span></span>
+      <span class="g-tiles"><span></span><span></span><span></span><span></span></span>
+      <span class="g-line g-band"></span>
+      <span class="g-foot"><span class="g-pill"></span><span class="g-pill"></span></span>
+    </div>
+    <p class="muted">{{.}}</p>
+  </div>
 {{end}}
 
 {{define "inspectremove"}}

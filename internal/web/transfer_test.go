@@ -147,15 +147,34 @@ func TestTransferPages(t *testing.T) {
 		t.Fatalf("dump: %s", ct)
 	}
 
-	// DH parameters
-	r = post("/dh", url.Values{"bits": {"1024"}})
-	if r.StatusCode != http.StatusSeeOther {
-		t.Fatalf("dh start: %d", r.StatusCode)
+	// DH parameters: the empty board, two generations side by side, one
+	// download, then Clear all
+	r, _ = c.Get(ts.URL + "/dh")
+	if b := body(t, r); !strings.Contains(b, "No Diffie-Hellman parameters created") || !strings.Contains(b, `data-open-dialog="dh-create"`) {
+		t.Fatalf("dh page: %s", b)
 	}
-	deadline := time.Now().Add(30 * time.Second)
+	r, _ = c.Get(ts.URL + "/dh?dialog=create")
+	if b := body(t, r); !strings.Contains(b, `id="dh-create" aria-labelledby="dh-create-h" open data-autoopen`) {
+		t.Fatal("no create overlay")
+	}
+	r = post("/dh", url.Values{"bits": {"99"}})
+	if loc := r.Header.Get("Location"); loc != "/dh?dialog=create&error=dh.error.bits" {
+		t.Fatalf("dh bad bits: %q", loc)
+	}
+	for _, id := range []string{"dhfirst1", "dhsecond2"} {
+		r = post("/dh", url.Values{"bits": {"1024"}, "activity": {id}})
+		if r.StatusCode != http.StatusSeeOther {
+			t.Fatalf("dh start: %d", r.StatusCode)
+		}
+	}
+	deadline := time.Now().Add(60 * time.Second)
 	for {
-		r, _ = c.Get(ts.URL + "/dh?part=status")
-		if strings.Contains(body(t, r), "Download PEM") {
+		r, _ = c.Get(ts.URL + "/dh")
+		b := body(t, r)
+		if strings.Count(b, "/download\" download>") == 2 {
+			if strings.Count(b, `class="inspect-group"`) != 2 || strings.Contains(b, "inspect-stack") {
+				t.Fatalf("dh cards: %s", b)
+			}
 			break
 		}
 		if time.Now().After(deadline) {
@@ -163,9 +182,17 @@ func TestTransferPages(t *testing.T) {
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
-	r, _ = c.Get(ts.URL + "/dh/download")
+	r, _ = c.Get(ts.URL + "/dh/dhfirst1/download")
 	if b := body(t, r); !strings.Contains(b, "BEGIN DH PARAMETERS") {
 		t.Fatalf("dh download: %s", b)
+	}
+	post("/dh/clear", url.Values{})
+	r, _ = c.Get(ts.URL + "/dh")
+	if b := body(t, r); !strings.Contains(b, "No Diffie-Hellman parameters created") {
+		t.Fatal("Clear all left cards")
+	}
+	if r, _ = c.Get(ts.URL + "/dh/dhfirst1/download"); r.StatusCode != http.StatusNotFound {
+		t.Fatalf("download after Clear all: %d", r.StatusCode)
 	}
 }
 

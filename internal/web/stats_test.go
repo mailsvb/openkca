@@ -72,7 +72,7 @@ func TestToolsInsideDatabase(t *testing.T) {
 		t.Fatal("OID resolver inside the database")
 	}
 	r, _ = c.PostForm(ts.URL+"/db/tools/dh", url.Values{"bits": {"1"}, "csrf": {csrf}})
-	if loc := r.Header.Get("Location"); loc != "/db/tools/dh?error=dh.error.bits" {
+	if loc := r.Header.Get("Location"); loc != "/db/tools/dh?dialog=create&error=dh.error.bits" {
 		t.Fatalf("dh error: %s", loc)
 	}
 	// Outside a database the tools stay where they were.

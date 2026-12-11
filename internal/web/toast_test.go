@@ -64,9 +64,9 @@ func TestToasts(t *testing.T) {
 	}
 
 	// The DH job's popup asks for its state.
-	status := func() map[string]string {
+	status := func(id string) map[string]string {
 		t.Helper()
-		r, err := c.Get(ts.URL + "/dh/status")
+		r, err := c.Get(ts.URL + "/dh/" + id + "/status")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -77,7 +77,7 @@ func TestToasts(t *testing.T) {
 		}
 		return out
 	}
-	if st := status(); st["state"] != "none" {
+	if st := status("dhjob123"); st["state"] != "none" {
 		t.Fatalf("status without a job: %v", st)
 	}
 	r = post("/dh", url.Values{"bits": {"1024"}, "activity": {"dhjob123"}})
@@ -86,9 +86,9 @@ func TestToasts(t *testing.T) {
 	}
 	deadline := time.Now().Add(2 * time.Minute)
 	for {
-		st := status()
+		st := status("dhjob123")
 		if st["state"] == "success" {
-			if st["link"] != "/dh/download" || st["msg"] == "" {
+			if st["link"] != "/dh/dhjob123/download" || st["msg"] == "" {
 				t.Fatalf("DH done: %v", st)
 			}
 			break

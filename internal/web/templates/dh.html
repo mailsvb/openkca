@@ -1,25 +1,71 @@
+{{/* dh: Diffie-Hellman parameters, generated in the background, one card
+     each. The overlay starts a generation; its popup reports the progress. */}}
 {{template "head" .}}
-<h1>{{T "dh.heading"}}</h1>
-<section class="card">
-  <p class="muted">{{T "dh.intro"}}</p>
-  <div id="dhstatus">{{template "dhstatus" .}}</div>
-  <form method="post" action="{{.Data.Base}}dh" class="inline-fields">
-    <input type="hidden" name="csrf" value="{{.CSRF}}">
-    <label for="dh-bits">{{T "dh.bits"}}</label>
-    <input type="number" id="dh-bits" name="bits" value="2048" min="{{.Data.Min}}" max="{{.Data.Max}}" step="1" required>
-    <button type="submit" data-activity="dh" data-activity-label="{{T "activity.dh"}}" data-activity-text="{{T "activity.dh.running"}}" data-activity-poll="{{.Data.Base}}dh/status">{{T "dh.start"}}</button>
-  </form>
-  <p class="muted small">{{T "dh.timing"}}</p>
-</section>
+<h1 class="sr-only">{{T "dh.heading"}}</h1>
+{{template "dhboard" .}}
+{{template "dlg" (dict "ID" "dh-create" "Open" .Data.CreateOpen "Icon" "dh" "Title" "dh.create.heading" "Sub" (T "dh.intro"))}}
+      <form method="post" action="{{.Data.Base}}dh">
+        <input type="hidden" name="csrf" value="{{.CSRF}}">
+        <label for="dh-bits">{{T "dh.bits"}}</label>
+        <input type="number" id="dh-bits" name="bits" value="2048" min="{{.Data.Min}}" max="{{.Data.Max}}" step="1" required>
+        <p class="muted small">{{T "dh.timing"}}</p>
+        <div class="dialog-actions"><button type="submit" data-activity="dh" data-activity-label="{{T "activity.dh"}}" data-activity-text="{{T "activity.dh.running"}}" data-activity-poll="{{.Data.Base}}dh/{activity}/status">{{T "dh.start"}}</button><button type="button" class="secondary dialog-cancel" data-close-dialog>{{T "dialog.cancel"}}</button></div>
+      </form>
+{{template "dialogfoot"}}
 {{template "foot" .}}
 
-{{define "dhstatus"}}{{with .Data.Job}}
-<div{{if not .Done}} hx-get="{{$.Data.Base}}dh?part=status" hx-trigger="every 2s" hx-target="#dhstatus" hx-swap="innerHTML"{{end}}>
-  {{if .Failed}}<p class="error">{{T "dh.failed" .Failed}}</p>
-  {{else if .Done}}<p class="ok">{{T "dh.done" .Bits .Elapsed}}</p>
-  <div class="actionbar"><a class="button" href="{{$.Data.Base}}dh/download">{{T "dh.download"}}</a></div>
-  {{else}}<p>{{T "dh.running" .Bits .Elapsed .Tried}}</p>
-  <form method="post" action="{{$.Data.Base}}dh/cancel" class="inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button type="submit" class="secondary">{{T "dh.cancel"}}</button></form>
+{{/* dhboard: the row with the count and the buttons, and the cards. While
+     a generation runs it asks for itself again every two seconds. */}}
+{{define "dhboard"}}{{$b := .Data.Board}}{{$base := .Data.Base}}{{$csrf := .CSRF}}
+<section id="dh-board" class="inspect-board{{if .Data.Refresh}} is-refresh{{end}}" aria-label="{{T "dh.board"}}"{{if $b.Running}} hx-get="{{$base}}dh?part=board" hx-trigger="every 2s" hx-swap="outerHTML"{{end}}>
+  <div class="toolbar listbar inspect-toolbar">
+    {{if $b.Cards}}<span class="muted inspect-count">{{T "dh.count" (len $b.Cards)}}</span>
+    <form id="dh-clear" method="post" action="{{$base}}dh/clear" hx-post="{{$base}}dh/clear" hx-target="#dh-board" hx-swap="outerHTML" hidden>
+      <input type="hidden" name="csrf" value="{{$csrf}}">
+    </form>{{end}}
+    <div class="newbuttons">
+      {{if $b.Cards}}<button type="submit" form="dh-clear" class="secondary" aria-label="{{T "dh.clear"}}">{{template "icon" "trash"}}<span class="btn-label">{{T "dh.clear"}}</span></button>{{end}}
+      <a class="button" href="?dialog=create" data-open-dialog="dh-create" aria-label="{{T "dh.start"}}">{{template "icon" "plus"}}<span class="btn-label">{{T "dh.start"}}</span></a>
+    </div>
+  </div>
+  {{if not $b.Cards}}{{template "ghostcard" (T "dh.empty")}}{{end}}
+  <ul class="inspect-groups">
+  {{range $b.Cards}}
+    <li class="inspect-group">
+      <div class="inspect-single"><div class="stack-cards"><div class="stack-slot pos-0">
+      <article class="inspect-card kind-params{{if .Running}} is-running{{end}}" data-dh="{{.ID}}">
+        <header class="ic-head">
+          <span class="ii-icon" aria-hidden="true">{{template "icon" "dh"}}</span>
+          <div class="ii-title"><span class="ii-kind">{{if .Running}}{{T "dh.generating"}}{{else}}{{T "dh.kind"}}{{end}}</span><strong class="ic-name">{{T "unit.bits" .Bits}}</strong></div>
+          <form class="ic-remove" method="post" action="{{$base}}dh/{{.ID}}/remove" hx-post="{{$base}}dh/{{.ID}}/remove" hx-target="#dh-board" hx-swap="outerHTML">
+            <input type="hidden" name="csrf" value="{{$csrf}}">
+            {{$l := T "dh.remove"}}{{if .Running}}{{$l = T "dialog.cancel"}}{{end}}
+            <button type="submit" class="icon-button" aria-label="{{$l}}" title="{{$l}}">{{template "icon" "close"}}</button>
+          </form>
+        </header>
+        {{if .Failed}}<p class="ic-note ic-bad">{{T "dh.failed" .Failed}}</p>
+        {{else if .Running}}
+        <dl class="confirm-facts ic-facts">
+          <div><dt>{{T "inspect.fact.prime"}}</dt><dd>{{T "unit.bits" .Bits}}</dd></div>
+          <div><dt>{{T "dh.fact.tried"}}</dt><dd>{{.Tried}}</dd></div>
+          <div><dt>{{T "dh.fact.elapsed"}}</dt><dd>{{.Elapsed}}</dd></div>
+        </dl>
+        {{else}}
+        <dl class="confirm-facts ic-facts">
+          <div><dt>{{T "inspect.fact.prime"}}</dt><dd>{{T "unit.bits" .Bits}}</dd></div>
+          <div><dt>{{T "dh.fact.generator"}}</dt><dd>{{or .Generator "—"}}</dd></div>
+          <div><dt>{{T "dh.fact.elapsed"}}</dt><dd>{{.Elapsed}}</dd></div>
+          <div><dt>{{T "fp.sha256"}}</dt><dd class="mono" title="{{.SHA256}}">{{.SHA256}}</dd></div>
+        </dl>
+        {{end}}
+        <footer class="ic-foot">
+          <span class="ic-src"><span class="chip">{{T "fmt.pem"}}</span><span class="ic-file mono">{{.File}}</span></span>
+          {{if not (or .Running .Failed)}}<span class="ic-actions"><a class="mini" href="{{$base}}dh/{{.ID}}/download" download>{{template "icon" "download"}}{{T "dh.downloadfile"}}</a></span>{{end}}
+        </footer>
+      </article>
+      </div></div><div class="stack-nav" aria-hidden="true"></div></div>
+    </li>
   {{end}}
-</div>
-{{end}}{{end}}
+  </ul>
+</section>
+{{end}}

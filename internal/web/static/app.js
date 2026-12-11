@@ -1246,7 +1246,9 @@
     input.setAttribute("data-activity-input", "");
     form.appendChild(input);
     var t = { id: id, activity: true, level: "running", cat: src.getAttribute("data-activity-label") || "",
-      msg: src.getAttribute("data-activity-text") || "", poll: src.getAttribute("data-activity-poll") || null,
+      // "{activity}" in the poll URL stands for this popup's id, which the
+      // server takes as the job's.
+      msg: src.getAttribute("data-activity-text") || "", poll: (src.getAttribute("data-activity-poll") || "").replace("{activity}", id) || null,
       dismissed: true, started: Date.now() };
     list.push(t);
     show(t, true);

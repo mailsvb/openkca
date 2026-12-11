@@ -1354,17 +1354,28 @@ form .toggle:not(.crit) { font-weight: 400; }
    Details and ASN.1 overlay ---------- */
 .inspect-form .dropzone-input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
 .inspect-board { margin: 0 0 1.5rem; }
-.inspect-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin: 0 0 .9rem; flex-wrap: wrap; }
-.inspect-toolbar form { margin: 0; }
-.inspect-toolbar button svg.icon { width: 18px; height: 18px; margin-right: 6px; vertical-align: -3px; }
-.inspect-empty { display: grid; justify-items: center; gap: .6rem; padding: 2rem 1rem; text-align: center; }
+.inspect-toolbar { margin: 0 0 1rem; }
+.inspect-toolbar .inspect-count { flex: none; white-space: nowrap; }
+/* nothing yet: an empty card (as wide as a real one), its parts dotted */
+.inspect-empty { display: grid; justify-items: center; gap: 1.6rem; padding: 2.5rem 1rem 2rem; text-align: center; }
 .inspect-empty p { margin: 0; max-width: 44ch; }
-.inspect-empty-art { position: relative; width: 120px; height: 76px; }
-.inspect-empty-art span {
-  position: absolute; inset: 0; border: 1.5px dashed var(--border-strong); border-radius: 12px; background: var(--surface);
+.inspect-ghost {
+  --dot: 1.5px dotted color-mix(in srgb, var(--border-strong) 85%, var(--muted));
+  display: flex; flex-direction: column; gap: .7rem; width: min(100%, 320px); padding: 1rem 1.1rem 1rem 1.3rem;
+  border: 1px solid var(--border); border-radius: 14px; background: var(--surface); box-shadow: var(--elev-1);
 }
-.inspect-empty-art span:nth-child(2) { transform: translate(8px, 8px); opacity: .7; z-index: -1; }
-.inspect-empty-art span:nth-child(3) { transform: translate(16px, 16px); opacity: .4; z-index: -2; }
+.inspect-ghost > span { display: block; }
+.inspect-ghost .g-head { display: flex; align-items: center; gap: .75rem; }
+.inspect-ghost .g-icon { flex: none; width: 40px; height: 40px; border: var(--dot); border-radius: 11px; }
+.inspect-ghost .g-title { display: grid; gap: 7px; flex: 1; }
+.inspect-ghost .g-line { display: block; height: 0; border-top: var(--dot); }
+.inspect-ghost .g-title .g-line:last-child { width: 70%; }
+.inspect-ghost .g-short { width: 35%; }
+.inspect-ghost .g-tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .45rem; }
+.inspect-ghost .g-tiles span { height: 46px; border: var(--dot); border-radius: 10px; }
+.inspect-ghost .g-band { margin: .35rem 0; }
+.inspect-ghost .g-foot { display: flex; gap: 6px; padding-top: .6rem; border-top: var(--dot); }
+.inspect-ghost .g-pill { width: 62px; height: 22px; border: var(--dot); border-radius: 999px; }
 /* every card has the same size: all rows are as high as the highest
    (1fr rows in a grid of no set height), every group has the same frame
    (a single card the stack's padding and an empty nav row), and the cards
@@ -1394,6 +1405,7 @@ form .toggle:not(.crit) { font-weight: 400; }
 .inspect-card.kind-params { --kind: var(--muted); }
 .inspect-card.kind-locked { --kind: var(--border-strong); border-style: dashed; box-shadow: none; }
 @media (prefers-reduced-motion: no-preference) { .inspect-group { animation: row-in .22s var(--ease) both; } }
+.inspect-board.is-refresh .inspect-group { animation: none; }
 .ic-head { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: .75rem; align-items: center; }
 .ic-name { display: block; font-size: 1.02rem; color: var(--heading); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ic-remove { margin: 0; align-self: start; position: relative; z-index: 1; }
@@ -1435,7 +1447,7 @@ a.mini, button.mini {
   font-size: .75rem; font-weight: 600; line-height: 1.4; cursor: pointer; text-decoration: none;
 }
 a.mini:hover, button.mini:hover { border-color: var(--kind, var(--accent)); color: var(--accent); background: var(--surface); box-shadow: none; }
-button.mini svg.icon { width: 15px; height: 15px; }
+button.mini svg.icon, a.mini svg.icon { width: 15px; height: 15px; }
 
 /* a stack: the cards lie in one grid cell; the ones behind peek out */
 .inspect-stack, .inspect-single { display: grid; grid-template-rows: minmax(0, 1fr) auto; gap: .55rem; height: 100%; border-radius: 16px; outline: none; }
