@@ -269,6 +269,38 @@ func TestESTEnroll(t *testing.T) {
 	}
 }
 
+// A connector with an optional CN issues CSRs without one when the SANs
+// carry the identity; the SAN extension is then critical.
+func TestESTEnrollWithoutCN(t *testing.T) {
+	fx := newESTFixture(t)
+	pass := fx.createConnector(t, url.Values{"c.rmode.0": {"optional"}})
+	base := fx.ts.URL + "/.well-known/est/" + fx.label + "/"
+	c := fx.ts.Client()
+
+	csr, _ := newCSR(t, pki.KeySpec{Type: "EC", Curve: "P-256"}, "", "dev3.example.com")
+	r := estPost(t, c, base+"simpleenroll", "est", pass, csr)
+	b := body(t, r)
+	if r.StatusCode != http.StatusOK {
+		t.Fatalf("simpleenroll %d %s", r.StatusCode, b)
+	}
+	issued := p7Certs(t, b)[0]
+	if len(issued.Subject.Names) != 0 || len(issued.DNSNames) != 1 || issued.DNSNames[0] != "dev3.example.com" {
+		t.Fatalf("issued %v %v", issued.Subject, issued.DNSNames)
+	}
+	for _, e := range issued.Extensions {
+		if e.Id.String() == "2.5.29.17" && !e.Critical {
+			t.Fatal("SAN of an empty subject not critical")
+		}
+	}
+
+	// Neither a subject nor SANs: nothing names the certificate.
+	bare, _ := newCSR(t, pki.KeySpec{Type: "EC", Curve: "P-256"}, "")
+	r = estPost(t, c, base+"simpleenroll", "est", pass, bare)
+	if b := body(t, r); r.StatusCode != http.StatusForbidden || !strings.Contains(b, "the subject is empty") {
+		t.Fatalf("no subject, no SANs: %d %s", r.StatusCode, b)
+	}
+}
+
 func TestESTReenroll(t *testing.T) {
 	fx := newESTFixture(t, func(cfg *Config) {
 		cfg.TrustedProxies = []netip.Prefix{netip.MustParsePrefix("127.0.0.1/32"), netip.MustParsePrefix("::1/128")}

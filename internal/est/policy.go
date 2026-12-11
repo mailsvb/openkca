@@ -78,9 +78,6 @@ func Evaluate(cfg Config, ca *x509.Certificate, csrDER []byte, now time.Time) (D
 
 	// 3. The subject.
 	subject := evalSubject(cfg, pki.NameAttrs(r.RawSubject), bad)
-	if len(subject) == 0 {
-		bad("subject", "the subject is empty")
-	}
 
 	// 4. The SANs: the CSR's, filtered; the CN; the profile's fixed ones.
 	// 5. Every other requested extension is ignored.
@@ -95,6 +92,11 @@ func Evaluate(cfg Config, ca *x509.Certificate, csrDER []byte, now time.Time) (D
 		if !isCopyToken(n) && !containsSAN(sans, n) {
 			sans = append(sans, n)
 		}
+	}
+	// An empty subject is allowed when the SANs carry the identity
+	// (RFC 5280 4.1.2.6; the SAN extension is then marked critical).
+	if len(subject) == 0 && len(sans) == 0 {
+		bad("subject", "the subject is empty and the request has no subject alternative names")
 	}
 
 	// 6. Extensions from the profile, the key usage fitted to the key.

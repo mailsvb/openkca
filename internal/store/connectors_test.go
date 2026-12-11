@@ -90,6 +90,30 @@ func TestConnectorIssueCSR(t *testing.T) {
 		t.Fatal("serial reused")
 	}
 
+	// An empty subject is issued when SANs carry the identity, with the SAN
+	// extension critical (RFC 5280 4.1.2.6); without SANs it is refused.
+	p.Name, p.Subject, p.Ext.SubAltName = "dev3", nil, "DNS:dev3.example.com"
+	_, der, err = h.IssueCSR(ctx, p, kr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cert, err = pki.ParseCertificate(der); err != nil {
+		t.Fatal(err)
+	}
+	if string(cert.RawSubject) != string(pki.EmptyName) || len(cert.DNSNames) != 1 || cert.DNSNames[0] != "dev3.example.com" {
+		t.Fatalf("issued %x %v", cert.RawSubject, cert.DNSNames)
+	}
+	for _, e := range cert.Extensions {
+		if e.Id.String() == "2.5.29.17" && !e.Critical {
+			t.Fatal("SAN of an empty subject not critical")
+		}
+	}
+	p.Ext.SubAltName = ""
+	if _, _, err := h.IssueCSR(ctx, p, kr); err == nil {
+		t.Fatal("empty subject without SANs signed")
+	}
+	p.Subject, p.Ext.SubAltName = []pki.DNAttr{{Name: "CN", Value: "dev1.example.com"}}, "DNS:copycn"
+
 	// A broken signature is refused.
 	bad := append([]byte(nil), csr...)
 	bad[len(bad)-3] ^= 0xff

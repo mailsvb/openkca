@@ -1,6 +1,7 @@
 package pki
 
 import (
+	"bytes"
 	"encoding/asn1"
 	"fmt"
 	"strings"
@@ -142,6 +143,15 @@ func isASCII(s string) bool {
 		}
 	}
 	return true
+}
+
+// EmptyName is the DER encoding of a name without attributes, the subject of
+// a certificate whose identity is in its SANs (RFC 5280 4.1.2.6).
+var EmptyName = []byte{0x30, 0x00}
+
+// IsEmptyName reports whether der is the DER name without attributes.
+func IsEmptyName(der []byte) bool {
+	return bytes.Equal(der, EmptyName)
 }
 
 // NameAttrs decodes a DER name into editable attributes.

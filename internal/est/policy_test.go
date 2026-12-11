@@ -268,7 +268,29 @@ func TestEvaluate(t *testing.T) {
 
 		// Subject.
 		{name: "CN required", key: ecP256, subject: []pki.DNAttr{{Name: "O", Value: "Acme"}},
-			want: []string{"subject.CN: CN is required", "subject: empty"}},
+			want: []string{"subject.CN: CN is required", "subject: the subject is empty and the request has no subject alternative names"}},
+		{name: "CN optional, no subject, SAN", key: ecP256, sans: "DNS:dev1.example.com",
+			cfg: func(c *Config) { c.Subject.Rules[0].Mode = ModeOptional },
+			check: func(t *testing.T, d Decision) {
+				subjectIs()(t, d)
+				sansAre("DNS:dev1.example.com")(t, d)
+			}},
+		{name: "CN optional, dropped attribute, SAN", key: ecP256, subject: []pki.DNAttr{{Name: "O", Value: "Acme"}},
+			sans: "DNS:dev1.example.com",
+			cfg:  func(c *Config) { c.Subject.Rules[0].Mode = ModeOptional },
+			check: func(t *testing.T, d Decision) {
+				subjectIs()(t, d)
+				sansAre("DNS:dev1.example.com")(t, d)
+			}},
+		{name: "CN optional, no subject, no SAN", key: ecP256,
+			cfg:  func(c *Config) { c.Subject.Rules[0].Mode = ModeOptional },
+			want: []string{"subject: the subject is empty and the request has no subject alternative names"}},
+		{name: "CN optional, no subject, profile SAN", key: ecP256,
+			cfg: func(c *Config) {
+				c.Subject.Rules[0].Mode = ModeOptional
+				c.Profile.Ext.SubAltName = "URI:urn:example:device"
+			},
+			check: sansAre("URI:urn:example:device")},
 		{name: "CN pattern", key: ecP256, subject: cn("printer-7"),
 			cfg:  func(c *Config) { c.Subject.Rules[0].Pattern = `dev[0-9]+` },
 			want: []string{`subject.CN: "printer-7" does not match`}},

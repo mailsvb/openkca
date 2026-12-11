@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/mailsvb/openkca/internal/db"
@@ -53,8 +54,15 @@ func (h *Handle) IssueCSR(ctx context.Context, p CSRIssue, kr *vault.Keyring) (i
 	if _, err := pki.ParsePublicKey(spki); err != nil {
 		return 0, nil, fmt.Errorf("OpenKCA cannot issue certificates for this key type: %w", err)
 	}
-	subject, err := pki.BuildName(p.Subject, snap.Settings["string_opt"])
-	if err != nil {
+	// An empty subject is allowed when SANs carry the identity
+	// (RFC 5280 4.1.2.6); BuildExtensions then marks the SANs critical.
+	var subject []byte
+	if len(p.Subject) == 0 {
+		if strings.TrimSpace(p.Ext.SubAltName) == "" {
+			return 0, nil, errors.New("the subject is empty and there are no subject alternative names")
+		}
+		subject = pki.EmptyName
+	} else if subject, err = pki.BuildName(p.Subject, snap.Settings["string_opt"]); err != nil {
 		return 0, nil, err
 	}
 	if err := checkMandatory(snap, subject); err != nil {

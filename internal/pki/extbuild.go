@@ -435,7 +435,9 @@ func BuildExtensions(spec ExtSpec, ctx ExtContext) ([]pkix.Extension, error) {
 			continue
 		}
 		v, err := seqOf(body)
-		if err := add(x.oid, false, v, err); err != nil {
+		// RFC 5280 4.1.2.6: with an empty subject the SANs are critical.
+		crit := x.oid.Equal(oidSAN) && IsEmptyName(ctx.Subject)
+		if err := add(x.oid, crit, v, err); err != nil {
 			return nil, err
 		}
 	}
