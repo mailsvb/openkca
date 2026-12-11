@@ -1121,6 +1121,86 @@
   }, true);
 })();
 
+// In-place refresh: a submit button with data-inplace (the app bar's
+// expert switch, Apply in the editors) sends its form in the background
+// and puts the answer's main column, expert switch and popups into the
+// page, which so keeps its scroll position and focus. An answer for
+// another page (a redirect elsewhere, the sign-in page) or none at all
+// makes it a plain submit, as without JavaScript.
+(function () {
+  "use strict";
+  function plain(form, by) {
+    if (by.name) {
+      var h = document.createElement("input");
+      h.type = "hidden";
+      h.name = by.name;
+      h.value = by.value;
+      form.appendChild(h);
+    }
+    // No submit event, so this module and the others stay out of it.
+    HTMLFormElement.prototype.submit.call(form);
+  }
+  // The app bar's expert switch: its own form, or the button of the page's form.
+  function expertSwitch(root) {
+    return root.querySelector(".appbar .expert-switch-form") || root.querySelector(".appbar .expert-switch");
+  }
+  function swap(doc, by) {
+    var main = document.getElementById("main"), next = doc.getElementById("main");
+    // Focus goes back to the same button (the n-th of its name and value).
+    var isSwitch = by.matches(".expert-switch");
+    var sel = 'button[data-inplace][name="' + by.name + '"][value="' + by.value + '"]';
+    var nth = isSwitch ? 0 : Array.prototype.indexOf.call(document.querySelectorAll(sel), by);
+    // A copy first: adopting a node takes it out of the live childNodes.
+    main.replaceChildren.apply(main, Array.from(next.childNodes).map(function (n) { return document.adoptNode(n); }));
+    var sw = expertSwitch(document), nsw = expertSwitch(doc);
+    if (sw && nsw) { sw.replaceWith(document.adoptNode(nsw)); }
+    if (doc.title) { document.title = doc.title; }
+    // The answer's popups (an error, a notice) are taken over like those of htmx.
+    var region = document.querySelector("section[data-toasts]");
+    if (region) {
+      doc.querySelectorAll("section[data-toasts] > [data-toast]").forEach(function (t) {
+        region.appendChild(document.adoptNode(t));
+      });
+    }
+    if (window.htmx) { window.htmx.process(main); }
+    main.dispatchEvent(new CustomEvent("htmx:afterSwap", { bubbles: true, detail: { target: main, elt: main } }));
+    document.dispatchEvent(new CustomEvent("htmx:afterSettle", { detail: { target: main, elt: main } }));
+    var again = isSwitch ? document.querySelector(".appbar .expert-switch") : document.querySelectorAll(sel)[nth];
+    if (again) { again.focus({ preventScroll: true }); }
+  }
+  document.addEventListener("submit", function (ev) {
+    var form = ev.target, by = ev.submitter;
+    if (ev.defaultPrevented || !by || !by.hasAttribute("data-inplace") || !window.fetch || !window.DOMParser) { return; }
+    ev.preventDefault();
+    if (form.hasAttribute("data-inplace-busy")) { return; }
+    form.setAttribute("data-inplace-busy", "");
+    var fd = new FormData(form, by);
+    if (by.name && !fd.has(by.name)) { fd.append(by.name, by.value); } // browsers without the submitter argument
+    var csrf = form.querySelector("input[name=csrf]");
+    var headers = { "Accept": "text/html" };
+    if (csrf) { headers["X-CSRF-Token"] = csrf.value; }
+    // Not form.action: the form's buttons are named "action".
+    fetch(form.getAttribute("action") || location.pathname, {
+      method: "POST", credentials: "same-origin", headers: headers,
+      body: form.enctype === "multipart/form-data" ? fd : new URLSearchParams(fd)
+    }).then(function (res) {
+      var type = res.headers.get("Content-Type") || "";
+      if (type.indexOf("text/html") !== 0) { throw new Error("not a page"); }
+      // The expert switch's own form returns to this page; elsewhere is a real visit.
+      if (res.redirected && new URL(res.url).pathname !== location.pathname) { throw new Error("elsewhere"); }
+      return res.text();
+    }).then(function (html) {
+      var doc = new DOMParser().parseFromString(html, "text/html");
+      if (!doc.getElementById("main") || !document.getElementById("main")) { throw new Error("no page"); }
+      swap(doc, by);
+      form.removeAttribute("data-inplace-busy");
+    }).catch(function () {
+      form.removeAttribute("data-inplace-busy");
+      plain(form, by);
+    });
+  });
+})();
+
 // Changes to the options and unlock methods (forms with data-auth) need a
 // login or confirmation within the last 2 minutes. Before sending, ask the
 // server; outside the window the authentication dialog asks for a

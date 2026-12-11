@@ -71,7 +71,7 @@ func TestExpertSwitch(t *testing.T) {
 	}
 	// On the editor the switch submits the editor's form and keeps typed input.
 	ed := get("/db/ex/new/cert")
-	if !regexp.MustCompile(`<button type="submit" form="editor" formnovalidate name="action" value="expert-off" class="icon-button expert-switch" aria-pressed="true"`).MatchString(ed) {
+	if !regexp.MustCompile(`<button type="submit" form="editor" formnovalidate data-inplace name="action" value="expert-off" class="icon-button expert-switch" aria-pressed="true"`).MatchString(ed) {
 		t.Fatal("editor's switch does not submit the editor")
 	}
 	r := post("/db/ex/new/cert", url.Values{"action": {"expert-off"}, "subj.0.key": {"CN"}, "subj.0.val": {"kept value"}})

@@ -661,7 +661,7 @@ func TestConnectorFormExpertAndPreset(t *testing.T) {
 			t.Errorf("default %s = %q, want %q", k, got, want)
 		}
 	}
-	if !strings.Contains(page, `form="connector" formnovalidate name="action" value="expert-on"`) {
+	if !strings.Contains(page, `form="connector" formnovalidate data-inplace name="action" value="expert-on"`) {
 		t.Error("the expert switch does not send the connector form")
 	}
 	if !hidden(page, `data-fold="validity"`) || !hidden(page, `data-fold="ext"`) || !hidden(page, "data-expert-keys") {

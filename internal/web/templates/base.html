@@ -140,13 +140,13 @@
      expert-off; elsewhere its own form, which returns to this page. */}}
 {{define "expert_switch"}}{{$on := .DB.Expert}}{{$label := T "expert.switch.off"}}{{if $on}}{{$label = T "expert.switch.on"}}{{end}}
 {{if .ExpertForm}}
-<button type="submit" form="{{.ExpertForm}}" formnovalidate name="action" value="{{if $on}}expert-off{{else}}expert-on{{end}}" class="icon-button expert-switch" aria-pressed="{{$on}}" aria-label="{{$label}}" title="{{$label}}">{{template "icon" "expert"}}</button>
+<button type="submit" form="{{.ExpertForm}}" formnovalidate data-inplace name="action" value="{{if $on}}expert-off{{else}}expert-on{{end}}" class="icon-button expert-switch" aria-pressed="{{$on}}" aria-label="{{$label}}" title="{{$label}}">{{template "icon" "expert"}}</button>
 {{else}}
 <form method="post" action="/db/{{.DB.Name}}/expert" class="expert-switch-form">
   <input type="hidden" name="csrf" value="{{.CSRF}}">
   <input type="hidden" name="back" value="{{.DB.HereURI}}">
   <input type="hidden" name="expert" value="{{if $on}}no{{else}}yes{{end}}">
-  <button type="submit" class="icon-button expert-switch" aria-pressed="{{$on}}" aria-label="{{$label}}" title="{{$label}}">{{template "icon" "expert"}}</button>
+  <button type="submit" data-inplace class="icon-button expert-switch" aria-pressed="{{$on}}" aria-label="{{$label}}" title="{{$label}}">{{template "icon" "expert"}}</button>
 </form>
 {{end}}
 {{end}}

@@ -20,16 +20,16 @@
       </optgroup>{{end}}
     </select>
     <div class="startfrom-buttons">
-      <button type="submit" name="action" value="apply-all" class="secondary">{{T "editor.apply.all"}}</button>
-      <button type="submit" name="action" value="apply-subject" class="secondary">{{T "editor.apply.subject"}}</button>
-      <button type="submit" name="action" value="apply-ext" class="secondary">{{T "editor.apply.ext"}}</button>
+      <button type="submit" name="action" value="apply-all" class="secondary" data-inplace>{{T "editor.apply.all"}}</button>
+      <button type="submit" name="action" value="apply-subject" class="secondary" data-inplace>{{T "editor.apply.subject"}}</button>
+      <button type="submit" name="action" value="apply-ext" class="secondary" data-inplace>{{T "editor.apply.ext"}}</button>
     </div>
   </div>
   {{with .Data.Diff}}
   <div class="diff">
     <strong>{{T "editor.diff" (T (print "profile." $f.Profile))}}</strong>
     <ul>{{range .}}<li>{{.}}</li>{{end}}</ul>
-    <button type="submit" name="action" value="apply-ext" class="secondary">{{T "editor.diff.reset"}}</button>
+    <button type="submit" name="action" value="apply-ext" class="secondary" data-inplace>{{T "editor.diff.reset"}}</button>
   </div>
   {{end}}
 </section>
