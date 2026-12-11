@@ -155,16 +155,27 @@
 </article>
 {{end}}
 
-{{/* inspectdlghead: the head of both overlays, with links between them. */}}
+{{/* inspectdlghead: the head of both overlays: what the item is, where it
+     comes from, how it relates to the others, and links between the two. */}}
 {{define "inspectdlghead"}}{{$c := .Data.Card}}{{$base := .Data.Base}}
 <header class="confirm-head inspect-dlg-head kind-{{$c.Kind}}">
   <span class="confirm-icon" aria-hidden="true">{{template "icon" $c.Icon}}</span>
   <div class="confirm-title">
     <span class="confirm-kicker">{{$c.Label}}</span>
     <h2 id="inspect-dlg-h">{{$c.Title}}</h2>
-    <span class="confirm-dn">{{$c.Format}}{{with $c.From}} · {{T "inspect.from" .}}{{end}}</span>
+    <div class="dlg-src">
+      {{with $c.Format}}<span class="chip">{{.}}</span>{{end}}
+      {{with $c.From}}<span class="chip chip-from">{{T "inspect.from" .}}</span>{{end}}
+      {{with $c.Encrypted}}<span class="chip chip-enc" title="{{T "inspect.src.encryption"}}">{{template "icon" "lock"}}{{.}}</span>{{end}}
+      <span class="dlg-file mono" title="{{T "inspect.src.file"}}: {{$c.File}}">{{$c.File}}</span>
+    </div>
   </div>
   <form method="dialog" class="dialog-close"><button type="submit" class="icon-button" aria-label="{{T "dialog.close"}}" title="{{T "dialog.close"}}">{{template "icon" "close"}}</button></form>
+  {{with $c.Relations}}
+  <ul class="dlg-rels" aria-label="{{T "inspect.related"}}">{{range .}}
+    <li>{{if .ID}}<a class="rel-pill" href="{{$base}}inspect/{{.ID}}/details" hx-get="{{$base}}inspect/{{.ID}}/details" hx-target="#inspect-dlg-body" hx-swap="innerHTML">{{else}}<span class="rel-pill">{{end}}{{template "icon" .Icon}}<span class="rel-k">{{T .Key}}</span><strong>{{.Name}}</strong>{{with .Note}}<span class="rel-note">({{.}})</span>{{end}}{{if .ID}}</a>{{else}}</span>{{end}}</li>{{end}}
+  </ul>
+  {{end}}
 </header>
 <nav class="inspect-tabs" aria-label="{{T "inspect.views"}}">
   <a href="{{$base}}inspect/{{$c.ID}}/details" hx-get="{{$base}}inspect/{{$c.ID}}/details" hx-target="#inspect-dlg-body" hx-swap="innerHTML"{{if .Data.Detail}} aria-current="page"{{end}}>{{T "inspect.details"}}</a>
@@ -172,108 +183,72 @@
 </nav>
 {{end}}
 
-{{define "inspectdetails"}}{{$c := .Data.Card}}{{$d := .Data.Detail}}{{$base := .Data.Base}}
+{{/* inspectdetails: everything known about the item, in one list. */}}
+{{define "inspectdetails"}}{{$c := .Data.Card}}{{$d := .Data.Detail}}
 {{template "inspectdlghead" .}}
 <div class="confirm-body inspect-detail">
-  {{with $d.Cert}}
-  <section class="card">
-    <h2>{{T "overview.heading"}}</h2>
-    {{if .ParseError}}<p class="warn">{{T "item.parsefallback" .ParseError}}</p>{{end}}
-    <dl class="props">
-      <dt>{{T "item.type"}}</dt><dd>{{$c.Label}}</dd>
-      <dt>{{T "cert.serial"}}</dt><dd class="mono">{{.Serial}}</dd>
-      <dt>{{T "cert.issuer"}}</dt><dd>{{.IssuerText}}</dd>
-      <dt>{{T "cert.notbefore"}}</dt><dd>{{time .NotBefore}}</dd>
-      <dt>{{T "cert.notafter"}}</dt><dd>{{if .NoExpiry}}{{T "cert.noexpiry"}}{{else}}{{time .NotAfter}}{{end}}</dd>
-      <dt>{{T "cert.sigalg"}}</dt><dd>{{.SigAlg}}</dd>
-      <dt>{{T "cert.key"}}</dt><dd>{{template "pubkey" .PublicKey}}</dd>
-      <dt>{{T "cert.version"}}</dt><dd>{{.Version}}</dd>
-      {{template "fprows" .Fingerprints}}
-    </dl>
-  </section>
-  {{template "subject" .Subject}}
-  {{template "exts" .Extensions}}
-  {{end}}
-  {{with $d.Req}}
-  <section class="card">
-    <h2>{{T "overview.heading"}}</h2>
-    {{if .ParseError}}<p class="warn">{{T "item.parseerror" .ParseError}}</p>{{end}}
-    <dl class="props">
-      <dt>{{T "item.type"}}</dt><dd>{{$c.Label}}</dd>
-      <dt>{{T "req.signature"}}</dt><dd>{{if .SignatureOK}}{{T "req.sigok"}}{{else}}{{T "req.sigbad"}}{{end}}</dd>
-      <dt>{{T "cert.sigalg"}}</dt><dd>{{.SigAlg}}</dd>
-      <dt>{{T "cert.key"}}</dt><dd>{{template "pubkey" .PublicKey}}</dd>
-      {{template "fprows" .Fingerprints}}
-    </dl>
-  </section>
-  {{template "subject" .Subject}}
-  {{template "exts" .Extensions}}
-  {{end}}
-  {{with $d.CRL}}
-  <section class="card">
-    <h2>{{T "overview.heading"}}</h2>
-    {{if .ParseError}}<p class="warn">{{T "item.parseerror" .ParseError}}</p>{{end}}
-    <dl class="props">
-      <dt>{{T "item.type"}}</dt><dd>{{$c.Label}}</dd>
-      <dt>{{T "cert.issuer"}}</dt><dd>{{.IssuerText}}</dd>
-      <dt>{{T "col.crlnumber"}}</dt><dd>{{.Number}}</dd>
-      <dt>{{T "col.thisupdate"}}</dt><dd>{{time .ThisUpdate}}</dd>
-      <dt>{{T "col.nextupdate"}}</dt><dd>{{time .NextUpdate}}</dd>
-      <dt>{{T "cert.sigalg"}}</dt><dd>{{.SigAlg}}</dd>
-      {{template "fprows" .Fingerprints}}
-    </dl>
-  </section>
-  <section class="card">
-    <h2>{{T "crl.entries" (len .Entries)}}</h2>
-    {{if .Entries}}
-    <div class="tablewrap"><table class="list">
+  {{with $d.Cert}}{{if .ParseError}}<p class="warn">{{T "item.parsefallback" .ParseError}}</p>{{end}}{{end}}
+  {{with $d.Req}}{{if .ParseError}}<p class="warn">{{T "item.parseerror" .ParseError}}</p>{{end}}{{end}}
+  {{with $d.CRL}}{{if .ParseError}}<p class="warn">{{T "item.parseerror" .ParseError}}</p>{{end}}{{end}}
+  <dl class="props inspect-props">
+    <dt>{{T "item.type"}}</dt><dd>{{$c.Label}}</dd>
+    {{with $d.Cert}}
+    <dt>{{T "subject.heading"}}</dt><dd>{{.SubjectText}}</dd>
+    <dt>{{T "cert.issuer"}}</dt><dd>{{.IssuerText}}</dd>
+    <dt>{{T "cert.serial"}}</dt><dd class="mono">{{.Serial}}</dd>
+    <dt>{{T "cert.notbefore"}}</dt><dd>{{time .NotBefore}}</dd>
+    <dt>{{T "cert.notafter"}}</dt><dd>{{if .NoExpiry}}{{T "cert.noexpiry"}}{{else}}{{time .NotAfter}}{{end}}</dd>
+    <dt>{{T "cert.sigalg"}}</dt><dd>{{.SigAlg}}</dd>
+    <dt>{{T "cert.key"}}</dt><dd>{{template "pubkey" .PublicKey}}</dd>
+    <dt>{{T "cert.version"}}</dt><dd>{{.Version}}</dd>
+    {{template "fprows" .Fingerprints}}
+    {{template "extrows" .Extensions}}
+    {{end}}
+    {{with $d.Req}}
+    <dt>{{T "subject.heading"}}</dt><dd>{{.SubjectText}}</dd>
+    <dt>{{T "req.signature"}}</dt><dd>{{if .SignatureOK}}{{T "req.sigok"}}{{else}}{{T "req.sigbad"}}{{end}}</dd>
+    <dt>{{T "cert.sigalg"}}</dt><dd>{{.SigAlg}}</dd>
+    <dt>{{T "cert.key"}}</dt><dd>{{template "pubkey" .PublicKey}}</dd>
+    {{template "fprows" .Fingerprints}}
+    {{template "extrows" .Extensions}}
+    {{end}}
+    {{with $d.CRL}}
+    <dt>{{T "cert.issuer"}}</dt><dd>{{.IssuerText}}</dd>
+    <dt>{{T "col.crlnumber"}}</dt><dd>{{.Number}}</dd>
+    <dt>{{T "col.thisupdate"}}</dt><dd>{{time .ThisUpdate}}</dd>
+    <dt>{{T "col.nextupdate"}}</dt><dd>{{time .NextUpdate}}</dd>
+    <dt>{{T "cert.sigalg"}}</dt><dd>{{.SigAlg}}</dd>
+    {{template "fprows" .Fingerprints}}
+    {{template "extrows" .Extensions}}
+    <dt>{{T "importitems.fact.revoked"}}</dt>
+    <dd>{{if .Entries}}<div class="tablewrap"><table class="list">
       <thead><tr><th>{{T "cert.serial"}}</th><th>{{T "crl.date"}}</th><th>{{T "crl.reason"}}</th></tr></thead>
       <tbody>{{range .Entries}}<tr><td class="mono">{{.Serial}}</td><td>{{time .Date}}</td><td>{{if .Reason}}{{T (print "reason." .Reason)}}{{end}}</td></tr>{{end}}</tbody>
-    </table></div>
+    </table></div>{{else}}0{{end}}</dd>
     {{end}}
-  </section>
-  {{template "exts" .Extensions}}
-  {{end}}
-  {{with $d.Key}}
-  <section class="card">
-    <h2>{{T "overview.heading"}}</h2>
-    <dl class="props">
-      <dt>{{T "item.type"}}</dt><dd>{{$c.Label}}</dd>
-      <dt>{{T "key.algorithm"}}</dt><dd>{{template "pubkey" .}}</dd>
-      {{with $d.PGP}}<dt>{{T "importitems.fact.pgp"}}</dt><dd class="mono small">{{.}}</dd>{{end}}
-      <dt>{{T "fp.sha256"}}</dt><dd class="mono small">{{.SHA256}}</dd>
-      <dt>{{T "fp.sha1"}}</dt><dd class="mono small">{{.SHA1}}</dd>
-    </dl>
-  </section>
-  {{end}}
-  {{with $d.Params}}
-  <section class="card">
-    <h2>{{T "overview.heading"}}</h2>
-    <dl class="props">
-      <dt>{{T "item.type"}}</dt><dd>{{$c.Label}}</dd>
-      {{if .Curve}}<dt>{{T "inspect.fact.curve"}}</dt><dd>{{.Curve}}</dd>{{else}}<dt>{{T "inspect.fact.prime"}}</dt><dd>{{T "unit.bits" .Bits}}</dd>{{end}}
-    </dl>
-  </section>
-  {{end}}
-  {{if eq $c.Kind "template"}}
-  <section class="card">
-    <h2>{{T "overview.heading"}}</h2>
-    {{with $c.Item.Facts}}<dl class="confirm-facts">{{range .}}<div><dt>{{T .Label}}</dt><dd>{{.Value}}</dd></div>{{end}}</dl>{{end}}
-    {{with $c.Item.Chips}}<div class="ii-chips">{{range .}}<span class="chip mono">{{.}}</span>{{end}}</div>{{end}}
-  </section>
-  {{end}}
-  {{with $c.Relations}}
-  <section class="card">
-    <h2>{{T "inspect.related"}}</h2>
-    <ul class="ic-rels ic-rels-list">{{range .}}<li>{{template "icon" .Icon}}<span>{{T .Key}}</span> <a href="{{$base}}inspect/{{.ID}}/details" hx-get="{{$base}}inspect/{{.ID}}/details" hx-target="#inspect-dlg-body" hx-swap="innerHTML">{{.Name}}</a></li>{{end}}</ul>
-  </section>
-  {{end}}
-  <section class="card">
-    <h2>{{T "inspect.source"}}</h2>
-    <dl class="props">{{range $d.Source}}<dt>{{T .Label}}</dt><dd{{if .Mono}} class="mono small"{{end}}>{{.Value}}</dd>{{end}}
-      {{with $d.Comment}}<dt>{{T "item.comment"}}</dt><dd class="pre">{{.}}</dd>{{end}}</dl>
-  </section>
+    {{with $d.Key}}
+    <dt>{{T "key.algorithm"}}</dt><dd>{{template "pubkey" .}}</dd>
+    <dt>{{T "key.private"}}</dt><dd>{{$d.Private}}</dd>
+    {{with $d.PGP}}<dt>{{T "importitems.fact.pgp"}}</dt><dd class="mono small">{{.}}</dd>{{end}}
+    <dt>{{T "fp.sha256"}}</dt><dd class="mono small">{{.SHA256}}</dd>
+    <dt>{{T "fp.sha1"}}</dt><dd class="mono small">{{.SHA1}}</dd>
+    {{end}}
+    {{with $d.Params}}
+    {{if .Curve}}<dt>{{T "inspect.fact.curve"}}</dt><dd>{{.Curve}}</dd>{{else}}<dt>{{T "inspect.fact.prime"}}</dt><dd>{{T "unit.bits" .Bits}}</dd>{{end}}
+    {{end}}
+    {{if eq $c.Kind "template"}}
+    {{range $c.Item.Facts}}<dt>{{T .Label}}</dt><dd>{{.Value}}</dd>{{end}}
+    {{with $c.Item.Chips}}<dt>{{T "subject.heading"}}</dt><dd><div class="ii-chips">{{range .}}<span class="chip mono">{{.}}</span>{{end}}</div></dd>{{end}}
+    {{end}}
+    {{with $d.Comment}}<dt>{{T "item.comment"}}</dt><dd class="pre">{{.}}</dd>{{end}}
+  </dl>
 </div>
+{{end}}
+
+{{/* extrows: extensions as rows of a list: the name, then the values. */}}
+{{define "extrows"}}{{range .}}
+    <dt class="ext-dt">{{.Name}}{{if .Critical}} <span class="badge">{{T "ext.critical"}}</span>{{end}}</dt>
+    <dd class="ext-dd">{{range .Lines}}<div class="mono small">{{.}}</div>{{end}}</dd>{{end}}
 {{end}}
 
 {{define "inspectasn1"}}{{$c := .Data.Card}}{{$a := .Data.ASN1}}{{$base := .Data.Base}}

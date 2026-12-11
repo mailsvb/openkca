@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"crypto/x509"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"slices"
@@ -414,7 +413,7 @@ func (s *Server) inspectOverlay(w http.ResponseWriter, r *http.Request, what str
 	card := s.inspectCardOf(pr.T, it, g, inDB)
 	data := map[string]any{"Base": toolBase(r), "InDB": inDB, "Card": card}
 	if what == "details" {
-		data["Detail"] = inspectDetailOf(pr.T, it, card)
+		data["Detail"] = inspectDetailOf(pr.T, it)
 	} else {
 		data["ASN1"] = inspectASN1Of(it, r.URL.Query().Get("view"))
 	}
@@ -595,42 +594,27 @@ func hasIssuerRel(rels []inspectRel) bool {
 	return false
 }
 
-// inspectDetail is the content of the Details overlay.
+// inspectDetail is the content of the Details overlay; the source of the
+// item (file, format, container, encryption) and its relations are in the
+// overlay's head, from the card.
 type inspectDetail struct {
 	Cert    *pki.CertInfo
 	Req     *pki.RequestInfo
 	CRL     *pki.CRLInfo
 	Key     *pki.PublicKeyInfo
 	Params  *codec.Params
+	Private string // keys: whether the private part is there
 	Comment string
 	PGP     string
-	Source  []importFact
 }
 
-func inspectDetailOf(t func(string, ...any) string, it *inspect.Item, c inspectCard) *inspectDetail {
+func inspectDetailOf(t func(string, ...any) string, it *inspect.Item) *inspectDetail {
 	d := &inspectDetail{}
-	add := func(label, value string, mono bool) {
-		if value != "" {
-			d.Source = append(d.Source, importFact{Label: label, Value: value, Mono: mono})
-		}
-	}
-	add("inspect.src.file", c.File, true)
 	if it.Kind == inspect.KindParams {
 		d.Params = &it.Params
-		add("inspect.src.encoding", it.Params.Encoding, false)
 		return d
 	}
 	o := it.Obj
-	src := o.Source
-	add("inspect.src.encoding", src.Encoding, false)
-	add("inspect.src.label", src.Label, true)
-	add("inspect.src.format", src.Format, false)
-	add("inspect.src.container", c.From, false)
-	add("inspect.src.friendlyname", src.FriendlyName, false)
-	if len(src.LocalKeyID) > 0 {
-		add("inspect.src.localkeyid", fmt.Sprintf("%X", src.LocalKeyID), true)
-	}
-	add("inspect.src.encryption", src.Encryption, false)
 	d.Comment, d.PGP = o.Comment, o.PGPFingerprint
 	switch o.Type {
 	case db.TypeCert:
@@ -642,11 +626,10 @@ func inspectDetailOf(t func(string, ...any) string, it *inspect.Item, c inspectC
 	case db.TypeKey:
 		k := pki.DescribePublicKey(o.DER)
 		d.Key = &k
-		v := t("importitems.fact.private.no")
+		d.Private = t("importitems.fact.private.no")
 		if o.Private != nil {
-			v = t("importitems.fact.private.yes")
+			d.Private = t("importitems.fact.private.yes")
 		}
-		add("key.private", v, false)
 	}
 	return d
 }

@@ -1482,8 +1482,36 @@ dialog.inspect-dlg { width: min(860px, calc(100vw - 2rem)); }
 .inspect-tabs a { padding: .55rem .8rem; border-bottom: 2px solid transparent; color: var(--muted); font-weight: 600; font-size: .9rem; }
 .inspect-tabs a:hover { color: var(--accent); }
 .inspect-tabs a[aria-current] { color: var(--accent); border-bottom-color: var(--accent); }
-.inspect-detail .card { margin: 0; box-shadow: none; }
-.inspect-detail .card h2 { font-size: .95rem; }
+/* the head: where the item comes from, and its relations as pills */
+.dlg-src { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; margin-top: 4px; min-width: 0; }
+.dlg-src .chip { font-size: .74rem; }
+.inspect-dlg-head { --kind: var(--accent); }
+.inspect-dlg-head.kind-key { --kind: var(--mitel-yellow); }
+.inspect-dlg-head.kind-request { --kind: var(--mitel-light); }
+.inspect-dlg-head.kind-crl { --kind: var(--bad-strong); }
+.inspect-dlg-head.kind-template { --kind: var(--ok); }
+.inspect-dlg-head.kind-params { --kind: var(--muted); }
+.chip-enc { display: inline-flex; align-items: center; gap: 4px; color: var(--warn); }
+.chip-enc svg.icon { width: 13px; height: 13px; }
+.dlg-file { min-width: 0; font-size: .78rem; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dlg-rels { grid-column: 1 / -1; list-style: none; margin: .1rem 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
+.dlg-rels li { min-width: 0; max-width: 100%; }
+.rel-pill {
+  display: inline-flex; align-items: center; gap: 6px; max-width: 100%; padding: 4px 11px 4px 8px; border-radius: 999px;
+  border: 1px solid var(--border); background: color-mix(in srgb, var(--surface) 70%, transparent); color: var(--text);
+  font-size: .82rem; text-decoration: none; transition: border-color var(--dur) var(--ease), background var(--dur) var(--ease);
+}
+a.rel-pill:hover { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, var(--surface)); color: var(--text); }
+.rel-pill svg.icon { flex: none; width: 15px; height: 15px; color: var(--accent); }
+.rel-pill .rel-k { flex: none; color: var(--muted); }
+.rel-pill strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+a.rel-pill strong { color: var(--accent); }
+.rel-pill .rel-note { flex: none; color: var(--muted); }
+/* the details: one list, extensions included */
+.inspect-props { align-items: baseline; }
+.inspect-props .ext-dt .badge { margin-left: 4px; vertical-align: 1px; }
+.inspect-props .ext-dd div + div { margin-top: 2px; }
+.inspect-props .tablewrap { margin: 0; }
 .asn1-bar { display: flex; align-items: center; justify-content: space-between; gap: .6rem 1rem; flex-wrap: wrap; }
 .seg { display: inline-flex; flex-wrap: wrap; padding: 3px; border-radius: 10px; background: var(--code-bg); gap: 2px; }
 .seg a { padding: 4px 11px; border-radius: 8px; color: var(--muted); font-size: .84rem; font-weight: 600; }

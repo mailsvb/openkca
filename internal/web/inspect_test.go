@@ -140,10 +140,16 @@ func TestInspector(t *testing.T) {
 		t.Errorf("card content:\n%s", b)
 	}
 	ids := cardRE.FindAllStringSubmatch(b, -1)
+	// the leaf's details: one list with the subject and the extensions, the
+	// relations as links in the head
+	if _, d := htmxGet(t, c, ts.URL+"/inspect/"+ids[0][1]+"/details"); !strings.Contains(d, "<dt>Subject</dt>") ||
+		!strings.Contains(d, `class="ext-dt"`) || !strings.Contains(d, `<a class="rel-pill"`) || strings.Count(d, "<dl") != 1 {
+		t.Errorf("leaf details:\n%s", d)
+	}
 	// details and ASN.1 of each card
 	for _, m := range ids {
 		code, d := htmxGet(t, c, ts.URL+"/inspect/"+m[1]+"/details")
-		if code != 200 || !strings.Contains(d, `id="inspect-dlg-h"`) || !strings.Contains(d, "Source") {
+		if code != 200 || !strings.Contains(d, `id="inspect-dlg-h"`) || !strings.Contains(d, `class="dlg-file mono"`) || strings.Contains(d, "<h2>") {
 			t.Fatalf("details %s: %d\n%s", m[1], code, d)
 		}
 		code, a := htmxGet(t, c, ts.URL+"/inspect/"+m[1]+"/asn1")
