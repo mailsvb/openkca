@@ -530,6 +530,9 @@ func TestConnectorFormRows(t *testing.T) {
 		t.Fatal("connector not listed")
 	}
 	b = get("/db/dev/connectors/" + id[1] + "/edit")
+	if !strings.Contains(b, `<a class="back-button" href="/db/dev/connectors/`+id[1]+`" aria-label="Back to the connector"`) {
+		t.Error("the edit form has no back arrow to its connector")
+	}
 	if !ruleAttr(b, 0, "CN") || !ruleAttr(b, 1, "emailAddress") {
 		t.Error("the stored rules are not shown in order")
 	}
@@ -669,6 +672,15 @@ func TestConnectorFormExpertAndPreset(t *testing.T) {
 	}
 	if strings.Contains(page, `<details class="card fold" data-fold="validity" open`) {
 		t.Error("validity open on a fresh form without expert mode")
+	}
+	if n := strings.Count(page, "data-expert-keys hidden"); n != 4 {
+		t.Errorf("%d of the SLH-DSA and composite labels and checks hidden without expert mode, want 4", n)
+	}
+	if strings.Contains(page, "(post-quantum") || !strings.Contains(page, "<span>ML-DSA</span>") {
+		t.Error("the key types carry their description in the form, not only in the help")
+	}
+	if !strings.Contains(page, `<a class="back-button" href="/db/dev/connectors" aria-label="Back to the connectors"`) {
+		t.Error("the new connector form has no back arrow to the connectors")
 	}
 
 	// Expert mode on: typed input stays, the sections show as they were.

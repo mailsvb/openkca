@@ -840,6 +840,8 @@ table.hide-kind .col-kind { display: none; }
 /* phase 3: editor and actions */
 .grid-form { display: grid; grid-template-columns: minmax(140px, max-content) minmax(0, 1fr); gap: 8px 16px; align-items: center; }
 .grid-form > input, .grid-form > select { width: 100%; max-width: 560px; }
+/* hidden rows (expert fields): .checks and others set a display of their own */
+.grid-form > [hidden] { display: none; }
 .checks { display: flex; flex-wrap: wrap; gap: 4px 16px; }
 .inline-fields { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .cols2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; }
