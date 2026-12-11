@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mailsvb/openkca/internal/auth"
 	"github.com/mailsvb/openkca/internal/codec"
 	"github.com/mailsvb/openkca/internal/i18n"
 	"github.com/mailsvb/openkca/internal/session"
@@ -42,6 +43,9 @@ type page struct {
 	// ExpertForm names the page's form that the app bar's expert switch
 	// submits (so that typed input is kept), "" for its own form.
 	ExpertForm string
+	// PasskeyUpgrade asks the browser to offer the user a passkey for the
+	// server login, right after a login with the password (set by render).
+	PasskeyUpgrade bool
 }
 
 // sideNav is what the sidebar lists while no database is shown: every
@@ -226,6 +230,8 @@ func (s *Server) render(w http.ResponseWriter, r *http.Request, status int, name
 	p.Activity = activityOf(r)
 	if ss := serverSession(r); ss != nil {
 		p.CSRF = ss.CSRF
+		p.PasskeyUpgrade = s.webauthn != nil && s.passkeys != nil &&
+			s.passkeys.Count() < auth.MaxPasskeys && ss.UpgradeDue()
 	}
 	if ds := dbSession(r); ds != nil && p.DB == nil {
 		p.DB = s.header(r, ds)

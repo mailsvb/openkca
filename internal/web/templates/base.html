@@ -17,7 +17,7 @@
 <script src="{{asset "app.js"}}" defer></script>
 </head>
 {{if .CSRF}}
-<body class="app" hx-headers='{"X-CSRF-Token":"{{.CSRF}}"}'>
+<body class="app" hx-headers='{"X-CSRF-Token":"{{.CSRF}}"}'{{if .PasskeyUpgrade}} data-passkey-upgrade data-csrf="{{.CSRF}}"{{end}}>
 <a class="skip-link" href="#main">{{T "nav.skip"}}</a>
 <aside class="sidebar" id="sidebar">
   <a class="sidebar-head" href="/" title="{{T "app.name"}}">

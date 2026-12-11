@@ -1,6 +1,6 @@
 {{template "head" .}}
 {{$db := .DB.Name}}{{$csrf := .CSRF}}{{$min := .Data.MinLen}}{{$maxl := .Data.MaxLabel}}{{$dlg := .Data.Dialog}}{{$derr := .Data.DialogError}}{{$pws := .Data.Passwords}}
-<div class="toolbar listbar">
+<div class="toolbar listbar"{{with .Data.Signal}} data-passkey-signal="{{.}}"{{end}}>
   <div class="newbuttons"><a class="button" href="?dialog=newmethod" data-open-dialog="dlg-newmethod" aria-label="{{T "methods.create"}}" title="{{T "methods.create"}}">{{template "icon" "plus"}}<span class="btn-label">{{T "list.create"}}</span></a></div>
 </div>
 

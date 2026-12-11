@@ -23,6 +23,37 @@ type ServerSession struct {
 	CSRF     string
 	Lang     string // explicit language choice, "" = Accept-Language
 	lastSeen time.Time
+
+	mu sync.Mutex
+	// upgradeUntil is until when the browser may add a passkey without
+	// typing the server password again: shortly after it signed in with
+	// the password. Zero once used.
+	upgradeUntil time.Time
+}
+
+// OfferUpgrade lets the browser add a passkey without the server password
+// for d, once: right after a login with the password.
+func (s *ServerSession) OfferUpgrade(d time.Duration) {
+	s.mu.Lock()
+	s.upgradeUntil = time.Now().Add(d)
+	s.mu.Unlock()
+}
+
+// UpgradeDue reports whether the offer of OfferUpgrade still stands.
+func (s *ServerSession) UpgradeDue() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return time.Now().Before(s.upgradeUntil)
+}
+
+// TakeUpgrade uses up the offer of OfferUpgrade: it reports whether it
+// still stood, and withdraws it.
+func (s *ServerSession) TakeUpgrade() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	ok := time.Now().Before(s.upgradeUntil)
+	s.upgradeUntil = time.Time{}
+	return ok
 }
 
 // CSRFOK compares a submitted token in constant time.

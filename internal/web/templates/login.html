@@ -6,7 +6,7 @@
   {{if .Data.Insecure}}<p class="warn small" role="note" data-insecure-note hidden>{{T "login.insecure"}}</p>{{end}}
   <form method="post" action="/login">
     <label class="field"><span class="field-label">{{T "login.password"}}</span>
-      <input type="password" id="password" name="password" autocomplete="current-password" autofocus required>
+      <input type="password" id="password" name="password" autocomplete="current-password webauthn" autofocus required>
     </label>
     <button type="submit" class="block">{{T "login.submit"}}</button>
   </form>

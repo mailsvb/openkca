@@ -216,20 +216,46 @@
     }
     return out;
   }
+  // fromJSON decodes options with the browser's own WebAuthn Level 3
+  // helper (parseCreationOptionsFromJSON, parseRequestOptionsFromJSON),
+  // null if it has none or it fails; the code below then does it by hand.
+  function fromJSON(name, pk) {
+    var PKC = window.PublicKeyCredential;
+    if (typeof PKC[name] !== "function") { return null; }
+    try { return PKC[name](pk); } catch (e) { return null; }
+  }
+  // options adds the mediation and the PRF inputs: the PRF salts are always
+  // decoded here, so that they reach the authenticator alike in every
+  // browser.
+  function options(o, pk, prf) {
+    if (prf) {
+      pk.extensions = pk.extensions || {};
+      pk.extensions.prf = prfIn(prf);
+    }
+    var out = { publicKey: pk };
+    if (o.mediation) { out.mediation = o.mediation; }
+    return out;
+  }
   function creationOptions(o) {
-    var pk = o.publicKey;
-    pk.challenge = toBuf(pk.challenge);
-    pk.user.id = toBuf(pk.user.id);
-    (pk.excludeCredentials || []).forEach(function (c) { c.id = toBuf(c.id); });
-    if (pk.extensions && pk.extensions.prf) { pk.extensions.prf = prfIn(pk.extensions.prf); }
-    return { publicKey: pk };
+    var pk = o.publicKey, prf = pk.extensions && pk.extensions.prf;
+    var parsed = fromJSON("parseCreationOptionsFromJSON", pk);
+    if (!parsed) {
+      parsed = pk;
+      pk.challenge = toBuf(pk.challenge);
+      pk.user.id = toBuf(pk.user.id);
+      (pk.excludeCredentials || []).forEach(function (c) { c.id = toBuf(c.id); });
+    }
+    return options(o, parsed, prf);
   }
   function requestOptions(o) {
-    var pk = o.publicKey;
-    pk.challenge = toBuf(pk.challenge);
-    (pk.allowCredentials || []).forEach(function (c) { c.id = toBuf(c.id); });
-    if (pk.extensions && pk.extensions.prf) { pk.extensions.prf = prfIn(pk.extensions.prf); }
-    return { publicKey: pk };
+    var pk = o.publicKey, prf = pk.extensions && pk.extensions.prf;
+    var parsed = fromJSON("parseRequestOptionsFromJSON", pk);
+    if (!parsed) {
+      parsed = pk;
+      pk.challenge = toBuf(pk.challenge);
+      (pk.allowCredentials || []).forEach(function (c) { c.id = toBuf(c.id); });
+    }
+    return options(o, parsed, prf);
   }
   function extOut(cred) {
     var ext = cred.getClientExtensionResults ? cred.getClientExtensionResults() : {};
@@ -241,36 +267,67 @@
     }
     return out;
   }
+  // credJSON encodes a new credential or an assertion with the browser's
+  // toJSON (WebAuthn Level 3), or by hand; the extension results always by
+  // hand (PRF results are bytes).
+  function credJSON(c, byHand) {
+    var out = null;
+    if (typeof c.toJSON === "function") {
+      try { out = c.toJSON(); } catch (e) { out = null; }
+    }
+    if (!out || !out.response) { out = byHand(c); }
+    out.clientExtensionResults = extOut(c);
+    return out;
+  }
   function attestationJSON(c) {
-    var r = c.response;
-    return {
-      id: c.id, rawId: toB64(c.rawId), type: c.type, authenticatorAttachment: c.authenticatorAttachment || undefined,
-      response: {
-        clientDataJSON: toB64(r.clientDataJSON), attestationObject: toB64(r.attestationObject),
-        transports: r.getTransports ? r.getTransports() : []
-      },
-      clientExtensionResults: extOut(c)
-    };
+    return credJSON(c, function (c) {
+      var r = c.response;
+      return {
+        id: c.id, rawId: toB64(c.rawId), type: c.type, authenticatorAttachment: c.authenticatorAttachment || undefined,
+        response: {
+          clientDataJSON: toB64(r.clientDataJSON), attestationObject: toB64(r.attestationObject),
+          transports: r.getTransports ? r.getTransports() : []
+        }
+      };
+    });
   }
   function assertionJSON(c) {
-    var r = c.response;
-    return {
-      id: c.id, rawId: toB64(c.rawId), type: c.type, authenticatorAttachment: c.authenticatorAttachment || undefined,
-      response: {
-        clientDataJSON: toB64(r.clientDataJSON), authenticatorData: toB64(r.authenticatorData),
-        signature: toB64(r.signature), userHandle: r.userHandle ? toB64(r.userHandle) : undefined
-      },
-      clientExtensionResults: extOut(c)
-    };
+    return credJSON(c, function (c) {
+      var r = c.response;
+      return {
+        id: c.id, rawId: toB64(c.rawId), type: c.type, authenticatorAttachment: c.authenticatorAttachment || undefined,
+        response: {
+          clientDataJSON: toB64(r.clientDataJSON), authenticatorData: toB64(r.authenticatorData),
+          signature: toB64(r.signature), userHandle: r.userHandle ? toB64(r.userHandle) : undefined
+        }
+      };
+    });
   }
-  function post(url, csrf, body, json) {
+  // signal passes what the server said to the Signal API (WebAuthn Level
+  // 3), so that the password manager forgets passkeys removed here. It
+  // never fails, and gives up after a second.
+  function signal(name, data) {
+    var PKC = window.PublicKeyCredential;
+    if (!data || typeof PKC[name] !== "function") { return Promise.resolve(); }
+    var p;
+    try { p = Promise.resolve(PKC[name](data)); } catch (e) { return Promise.resolve(); }
+    return Promise.race([p.catch(function () {}), new Promise(function (ok) { setTimeout(ok, 1000); })]);
+  }
+  // post sends a request; a failure throws an Error with the server's
+  // message, its status and its whole answer (data).
+  function post(url, csrf, body, json, abort) {
     var headers = {};
     if (csrf) { headers["X-CSRF-Token"] = csrf; }
     if (json) { headers["Content-Type"] = "application/json"; }
-    return fetch(url, { method: "POST", headers: headers, body: body, credentials: "same-origin" })
+    return fetch(url, { method: "POST", headers: headers, body: body, credentials: "same-origin", signal: abort })
       .then(function (res) {
         return res.json().catch(function () { return {}; }).then(function (data) {
-          if (!res.ok) { throw new Error(data.error || ""); }
+          if (!res.ok) {
+            var err = new Error(data.error || "");
+            err.status = res.status;
+            err.data = data;
+            throw err;
+          }
           return data;
         });
       });
@@ -358,19 +415,124 @@
       .catch(function () {});
   }
 
+  // A passkey login the server refused: tell the password manager when the
+  // passkey is not registered any more.
+  function refused(err) {
+    if (err && err.data && err.data.unknown) { signal("signalUnknownCredential", err.data.unknown); }
+  }
+  function loggedIn(data) {
+    signal("signalAllAcceptedCredentials", data.signal).then(function () { window.location.assign(data.redirect); });
+  }
+
+  // Server login with a passkey from the login field's autofill list
+  // (conditional mediation): the request waits until the user picks one.
+  // It is aborted when the button is used, and started again before the
+  // server forgets it. Its own AbortError is no failure and is not
+  // reported: /login/passkey/abort could end the button's ceremony.
+  var autofill = { on: false, ctl: null, timer: 0 };
+  function stopAutofill() {
+    clearTimeout(autofill.timer);
+    var ctl = autofill.ctl;
+    autofill.ctl = null;
+    if (ctl) { ctl.abort(); }
+  }
+  function startAutofill(btn) {
+    if (!autofill.on || typeof AbortController === "undefined") { return; }
+    stopAutofill();
+    var ctl = new AbortController();
+    autofill.ctl = ctl;
+    autofill.timer = setTimeout(function () { startAutofill(btn); }, 9 * 60 * 1000);
+    post("/login/passkey/begin?mediation=conditional", "", null, false, ctl.signal)
+      .then(function (opts) {
+        var o = requestOptions(opts);
+        o.mediation = "conditional";
+        o.signal = ctl.signal;
+        return navigator.credentials.get(o);
+      })
+      .then(function (cred) {
+        if (autofill.ctl !== ctl) { throw new DOMException("replaced", "AbortError"); }
+        clearTimeout(autofill.timer);
+        clearError(btn);
+        busy(btn, true);
+        return post("/login/passkey/finish", "", JSON.stringify(assertionJSON(cred)), true);
+      })
+      .then(loggedIn)
+      .catch(function (err) {
+        if (autofill.ctl !== ctl || (err && err.name === "AbortError")) { return; }
+        autofill.ctl = null;
+        clearTimeout(autofill.timer);
+        busy(btn, false);
+        refused(err);
+        if (err instanceof DOMException) {
+          reportBrowserFailure("/login/passkey/abort", "", err);
+          return;
+        }
+        showError(btn, err);
+        // Refused by the server: offer the list again, unless rate limited.
+        if (err.status !== 429) { startAutofill(btn); }
+      });
+  }
+  function setupAutofill(btn) {
+    var PKC = window.PublicKeyCredential;
+    if (typeof PKC.isConditionalMediationAvailable !== "function") { return; }
+    PKC.isConditionalMediationAvailable().then(function (ok) {
+      if (!ok) { return; }
+      autofill.on = true;
+      startAutofill(btn);
+    }).catch(function () {});
+  }
+
   // Server login with a passkey: a discoverable assertion, no session yet.
   function passkeyLogin(btn) {
+    stopAutofill();
     clearError(btn);
     busy(btn, true);
     post("/login/passkey/begin", "", null, false)
       .then(function (opts) { return navigator.credentials.get(requestOptions(opts)); })
       .then(function (cred) { return post("/login/passkey/finish", "", JSON.stringify(assertionJSON(cred)), true); })
-      .then(function (data) { window.location.assign(data.redirect); })
+      .then(loggedIn)
       .catch(function (err) {
         reportBrowserFailure("/login/passkey/abort", "", err);
+        refused(err);
         busy(btn, false);
         showError(btn, err);
+        startAutofill(btn);
       });
+  }
+
+  // Right after a login with the server password, the password manager
+  // may add a passkey for the server login on its own (conditional
+  // create), if the browser can. Nothing is shown when it does not.
+  function upgrade(body) {
+    var PKC = window.PublicKeyCredential, csrf = body.getAttribute("data-csrf");
+    if (typeof PKC.getClientCapabilities !== "function") { return; }
+    PKC.getClientCapabilities()
+      .then(function (caps) {
+        if (!caps || !caps.conditionalCreate) { return null; }
+        return post("/passkeys/upgrade/begin", csrf, null, false)
+          .then(function (opts) {
+            var o = creationOptions(opts);
+            o.mediation = "conditional";
+            return navigator.credentials.create(o);
+          })
+          .then(function (cred) { return post("/passkeys/upgrade/finish", csrf, JSON.stringify(attestationJSON(cred)), true); });
+      })
+      .then(function (data) {
+        if (data && data.added && typeof console !== "undefined") { console.info("passkey: added for the server login"); }
+      })
+      .catch(function (err) {
+        if (typeof console !== "undefined") { console.info("passkey: not added automatically:", err); }
+      });
+  }
+
+  // The Passkeys and Methods pages list every passkey they accept; the
+  // password manager drops the others.
+  function signalAccepted(root) {
+    var els = Array.prototype.slice.call(root.querySelectorAll("[data-passkey-signal]"));
+    if (root.matches && root.matches("[data-passkey-signal]")) { els.push(root); }
+    els.forEach(function (el) {
+      try { signal("signalAllAcceptedCredentials", JSON.parse(el.getAttribute("data-passkey-signal"))); } catch (e) {}
+    });
   }
 
   // Adding a passkey to the server login (name and server password).
@@ -396,7 +558,9 @@
       var section = btn.closest("[data-passkey-section]");
       if (section) { section.hidden = false; }
       btn.addEventListener("click", function () { passkeyLogin(btn); });
+      setupAutofill(btn);
     });
+    signalAccepted(root);
     root.querySelectorAll("form[data-passkey-register]").forEach(function (form) {
       form.addEventListener("submit", function (ev) { ev.preventDefault(); passkeyRegister(form); });
     });
@@ -408,7 +572,11 @@
       form.addEventListener("submit", function (ev) { ev.preventDefault(); register(form); });
     });
   }
-  document.addEventListener("DOMContentLoaded", function () { setup(document); });
+  document.addEventListener("DOMContentLoaded", function () {
+    setup(document);
+    if (document.body.hasAttribute("data-passkey-upgrade")) { upgrade(document.body); }
+  });
+  document.addEventListener("htmx:afterSwap", function (ev) { signalAccepted(ev.target); });
 })();
 
 // Registration form without WebAuthn support in this browser.

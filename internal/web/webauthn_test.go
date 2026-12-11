@@ -5,6 +5,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/hmac"
+	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
@@ -15,12 +16,14 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/go-webauthn/webauthn/protocol"
 	"github.com/go-webauthn/webauthn/protocol/webauthncbor"
+	"github.com/go-webauthn/webauthn/protocol/webauthncose"
 
 	"github.com/mailsvb/openkca/internal/session"
 )
@@ -31,9 +34,11 @@ const (
 )
 
 // softKey is a software WebAuthn authenticator with the PRF extension:
-// ES256 signatures, attestation "none", PRF = HMAC-SHA256 over the salt.
+// ES256 (or ML-DSA-44) signatures, attestation "none", PRF = HMAC-SHA256
+// over the salt.
 type softKey struct {
 	priv       *ecdsa.PrivateKey
+	pq         *mldsa.PrivateKey // signs with ML-DSA-44 instead of ES256
 	id         []byte
 	secret     []byte
 	count      uint32
@@ -41,6 +46,52 @@ type softKey struct {
 	userHandle []byte // set for a passkey (discoverable)
 	lazyPRF    bool   // evaluates the PRF only on assertions
 	noPRF      bool   // has no PRF at all
+	quiet      bool   // creates without user presence and verification (conditional create)
+}
+
+// newMLDSAKey is a passkey with an ML-DSA-44 key.
+func newMLDSAKey(t *testing.T, lazy bool) *softKey {
+	t.Helper()
+	k := newSoftKey(true, lazy)
+	var err error
+	if k.pq, err = mldsa.GenerateKey(mldsa.MLDSA44()); err != nil {
+		t.Fatal(err)
+	}
+	return k
+}
+
+// sign signs authenticator data and client data as an assertion does.
+func (k *softKey) sign(t *testing.T, ad, cd []byte) []byte {
+	t.Helper()
+	h := sha256.Sum256(cd)
+	msg := append(append([]byte(nil), ad...), h[:]...)
+	var sig []byte
+	var err error
+	if k.pq != nil {
+		sig, err = k.pq.Sign(nil, msg, &mldsa.Options{})
+	} else {
+		digest := sha256.Sum256(msg)
+		sig, err = ecdsa.SignASN1(rand.Reader, k.priv, digest[:])
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return sig
+}
+
+// coseKey is the credential public key in COSE form.
+func (k *softKey) coseKey(t *testing.T) []byte {
+	t.Helper()
+	m := map[int]any{1: 2, 3: -7, -1: 1,
+		-2: k.priv.PublicKey.X.FillBytes(make([]byte, 32)), -3: k.priv.PublicKey.Y.FillBytes(make([]byte, 32))}
+	if k.pq != nil {
+		m = map[int]any{1: 7, 3: -48, -1: k.pq.PublicKey().Bytes()} // AKP, ML-DSA-44
+	}
+	b, err := webauthncbor.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
 }
 
 func newSoftKey(passkey, lazy bool) *softKey {
@@ -67,6 +118,9 @@ func (k *softKey) authData(attested []byte) []byte {
 	flags := byte(0x01|0x04) | k.flags // UP, UV
 	if attested != nil {
 		flags |= 0x40
+		if k.quiet {
+			flags &^= 0x01 | 0x04
+		}
 	}
 	k.count++
 	out := append(rp[:], flags)
@@ -96,13 +150,19 @@ func (k *softKey) create(t *testing.T, raw []byte) []byte {
 			t.Fatalf("user handle %q", id)
 		}
 	}
-	cose, err := webauthncbor.Marshal(map[int]any{1: 2, 3: -7, -1: 1,
-		-2: k.priv.PublicKey.X.FillBytes(make([]byte, 32)), -3: k.priv.PublicKey.Y.FillBytes(make([]byte, 32))})
-	if err != nil {
-		t.Fatal(err)
+	alg := webauthncose.AlgES256
+	if k.pq != nil {
+		alg = webauthncose.AlgMLDSA44
+	}
+	offered := false
+	for _, p := range opts.Response.Parameters {
+		offered = offered || p.Algorithm == alg
+	}
+	if !offered {
+		t.Fatalf("algorithm %d not offered: %v", alg, opts.Response.Parameters)
 	}
 	attested := append(make([]byte, 16), byte(len(k.id)>>8), byte(len(k.id)))
-	attested = append(append(attested, k.id...), cose...)
+	attested = append(append(attested, k.id...), k.coseKey(t)...)
 	att, err := webauthncbor.Marshal(map[string]any{"fmt": "none", "attStmt": map[string]any{}, "authData": k.authData(attested)})
 	if err != nil {
 		t.Fatal(err)
@@ -141,13 +201,7 @@ func (k *softKey) get(t *testing.T, raw []byte) []byte {
 	}
 	cd := clientData("webauthn.get", opts.Response.Challenge)
 	ad := k.authData(nil)
-	h := sha256.Sum256(cd)
-	digest := sha256.Sum256(append(append([]byte(nil), ad...), h[:]...))
-	sig, err := ecdsa.SignASN1(rand.Reader, k.priv, digest[:])
-	if err != nil {
-		t.Fatal(err)
-	}
-	resp := map[string]any{"clientDataJSON": b64u(cd), "authenticatorData": b64u(ad), "signature": b64u(sig)}
+	resp := map[string]any{"clientDataJSON": b64u(cd), "authenticatorData": b64u(ad), "signature": b64u(k.sign(t, ad, cd))}
 	if k.userHandle != nil {
 		resp["userHandle"] = b64u(k.userHandle)
 	}
@@ -240,10 +294,18 @@ func TestWebAuthnAndBackupCode(t *testing.T) {
 			t.Fatalf("register: %v", out)
 		}
 	}
+	// No key yet: no Signal API data, and viewing the page makes no user
+	// handle.
+	r, _ = c.Get(ts.URL + "/db/wa/methods")
+	if pageSignal(t, body(t, r)) != nil {
+		t.Fatal("signal data without a key")
+	}
 	yubi := newSoftKey(false, false)
 	register(yubi, "security_key", "Desk key")
 	phone := newSoftKey(true, true)
 	register(phone, "passkey", "Phone")
+	pq := newMLDSAKey(t, false) // post-quantum, PRF at creation
+	register(pq, "passkey", "PQ phone")
 	// A key without PRF support is refused.
 	old := newSoftKey(false, false)
 	old.noPRF = true
@@ -257,6 +319,9 @@ func TestWebAuthnAndBackupCode(t *testing.T) {
 	page := body(t, r)
 	if !strings.Contains(page, "Desk key") || !strings.Contains(page, "Phone") || !strings.Contains(page, "Passkey") || strings.Contains(page, "Old key") {
 		t.Fatal("keys not listed")
+	}
+	if ids := acceptedIDs(t, pageSignal(t, page)); !slices.Equal(ids, sortedIDs(yubi, phone, pq)) {
+		t.Fatalf("signal on the methods page: %v", ids)
 	}
 
 	logout := func() {
@@ -272,7 +337,7 @@ func TestWebAuthnAndBackupCode(t *testing.T) {
 		st, out, _ := postJSON(t, c, ts.URL+"/db/wa/webauthn/login/finish", csrf, "application/json", k.get(t, raw))
 		return st, out
 	}
-	for _, k := range []*softKey{yubi, phone} {
+	for _, k := range []*softKey{yubi, phone, pq} {
 		logout()
 		if st, out := keyLogin(k); st != http.StatusOK || out["redirect"] != "/db/wa/" {
 			t.Fatalf("login with a key: %d %v", st, out)

@@ -9,11 +9,27 @@
   password at the login (any number of devices, up to 32). They only prove
   who signs in (discoverable WebAuthn assertion with user verification);
   they do not open databases. `data/.openkca/server-passkeys.json` holds
-  only their public keys. Adding one needs the server password every time,
-  also in a session opened with a passkey, so a stolen session cannot add a
-  passkey of its own. Failed passkey logins count toward the same rate
-  limit as the password. The password always keeps working; a synced
-  passkey makes the account it syncs with a way into the server login.
+  only their public keys. Adding one needs the server password: typed into
+  the form, or at the login of this session less than 2 minutes before, when
+  the browser's password manager adds a passkey on its own (an automatic
+  upgrade, once per login). A session opened with a passkey cannot add one
+  without typing the password, so a stolen session cannot add a passkey of
+  its own. Signing in with a passkey always needs user verification. Failed
+  passkey logins count toward the same rate limit as the password. The
+  password always keeps working; a synced passkey makes the account it
+  syncs with a way into the server login.
+- The browser is told through the WebAuthn Signal API which passkeys are
+  still registered: the Passkeys page and every passkey login list the
+  server login's passkeys, each database's Methods page lists its security
+  keys and passkeys, and the password manager deletes the others. A passkey
+  the server login does not know is reported as unknown only if it was made
+  for the server login (its user handle), never one of a database. Removing
+  a passkey from a database therefore also removes it from the password
+  manager, and a copy of the file made before can no longer be opened with
+  it.
+- New security keys and passkeys may use ML-DSA (FIPS 204, post-quantum)
+  signatures; the browser chooses from ML-DSA-44/65/87, EdDSA, ES256 and
+  RS256, in that order.
 - Database passwords need at least 8 characters. A database is only as
   strong as its weakest unlock method.
 - Adding, changing or removing an unlock method needs a confirmation with

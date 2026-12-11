@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/go-webauthn/webauthn/protocol"
+	"github.com/go-webauthn/webauthn/protocol/webauthncbor"
+	"github.com/go-webauthn/webauthn/protocol/webauthncose"
 	"github.com/go-webauthn/webauthn/webauthn"
 
 	"github.com/mailsvb/openkca/internal/db"
@@ -31,6 +33,29 @@ type WebAuthnConfig struct {
 
 // ceremonyTTL is how long a started WebAuthn ceremony may take.
 const ceremonyTTL = 2 * time.Minute
+
+// conditionalTTL is how long a passkey login offered in the login field's
+// autofill list may wait for the user (a variable for tests). The page
+// starts a new one before it runs out.
+var conditionalTTL = 10 * time.Minute
+
+// credentialAlgorithms are the signature algorithms new security keys and
+// passkeys may use, most preferred first: the post-quantum ML-DSA
+// parameter sets, then EdDSA, ES256 and RS256 for every authenticator in
+// use today.
+func credentialAlgorithms() []protocol.CredentialParameter {
+	return webauthn.CredentialParametersPQCRecommendedL3()
+}
+
+// credentialAlgorithm names the signature algorithm of a credential's
+// public key, for the log ("ES256", "ML-DSA-44"), "" if unreadable.
+func credentialAlgorithm(cred *webauthn.Credential) string {
+	var k webauthncose.PublicKeyData
+	if err := webauthncbor.Unmarshal(cred.PublicKey, &k); err != nil {
+		return ""
+	}
+	return webauthncose.COSEAlgorithmIdentifier(k.Algorithm).String()
+}
 
 // prfSaltLen is the length of the salt a security key or passkey
 // evaluates its PRF over.
@@ -60,7 +85,12 @@ func ceremonyKey(serverID, purpose, dbName string) string {
 }
 
 func (c *ceremonies) put(key string, ce *ceremony) {
-	ce.expires = time.Now().Add(ceremonyTTL)
+	c.putFor(key, ce, ceremonyTTL)
+}
+
+// putFor stores a ceremony that may take up to ttl.
+func (c *ceremonies) putFor(key string, ce *ceremony, ttl time.Duration) {
+	ce.expires = time.Now().Add(ttl)
 	c.mu.Lock()
 	if c.m == nil {
 		c.m = map[string]*ceremony{}
@@ -104,6 +134,16 @@ func (u *dbUser) WebAuthnID() []byte                         { return u.id }
 func (u *dbUser) WebAuthnName() string                       { return u.name }
 func (u *dbUser) WebAuthnDisplayName() string                { return u.display }
 func (u *dbUser) WebAuthnCredentials() []webauthn.Credential { return u.creds }
+func (u *dbUser) WebAuthnCredentialIDs() [][]byte            { return credentialIDs(u.creds) }
+
+// credentialIDs lists the IDs of credentials, for the Signal API.
+func credentialIDs(creds []webauthn.Credential) [][]byte {
+	ids := make([][]byte, len(creds))
+	for i := range creds {
+		ids[i] = creds[i].ID
+	}
+	return ids
+}
 
 func credentialOf(m *db.UnlockMethod) webauthn.Credential {
 	var tr []protocol.AuthenticatorTransport
@@ -192,6 +232,16 @@ func logAttrs(groups ...[]any) []any {
 }
 
 func b64(b []byte) string { return base64.RawURLEncoding.EncodeToString(b) }
+
+// signalJSON encodes a Signal API message for a page's data attribute, ""
+// for none.
+func signalJSON(v any) string {
+	b, err := json.Marshal(v)
+	if err != nil || string(b) == "null" {
+		return ""
+	}
+	return string(b)
+}
 
 // prfResult returns the PRF output for the first salt from a ceremony's
 // client extension results, nil if the authenticator gave none.
@@ -421,6 +471,7 @@ func (s *Server) registerBegin(w http.ResponseWriter, r *http.Request) {
 	opts := []webauthn.RegistrationOption{
 		webauthn.WithExclusions(exclude),
 		webauthn.WithConveyancePreference(protocol.PreferNoAttestation),
+		webauthn.WithCredentialParameters(credentialAlgorithms()),
 		webauthn.WithExtensions(webauthn.WithExtensionPRF(protocol.PRFValues{First: salt})),
 	}
 	if typ == vault.SlotPasskey {

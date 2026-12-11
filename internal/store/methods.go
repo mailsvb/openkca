@@ -568,6 +568,22 @@ func (h *Handle) WebAuthnUser(ctx context.Context) ([]byte, error) {
 	return b, nil
 }
 
+// WebAuthnUserIfSet returns the database's WebAuthn user handle, and
+// false (and no error) when none was made yet. Unlike WebAuthnUser it
+// never writes.
+func (h *Handle) WebAuthnUserIfSet(ctx context.Context) ([]byte, bool, error) {
+	h.methodMu.Lock()
+	defer h.methodMu.Unlock()
+	s, err := h.DB.Setting(ctx, db.SettingWebAuthnUser)
+	if err != nil {
+		return nil, false, err
+	}
+	if b, err := base64.RawURLEncoding.DecodeString(s); err == nil && len(b) == 16 {
+		return b, true, nil
+	}
+	return nil, false, nil
+}
+
 // methodsChanged tells watchers (open pages, the database list) that the
 // unlock methods changed.
 func (h *Handle) methodsChanged(ctx context.Context) {

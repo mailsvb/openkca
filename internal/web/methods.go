@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/go-webauthn/webauthn/protocol"
+
 	"github.com/mailsvb/openkca/internal/db"
 	"github.com/mailsvb/openkca/internal/store"
 	"github.com/mailsvb/openkca/internal/vault"
@@ -50,13 +52,40 @@ func (s *Server) methodsData(r *http.Request) (map[string]any, error) {
 	}
 	q := r.URL.Query()
 	cards, off := s.newMethodCards(r, passwords, keys, backup != nil)
+	signal, err := s.methodsSignal(r, ds.Handle, ms)
+	if err != nil {
+		return nil, err
+	}
 	return map[string]any{
 		"Methods": rows, "Backup": backup, "Passwords": passwords, "Keys": keys,
 		"MaxPasswords": store.MaxPasswords, "MaxKeys": store.MaxWebAuthn, "MaxLabel": store.MaxLabelLength,
 		"WebAuthn": s.webauthn != nil, "MinLen": store.MinPasswordLen,
 		"Dialog": q.Get("dialog"), "DialogError": methodErrorKey(q.Get("error")),
 		"NewCards": cards, "NewOff": off, "NewKinds": newMethodKinds, "NewStep": newMethodStep(q.Get("dialog")),
+		"Signal": signal,
 	}, nil
+}
+
+// methodsSignal is what the browser passes to the Signal API's
+// signalAllAcceptedCredentials on the Methods page: every security key
+// and passkey of the database, so that the password manager drops the
+// passkeys removed here. "" while the database never had one (no user
+// handle yet, and none is made for this).
+func (s *Server) methodsSignal(r *http.Request, h *store.Handle, ms []db.UnlockMethod) (string, error) {
+	if s.webauthn == nil {
+		return "", nil
+	}
+	id, ok, err := h.WebAuthnUserIfSet(r.Context())
+	if err != nil || !ok {
+		return "", err
+	}
+	u := &dbUser{id: id, name: h.Name}
+	for i := range ms {
+		if ms[i].WebAuthn() {
+			u.creds = append(u.creds, credentialOf(&ms[i]))
+		}
+	}
+	return signalJSON(protocol.NewSignalAllAcceptedCredentials(s.cfg.WebAuthn.RPID, u)), nil
 }
 
 // newMethodKinds are the kinds of unlock method the Create overlay offers.

@@ -7,7 +7,7 @@
   <p class="muted">{{T "passkeys.off"}}</p>
 </section>
 {{else}}
-<section class="card" aria-labelledby="pk-list-h">
+<section class="card" aria-labelledby="pk-list-h"{{with .Data.Signal}} data-passkey-signal="{{.}}"{{end}}>
   <h2 id="pk-list-h">{{T "passkeys.list.heading"}}</h2>
   {{if .Data.Passkeys}}
   <table class="methods">

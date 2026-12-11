@@ -8,6 +8,16 @@
   register one per device on the page Passkeys; each registration needs
   the server password. Any registered passkey signs in, each can be
   removed on its own, and the password stays as a fallback.
+- Passkeys appear in the login field's autofill list next to saved
+  passwords, where the browser supports it; the button "Sign in with a
+  passkey" keeps working everywhere.
+- Right after a login with the password, a password manager that supports
+  it (WebAuthn conditional create) adds a passkey for the server login on
+  its own, named "Added at sign-in" and the date.
+- Removed passkeys disappear from the password manager too (WebAuthn
+  Signal API), for the server login and for databases.
+- New security keys and passkeys may use post-quantum ML-DSA signatures
+  where the authenticator offers them.
 
 **Databases**
 

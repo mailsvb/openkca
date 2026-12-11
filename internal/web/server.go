@@ -195,6 +195,8 @@ func (s *Server) routes() {
 	m.HandleFunc("POST /passkeys/register/begin", s.requireServer(s.passkeyRegisterBegin))
 	m.HandleFunc("POST /passkeys/register/finish", s.requireServer(s.passkeyRegisterFinish))
 	m.HandleFunc("POST /passkeys/register/abort", s.requireServer(s.passkeyRegisterAbort))
+	m.HandleFunc("POST /passkeys/upgrade/begin", s.requireServer(s.passkeyUpgradeBegin))
+	m.HandleFunc("POST /passkeys/upgrade/finish", s.requireServer(s.passkeyUpgradeFinish))
 	m.HandleFunc("POST /passkeys/{id}/delete", s.requireServer(s.passkeyDelete))
 	m.HandleFunc("GET /{$}", s.requireServer(s.databases))
 	m.HandleFunc("POST /stats/refresh", s.requireServer(s.statsRefresh))
@@ -599,12 +601,15 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		s.render(w, r, status, "login", p)
 		return
 	}
-	s.startServerSession(w, r, "password", "")
+	ss := s.startServerSession(w, r, "password", "")
+	// The password was just typed: the browser's password manager may now
+	// add a passkey without asking for it again (an automatic upgrade).
+	ss.OfferUpgrade(upgradeWindow)
 	http.Redirect(w, r, "/", http.StatusSeeOther)
 }
 
 // startServerSession logs the browser in after a password or passkey.
-func (s *Server) startServerSession(w http.ResponseWriter, r *http.Request, method, label string) {
+func (s *Server) startServerSession(w http.ResponseWriter, r *http.Request, method, label string) *auth.ServerSession {
 	// A fresh ID on every login (session fixation).
 	if c, err := r.Cookie(authCookie); err == nil {
 		s.auth.End(c.Value)
@@ -616,6 +621,7 @@ func (s *Server) startServerSession(w http.ResponseWriter, r *http.Request, meth
 		attrs = append(attrs, "passkey", label)
 	}
 	s.log.Info("server login", attrs...)
+	return ss
 }
 
 func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
@@ -832,3 +838,8 @@ func (s *Server) fail(w http.ResponseWriter, r *http.Request, err error) {
 	s.log.Error("request failed", "path", r.URL.Path, "err", err)
 	s.render(w, r, http.StatusInternalServerError, "error", &page{Title: "error.title", Error: "error.internal"})
 }
+
+// upgradeWindow is how long after a login with the server password the
+// browser may add a passkey without typing it again (a variable for
+// tests).
+var upgradeWindow = 2 * time.Minute
