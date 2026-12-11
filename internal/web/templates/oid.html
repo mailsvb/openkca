@@ -1,5 +1,5 @@
 {{template "head" .}}
-<h1>{{T "oid.heading"}}</h1>
+<h1 class="sr-only">{{T "oid.heading"}}</h1>
 <div class="toolbar listbar">
   <form id="oidfilters" class="filters" method="get" action="{{.Data.Base}}oid" hx-get="{{.Data.Base}}oid" hx-target="#rows" hx-push-url="true" hx-trigger="input changed delay:250ms from:input[type=search], change, submit">
     <label class="sr-only" for="q">{{T "oid.query"}}</label>

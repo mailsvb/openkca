@@ -51,6 +51,11 @@ var curveOIDs = map[string]string{
 	"1.3.36.3.3.2.8.1.1.7":  "brainpoolP256r1",
 	"1.3.36.3.3.2.8.1.1.11": "brainpoolP384r1",
 	"1.3.36.3.3.2.8.1.1.13": "brainpoolP512r1",
+	"1.2.840.10045.3.1.1":   "prime192v1 (P-192)",
+	"1.3.132.0.33":          "secp224r1 (P-224)",
+	"1.3.36.3.3.2.8.1.1.5":  "brainpoolP224r1",
+	"1.3.36.3.3.2.8.1.1.9":  "brainpoolP320r1",
+	"1.2.156.10197.1.301":   "SM2",
 }
 
 // pssText describes RSA-PSS parameters.

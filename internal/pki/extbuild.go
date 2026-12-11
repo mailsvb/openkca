@@ -561,11 +561,7 @@ func BuildExtensions(spec ExtSpec, ctx ExtContext) ([]pkix.Extension, error) {
 	seen := map[string]bool{}
 	for _, e := range out {
 		if seen[e.Id.String()] {
-			name := extNames[e.Id.String()]
-			if name == "" {
-				name = e.Id.String()
-			}
-			return nil, fmt.Errorf("the extension %s is defined twice", name)
+			return nil, fmt.Errorf("the extension %s is defined twice", ExtName(e.Id.String()))
 		}
 		seen[e.Id.String()] = true
 	}

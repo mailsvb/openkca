@@ -32,6 +32,15 @@ var attrNames = map[string][2]string{
 	"0.9.2342.19200300.100.1.1":  {"UID", "userId"},
 	"1.3.6.1.4.1.311.60.2.1.3":   {"jurisdictionC", "jurisdictionCountryName"},
 	"2.5.4.97":                   {"organizationIdentifier", "organizationIdentifier"},
+	"2.5.4.41":                   {"name", "name"},
+	"2.5.4.18":                   {"postOfficeBox", "postOfficeBox"},
+	"2.5.4.20":                   {"telephoneNumber", "telephoneNumber"},
+	"2.5.4.72":                   {"role", "role"},
+	"1.3.6.1.4.1.311.60.2.1.1":   {"jurisdictionL", "jurisdictionLocalityName"},
+	"1.3.6.1.4.1.311.60.2.1.2":   {"jurisdictionST", "jurisdictionStateOrProvinceName"},
+	"1.2.840.113549.1.9.2":       {"unstructuredName", "unstructuredName"},
+	"1.2.840.113549.1.9.8":       {"unstructuredAddress", "unstructuredAddress"},
+	"0.9.2342.19200300.100.1.3":  {"mail", "rfc822Mailbox"},
 }
 
 // NameEntry is one attribute of a distinguished name, in encoded order.

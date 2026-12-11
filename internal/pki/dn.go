@@ -78,6 +78,8 @@ var fixedTypes = map[string]int{
 	"2.5.4.46":                   asn1.TagPrintableString, // dnQualifier
 	"1.2.840.113549.1.9.1":       asn1.TagIA5String,       // emailAddress
 	"0.9.2342.19200300.100.1.25": asn1.TagIA5String,       // DC
+	"0.9.2342.19200300.100.1.3":  asn1.TagIA5String,       // mail (RFC 4524)
+	"2.5.4.20":                   asn1.TagPrintableString, // telephoneNumber (X.520)
 }
 
 // BuildName encodes a distinguished name in the given order. stringOpt is

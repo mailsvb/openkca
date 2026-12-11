@@ -239,16 +239,19 @@ func scryptKey(params, password []byte, keyLen int) ([]byte, error) {
 	return scrypt.Key(password, sp.Salt, n, r, p, keyLen)
 }
 
+// cipherNames are the ciphers OpenKCA names but cannot decrypt with; the
+// OID registry lists them too.
+var cipherNames = map[string]string{
+	"1.2.392.200011.61.1.1.1.2": "Camellia-128-CBC", "1.2.392.200011.61.1.1.1.3": "Camellia-192-CBC",
+	"1.2.392.200011.61.1.1.1.4": "Camellia-256-CBC", "1.2.410.200046.1.1.2": "ARIA-128-CBC",
+	"1.2.410.200046.1.1.7": "ARIA-192-CBC", "1.2.410.200046.1.1.12": "ARIA-256-CBC",
+	"1.2.156.10197.1.104.2": "SM4-CBC", "1.2.840.113549.3.2": "RC2-CBC",
+	"1.2.840.113549.3.4": "RC4", "1.3.6.1.4.1.3029.1.2": "Blowfish-CBC",
+}
+
 // CipherName names a cipher OID in an error message.
 func CipherName(alg asn1.ObjectIdentifier) string {
-	names := map[string]string{
-		"1.2.392.200011.61.1.1.1.2": "Camellia-128-CBC", "1.2.392.200011.61.1.1.1.3": "Camellia-192-CBC",
-		"1.2.392.200011.61.1.1.1.4": "Camellia-256-CBC", "1.2.410.200046.1.1.2": "ARIA-128-CBC",
-		"1.2.410.200046.1.1.7": "ARIA-192-CBC", "1.2.410.200046.1.1.12": "ARIA-256-CBC",
-		"1.2.156.10197.1.104.2": "SM4-CBC", "1.2.840.113549.3.2": "RC2-CBC",
-		"1.2.840.113549.3.4": "RC4", "1.3.6.1.4.1.3029.1.2": "Blowfish-CBC",
-	}
-	if n, ok := names[alg.String()]; ok {
+	if n, ok := cipherNames[alg.String()]; ok {
 		return n
 	}
 	return alg.String()

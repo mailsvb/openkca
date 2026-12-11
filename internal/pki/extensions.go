@@ -70,10 +70,7 @@ func DecodeExtensions(exts []pkix.Extension) []Extension {
 	out := make([]Extension, 0, len(exts))
 	for _, e := range exts {
 		oid := e.Id.String()
-		name, ok := extNames[oid]
-		if !ok {
-			name = oid
-		}
+		name := ExtName(oid)
 		lines, err := decodeExt(oid, e.Value)
 		if err != nil || lines == nil {
 			lines = []string{hexDump(e.Value)}
@@ -81,6 +78,23 @@ func DecodeExtensions(exts []pkix.Extension) []Extension {
 		out = append(out, Extension{OID: oid, Name: name, Critical: e.Critical, Lines: lines})
 	}
 	return out
+}
+
+// ExtName names an extension OID: OpenKCA's own name, else the registry's,
+// else the OID.
+func ExtName(oid string) string {
+	if n, ok := extNames[oid]; ok {
+		return n
+	}
+	return OIDDisplayName(oid)
+}
+
+// ekuName names an extended key usage the same way.
+func ekuName(oid string) string {
+	if n, ok := ekuNames[oid]; ok {
+		return n
+	}
+	return OIDDisplayName(oid)
 }
 
 func hexDump(b []byte) string {
@@ -139,11 +153,7 @@ func decodeExt(oid string, v []byte) ([]string, error) {
 		}
 		var l []string
 		for _, o := range oids {
-			if n, ok := ekuNames[o.String()]; ok {
-				l = append(l, n)
-			} else {
-				l = append(l, o.String())
-			}
+			l = append(l, ekuName(o.String()))
 		}
 		return l, nil
 	case "2.5.29.17", "2.5.29.18":

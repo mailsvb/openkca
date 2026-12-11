@@ -85,6 +85,14 @@ func TestToolsInsideDatabase(t *testing.T) {
 	if !strings.Contains(b, "subjectAltName") || !strings.Contains(b, "serverAuth") || !strings.Contains(b, `id="tbl-oid"`) {
 		t.Fatal("the OID resolver does not list all OIDs")
 	}
+	// Like the other tools, the title is only in the top bar.
+	if !strings.Contains(b, `<h1 class="sr-only">OID resolver</h1>`) {
+		t.Fatal("the OID resolver shows its title twice")
+	}
+	r, _ = c.Get(ts.URL + "/oid?kind=policy")
+	if b := body(t, r); !strings.Contains(b, "2.23.140.1.2.1") || strings.Contains(b, "subjectAltName") {
+		t.Fatal("the policy filter of the OID resolver")
+	}
 	r, _ = c.Get(ts.URL + "/oid?kind=curve")
 	if b := body(t, r); strings.Contains(b, "subjectAltName") || !strings.Contains(b, "prime256v1") {
 		t.Fatal("the kind filter of the OID resolver")
