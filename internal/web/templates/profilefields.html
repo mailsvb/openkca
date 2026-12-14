@@ -1,18 +1,19 @@
 {{define "profilefields"}}{{/* validity, extensions and expert fields of the editor; also the certificate properties of a connector, whose validity and extensions are hidden (still sent) without expert mode (HideProfile) */}}
 {{$f := .Data.F}}{{$e := $f.Ext}}{{$sum := .Data.Sum}}{{$folds := .Data.Folds}}
 {{if ne $f.Kind "request"}}
+{{/* app.js: the midnight switch sets the times of [data-midnight]; "no well-defined expiration" disables [data-expiry], which are still sent */}}
 <details class="card fold" data-fold="validity"{{if index $folds "validity"}} open{{end}}{{if .Data.HideProfile}} hidden{{end}}>
   <summary><h2 class="inline-h">{{T "editor.validity"}}{{template "infobtn" "validity"}}</h2> <span class="foldsum" data-sum="validity">{{$sum.Validity}}</span></summary>
   <input type="hidden" name="fold.validity" value="{{if index $folds "validity"}}1{{else}}0{{end}}">
   <div class="grid-form">
     {{if eq $f.Kind "cert"}}
     <label for="notbefore">{{T "cert.notbefore"}}</label>
-    <input type="datetime-local" id="notbefore" name="notbefore" value="{{$f.NotBefore}}">
+    <input type="datetime-local" id="notbefore" name="notbefore" value="{{$f.NotBefore}}" data-midnight="start">
     {{end}}
     <label for="validn">{{T "editor.period"}}</label>
     <div class="inline-fields">
-      <input type="number" id="validn" name="validn" value="{{$f.ValidN}}" min="1" max="100000">
-      <select name="validunit" aria-label="{{T "editor.unit"}}">
+      <input type="number" id="validn" name="validn" value="{{$f.ValidN}}" min="1" max="100000" data-expiry>
+      <select name="validunit" aria-label="{{T "editor.unit"}}" data-expiry>
         <option value="d"{{if eq $f.ValidUnit "d"}} selected{{end}}>{{T "unit.days"}}</option>
         <option value="m"{{if eq $f.ValidUnit "m"}} selected{{end}}>{{T "unit.months"}}</option>
         <option value="y"{{if eq $f.ValidUnit "y"}} selected{{end}}>{{T "unit.years"}}</option>
@@ -20,12 +21,12 @@
     </div>
     {{if eq $f.Kind "cert"}}
     <label for="notafter">{{T "editor.notafter"}}</label>
-    <input type="datetime-local" id="notafter" name="notafter" value="{{$f.NotAfter}}">
+    <input type="datetime-local" id="notafter" name="notafter" value="{{$f.NotAfter}}" step="1" data-midnight="end" data-expiry>
     {{end}}
     <span></span>
     <div class="checks">
-      <label class="toggle"><input type="checkbox" name="midnight" value="1"{{if $f.Midnight}} checked{{end}}><span class="toggle-track" aria-hidden="true"></span><span>{{T "editor.midnight"}}</span></label>
-      <label class="toggle"><input type="checkbox" name="noexpiry" value="1"{{if $f.NoExpiry}} checked{{end}}><span class="toggle-track" aria-hidden="true"></span><span>{{T "cert.noexpiry"}}</span></label>
+      <label class="toggle"><input type="checkbox" name="midnight" value="1" data-midnight-switch{{if $f.Midnight}} checked{{end}}><span class="toggle-track" aria-hidden="true"></span><span>{{T "editor.midnight"}}</span></label>
+      <label class="toggle"><input type="checkbox" name="noexpiry" value="1" data-noexpiry-switch{{if $f.NoExpiry}} checked{{end}}><span class="toggle-track" aria-hidden="true"></span><span>{{T "cert.noexpiry"}}</span></label>
     </div>
   </div>
 </details>

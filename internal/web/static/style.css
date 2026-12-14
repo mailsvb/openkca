@@ -1219,6 +1219,7 @@ details.card.fold > summary h2 { margin: 0; min-width: 160px; }
 .editor :is(input, select):disabled { opacity: .5; cursor: not-allowed; }
 .editor label:has(> input:disabled) { opacity: .5; cursor: not-allowed; }
 .editor label:has(> input:disabled) > input { opacity: 1; }
+.editor .grid-form > label:is(:has(+ :disabled), :has(+ .inline-fields > :disabled)) { opacity: .5; }
 
 /* connector subject rules: the greyed-out next rule, with a + in front */
 table.rules :is(th, td).col-add { width: 1%; padding-right: 0; }

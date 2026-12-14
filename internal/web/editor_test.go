@@ -99,3 +99,40 @@ func TestEditorSANAndFolds(t *testing.T) {
 		t.Error("a fresh form is not folded or lacks the section help")
 	}
 }
+
+// TestEditorValiditySwitches draws the dates with the times midnight
+// issues with, and keeps the period when a form leaves it out (no
+// well-defined expiration disables those fields).
+func TestEditorValiditySwitches(t *testing.T) {
+	ts, _ := newTestServer(t)
+	c := client(t, ts)
+	csrf := login(t, ts, c)
+	post := func(path string, v url.Values) *http.Response {
+		t.Helper()
+		v.Set("csrf", csrf)
+		r, err := c.PostForm(ts.URL+path, v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	post("/", url.Values{"name": {"ed"}, "password": {"password1"}, "password2": {"password1"}})
+	post("/db/ed/login", url.Values{"password": {"password1"}})
+
+	ed := body(t, post("/db/ed/new/cert", url.Values{"action": {"expert-on"}, "midnight": {"1"},
+		"notbefore": {"2026-06-01T12:34"}, "notafter": {"2026-07-01T08:00"}, "validn": {"30"}, "validunit": {"d"}}))
+	for _, want := range []string{`value="2026-06-01T00:00"`, `value="2026-07-01T23:59:59"`, `data-midnight-switch checked`} {
+		if !strings.Contains(ed, want) {
+			t.Errorf("midnight: page lacks %s", want)
+		}
+	}
+	ed = body(t, post("/db/ed/new/cert", url.Values{"action": {"expert-on"},
+		"notbefore": {"2026-06-01T12:34"}, "validn": {"30"}, "validunit": {"d"}}))
+	if !strings.Contains(ed, `value="2026-06-01T12:34"`) {
+		t.Error("without midnight the time changed")
+	}
+	ed = body(t, post("/db/ed/new/template", url.Values{"action": {"expert-on"}, "noexpiry": {"1"}}))
+	if !strings.Contains(ed, `name="validn" value="365"`) || !strings.Contains(ed, `<option value="d" selected>`) {
+		t.Error("a form without the period did not keep the default period")
+	}
+}

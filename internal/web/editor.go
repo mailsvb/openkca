@@ -256,8 +256,13 @@ func parseEditor(r *http.Request, kind string, snap *db.Snapshot) *editorForm {
 	f.ReqSubject, f.CopyReqExt = on("reqsubject"), on("copyreqext")
 	f.Hash = g("hash")
 	f.NotBefore, f.NotAfter = g("notbefore"), g("notafter")
-	f.ValidN, _ = strconv.Atoi(g("validn"))
-	f.ValidUnit = g("validunit")
+	// Absent (a form sent without the period): keep the default period.
+	if _, ok := r.PostForm["validn"]; ok {
+		f.ValidN, _ = strconv.Atoi(g("validn"))
+	}
+	if _, ok := r.PostForm["validunit"]; ok {
+		f.ValidUnit = g("validunit")
+	}
 	f.Midnight, f.NoExpiry = on("midnight"), on("noexpiry")
 	f.Source, _ = strconv.Atoi(g("source"))
 	e := &f.Ext
@@ -324,6 +329,21 @@ func (f *editorForm) templateData() store.TemplateData {
 	}
 	return store.TemplateData{ID: f.ID, Name: f.Name, Comment: f.Comment, Subject: f.subject(), Ext: f.Ext,
 		Validity: tmpl.Validity{N: f.ValidN, Unit: unit, Midnight: f.Midnight, NoExpiry: f.NoExpiry}}
+}
+
+// snapMidnight shows the times that midnight issues with: not before at
+// 00:00 and an explicit not after at 23:59:59 of their days (UTC, as the
+// fields). app.js does the same as the switch is turned.
+func (f *editorForm) snapMidnight() {
+	if !f.Midnight || f.Kind != "cert" {
+		return
+	}
+	if t, err := parseLocal(f.NotBefore); err == nil {
+		f.NotBefore = t.Format("2006-01-02") + "T00:00"
+	}
+	if t, err := parseLocal(f.NotAfter); err == nil {
+		f.NotAfter = t.Format("2006-01-02") + "T23:59:59"
+	}
 }
 
 func parseLocal(s string) (time.Time, error) {
@@ -609,6 +629,7 @@ func (s *Server) templateEditPage(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) renderEditor(w http.ResponseWriter, r *http.Request, status int, f *editorForm, snap *db.Snapshot, errKey string, errArgs ...any) {
+	f.snapMidnight()
 	title := "editor.title." + f.Kind
 	tab := "certs"
 	switch f.Kind {

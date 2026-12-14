@@ -1347,6 +1347,65 @@
   document.addEventListener("change", changed);
 })();
 
+// Validity (profilefields.html): the midnight switch shows the times it
+// issues with at once, not before at 00:00 and an explicit not after at
+// 23:59:59 (editor.go snapMidnight, as the page is drawn). Turned off, a
+// field it changed gets its earlier time back. "No well-defined
+// expiration" disables the period and the explicit end ([data-expiry]);
+// they are still sent, so that a template keeps its period.
+(function () {
+  "use strict";
+  var TIMES = { start: "00:00", end: "23:59:59" };
+  function datePart(v) { return /^\d{4}-\d{2}-\d{2}/.test(v) ? v.slice(0, 10) : ""; }
+  function timePart(v) { return v.length > 11 ? v.slice(11) : ""; }
+  function snap(el) {
+    var d = datePart(el.value), t = TIMES[el.getAttribute("data-midnight")];
+    if (d && t && el.value !== d + "T" + t) { el.value = d + "T" + t; }
+  }
+  function midnight(sw) {
+    var form = sw.form;
+    if (!form) { return; }
+    form.querySelectorAll("[data-midnight]").forEach(function (el) {
+      var t = TIMES[el.getAttribute("data-midnight")];
+      if (!datePart(el.value)) { return; }
+      if (sw.checked) {
+        if (timePart(el.value) !== t) { el.setAttribute("data-time-before", timePart(el.value)); }
+        snap(el);
+      } else if (el.hasAttribute("data-time-before")) {
+        if (timePart(el.value) === t) { el.value = datePart(el.value) + "T" + el.getAttribute("data-time-before"); }
+        el.removeAttribute("data-time-before");
+      }
+    });
+  }
+  function expiry(sw) {
+    if (!sw.form) { return; }
+    sw.form.querySelectorAll("[data-expiry]").forEach(function (el) { el.disabled = sw.checked; });
+  }
+  function init(root) {
+    root.querySelectorAll("[data-noexpiry-switch]").forEach(expiry);
+  }
+  document.addEventListener("change", function (ev) {
+    var el = ev.target;
+    if (!el.matches) { return; }
+    if (el.matches("[data-midnight-switch]")) {
+      midnight(el);
+    } else if (el.matches("[data-noexpiry-switch]")) {
+      expiry(el);
+    } else if (el.matches("[data-midnight]") && el.form) {
+      var sw = el.form.querySelector("[data-midnight-switch]");
+      if (sw && sw.checked) { snap(el); }
+    }
+  });
+  // Disabled fields are left out of a form's data: put them back.
+  document.addEventListener("formdata", function (ev) {
+    ev.target.querySelectorAll("[data-expiry]:disabled").forEach(function (el) {
+      if (el.name && !ev.formData.has(el.name)) { ev.formData.append(el.name, el.value); }
+    });
+  }, true);
+  document.addEventListener("DOMContentLoaded", function () { init(document); });
+  document.addEventListener("htmx:afterSwap", function (ev) { init(ev.target); });
+})();
+
 // Notifications: popups in the bottom right corner, coloured by state
 // (running and warning yellow, success green, error red). The server
 // renders the page's notice and error into section[data-toasts]; this
