@@ -11,10 +11,12 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -195,9 +197,10 @@ type Store struct {
 	importMu sync.Mutex
 	imports  map[string]*Conversion // by source path
 
-	// conf holds the databases of the configuration file by name. It is
-	// set once by Configure, before the store is used, and only read
-	// afterwards.
+	// conf holds the databases of the configuration file by name. Configure
+	// sets it before the store is used; SetBackground changes it as the
+	// web UI changes the file.
+	confMu    sync.RWMutex
 	conf      map[string]Configured
 	confNames []string // in the order of the configuration
 
@@ -252,16 +255,23 @@ func (s *Store) Configure(ctx context.Context, dbs []Configured) ([]string, erro
 		conf[name] = c
 		names = append(names, name)
 	}
+	s.confMu.Lock()
 	prev, prevNames := s.conf, s.confNames
 	s.conf, s.confNames = conf, names
+	s.confMu.Unlock()
+	restore := func() {
+		s.confMu.Lock()
+		s.conf, s.confNames = prev, prevNames
+		s.confMu.Unlock()
+	}
 	for _, name := range names {
 		info, err := s.Lookup(ctx, name)
 		if err != nil {
-			s.conf, s.confNames = prev, prevNames
+			restore()
 			return nil, fmt.Errorf("%s: %w", conf[name].Label, err)
 		}
 		if info.Status != Supported {
-			s.conf, s.confNames = prev, prevNames
+			restore()
 			msg := string(info.Status)
 			if info.Detail != "" {
 				msg += ": " + info.Detail
@@ -275,6 +285,8 @@ func (s *Store) Configure(ctx context.Context, dbs []Configured) ([]string, erro
 // isConfigured reports whether a configured database has this name (in
 // any case), which makes the name taken for new databases.
 func (s *Store) isConfigured(name string) bool {
+	s.confMu.RLock()
+	defer s.confMu.RUnlock()
 	for n := range s.conf {
 		if strings.EqualFold(n, name) {
 			return true
@@ -285,8 +297,41 @@ func (s *Store) isConfigured(name string) bool {
 
 // ConfiguredDB returns a configured database by name.
 func (s *Store) ConfiguredDB(name string) (Configured, bool) {
+	s.confMu.RLock()
+	defer s.confMu.RUnlock()
 	c, ok := s.conf[name]
 	return c, ok
+}
+
+// SetBackground records whether OpenKCA keeps the database open in the
+// background, after the configuration file was changed to match. A
+// database not configured yet is added at the end, under label, with its
+// file in the data folder.
+func (s *Store) SetBackground(name, label string, on bool) {
+	s.confMu.Lock()
+	defer s.confMu.Unlock()
+	c, ok := s.conf[name]
+	if !ok {
+		c = Configured{Label: label, Path: filepath.Join(s.Dir, name+ExtOKCA)}
+		if c.Label == "" {
+			c.Label = name
+		}
+		s.confNames = append(slices.Clone(s.confNames), name)
+	}
+	c.Background = on
+	conf := maps.Clone(s.conf)
+	if conf == nil {
+		conf = map[string]Configured{}
+	}
+	conf[name] = c
+	s.conf = conf
+}
+
+// confNamesList returns the configured database names in order.
+func (s *Store) confNamesList() []string {
+	s.confMu.RLock()
+	defer s.confMu.RUnlock()
+	return s.confNames
 }
 
 // New returns a Store for dir, creating dir if needed.
@@ -319,7 +364,7 @@ func IsXCAName(name string) bool {
 
 // path returns the file of a database name, "" for an invalid name.
 func (s *Store) path(name string) string {
-	if c, ok := s.conf[name]; ok {
+	if c, ok := s.ConfiguredDB(name); ok {
 		return c.Path
 	}
 	switch {
@@ -341,10 +386,11 @@ func (s *Store) Scan(ctx context.Context) ([]Info, error) {
 		return nil, err
 	}
 	var out, conf []Info
-	for _, name := range s.confNames {
+	for _, name := range s.confNamesList() {
 		info, err := s.Lookup(ctx, name)
 		if err != nil {
-			slog.Warn("configured database not found", "db", name, "path", s.conf[name].Path, "err", err)
+			c, _ := s.ConfiguredDB(name)
+			slog.Warn("configured database not found", "db", name, "path", c.Path, "err", err)
 			continue
 		}
 		conf = append(conf, info)
@@ -361,7 +407,7 @@ func (s *Store) Scan(ctx context.Context) ([]Info, error) {
 		if !e.Type().IsRegular() {
 			continue
 		}
-		if _, ok := s.conf[name]; ok {
+		if _, ok := s.ConfiguredDB(name); ok {
 			continue // listed above
 		}
 		if info, err := s.Lookup(ctx, name); err == nil {
@@ -392,7 +438,7 @@ func (s *Store) Lookup(ctx context.Context, name string) (Info, error) {
 	}
 	info := Info{Name: name, Path: path, Size: fi.Size(), ModTime: fi.ModTime(), Status: st, XCA: xca,
 		Schema: v.Schema, Detail: detail, Label: name, Methods: v.Methods}
-	if c, ok := s.conf[name]; ok {
+	if c, ok := s.ConfiguredDB(name); ok {
 		info.Label, info.Configured, info.Background = c.Label, true, c.Background
 	}
 	return info, nil

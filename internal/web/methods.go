@@ -20,6 +20,9 @@ type methodRow struct {
 	Configured bool // the configuration file opens the database with it
 	Current    bool // this session was opened with it
 	Orphan     bool // a server passkey that was removed from the server login
+	// Unused is a background method the configuration file no longer
+	// opens the database with.
+	Unused bool
 }
 
 func (s *Server) methodsData(r *http.Request) (map[string]any, error) {
@@ -43,6 +46,7 @@ func (s *Server) methodsData(r *http.Request) (map[string]any, error) {
 			if m.ServerPasskey() {
 				row.Orphan = !s.serverPasskeyExists(m.CredentialID)
 			}
+			row.Unused = m.Type == vault.SlotBackground && !row.Configured
 			switch m.Type {
 			case vault.SlotBackupCode:
 				backup = &row
@@ -56,6 +60,14 @@ func (s *Server) methodsData(r *http.Request) (map[string]any, error) {
 	}
 	q := r.URL.Query()
 	cards, off := s.newMethodCards(r, passwords, keys, backup != nil, s.serverPasskeysFree(ms))
+	if k := s.backgroundOff(ds.DBName); k != "" {
+		off["background"] = s.printer(r).T(k)
+		for i := range cards {
+			if cards[i].ID == "background" {
+				cards[i].Off = off["background"]
+			}
+		}
+	}
 	signal, err := s.methodsSignal(r, ds.Handle, ms)
 	if err != nil {
 		return nil, err
@@ -66,7 +78,7 @@ func (s *Server) methodsData(r *http.Request) (map[string]any, error) {
 		"WebAuthn": s.webauthn != nil, "MinLen": store.MinPasswordLen,
 		"Dialog": q.Get("dialog"), "DialogError": methodErrorKey(q.Get("error")),
 		"NewCards": cards, "NewOff": off, "NewKinds": newMethodKinds, "NewStep": newMethodStep(q.Get("dialog")),
-		"Signal": signal,
+		"Signal": signal, "Background": cfg != "", "ConfigFile": s.cfg.ConfigFile,
 	}, nil
 }
 
@@ -114,7 +126,7 @@ func (s *Server) serverPasskeysFree(ms []db.UnlockMethod) int {
 }
 
 // newMethodKinds are the kinds of unlock method the Create overlay offers.
-var newMethodKinds = []string{"password", "passkey", "security-key", "server-passkey", "backup-code"}
+var newMethodKinds = []string{"password", "passkey", "security-key", "server-passkey", "backup-code", "background"}
 
 // newMethodStep is the step of the Create overlay that ?dialog= opens:
 // "choose" for newmethod, the kind for newmethod-<kind>, else "" (closed).
@@ -164,7 +176,7 @@ func (s *Server) newMethodCards(r *http.Request, passwords, keys int, backup boo
 }
 
 var methodNotices = map[string]bool{"added": true, "removed": true, "renamed": true, "password": true,
-	"rekeyed": true, "codeused": true}
+	"rekeyed": true, "codeused": true, "background_on": true, "background_off": true, "background_off_password": true}
 
 func (s *Server) methodsPage(w http.ResponseWriter, r *http.Request) {
 	p := &page{Title: "methods.title", Tab: "methods"}
@@ -212,7 +224,8 @@ func (s *Server) newMethodPage(w http.ResponseWriter, r *http.Request) {
 // methodErrors are the unlock method errors a page may show.
 var methodErrors = map[string]bool{"confirm": true, "confirm_password": true, "mismatch": true, "short": true,
 	"label": true, "toomany": true, "last": true, "configured": true, "notpassword": true,
-	"background": true, "rekey_password": true, "ratelimit": true}
+	"background": true, "rekey_password": true, "ratelimit": true,
+	"background_on": true, "background_off": true, "background_unavailable": true, "config": true}
 
 func methodErrorKey(e string) string {
 	if methodErrors[e] {

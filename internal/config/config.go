@@ -32,9 +32,12 @@
 // The data folder is always data/ next to the configuration file.
 //
 // A database with a password is opened when OpenKCA starts and stays open
-// with its keys unlocked, so that OpenKCA can do CA work on its own. Users
-// still log into it with the database password in the web UI. A database
-// without a password is only listed under its name.
+// with its keys unlocked, so that OpenKCA can do CA work on its own. The
+// password is either a background secret, which the web UI's Background
+// unlock method generates and writes (SetDatabasePassword), or one of the
+// database's passwords typed in by hand. Users still log into it with one
+// of its unlock methods in the web UI. A database without a password is
+// only listed under its name.
 package config
 
 import (

@@ -28,7 +28,7 @@ const (
 // message.
 var (
 	ErrLastPassword     = errors.New("the last password of a database cannot be removed")
-	ErrConfiguredMethod = errors.New("the configuration file opens the database with this password")
+	ErrConfiguredMethod = errors.New("the configuration file opens the database with this unlock method")
 	ErrTooManyMethods   = errors.New("this database has the most unlock methods of this type it can have")
 	ErrBadLabel         = fmt.Errorf("a name needs 1 to %d characters", MaxLabelLength)
 	ErrNotPassword      = errors.New("only a password can be changed")
@@ -207,8 +207,9 @@ func (h *Handle) ServerPasskeyMethod(ctx context.Context, credID []byte) (*db.Un
 	return m, true
 }
 
-// SetConfiguredMethod records the password slot the configuration file's
-// password opens; it cannot be changed or removed while OpenKCA runs.
+// SetConfiguredMethod records the slot the configuration file's password
+// or background secret opens; it cannot be changed or removed while the
+// database is kept open in the background. "" clears it.
 func (h *Handle) SetConfiguredMethod(id string) {
 	h.mu.Lock()
 	h.configured = id
@@ -363,6 +364,87 @@ func (h *Handle) GenerateBackupCode(ctx context.Context, kr *vault.Keyring) (str
 		h.renewBackups(ctx, "backup code replaced")
 	}
 	return display, nil
+}
+
+// BackgroundLabel names a new background unlock method.
+const BackgroundLabel = "Background"
+
+// AddBackground creates the database's background unlock method, replacing
+// a background method the configuration file no longer opens it with. It
+// returns the secret in the form for the configuration file; only its wrap
+// is stored. A database kept open in the background already is refused
+// with ErrBackground. Replacing a method deletes the backups, which still
+// open with the old one.
+func (h *Handle) AddBackground(ctx context.Context, kr *vault.Keyring) (string, *db.UnlockMethod, error) {
+	if h.ConfiguredMethod() != "" {
+		return "", nil, ErrBackground
+	}
+	ms, err := h.DB.UnlockMethodsOfType(ctx, vault.SlotBackground)
+	if err != nil {
+		return "", nil, err
+	}
+	m := db.UnlockMethod{Type: vault.SlotBackground, Label: BackgroundLabel}
+	if m.UUID, err = db.NewUUID(); err != nil {
+		return "", nil, err
+	}
+	secret, text := vault.NewBackgroundSecret(m.UUID)
+	defer clear(secret)
+	if m.KDF, m.Wrapped, err = kr.WrapSlot(m.UUID, m.Type, secret, vault.Params{}); err != nil {
+		return "", nil, err
+	}
+	err = h.DB.Write(ctx, func(tx *db.Tx) error {
+		for _, old := range ms {
+			if err := tx.DeleteUnlockMethod(ctx, old.UUID); err != nil {
+				return err
+			}
+		}
+		if err := tx.InsertUnlockMethod(ctx, &m); err != nil {
+			return err
+		}
+		return tx.Audit(ctx, "method.add", 0, methodText(&m))
+	})
+	if err != nil {
+		return "", nil, err
+	}
+	h.methodsChanged(ctx)
+	if len(ms) > 0 {
+		h.renewBackups(ctx, "background method replaced")
+	}
+	return text, &m, nil
+}
+
+// UnlockConfigured opens the DEK with the secret of the configuration file:
+// a background secret (vault.IsBackgroundSecret) opens its background slot,
+// anything else is tried as a password. It returns the method that opened
+// it, recording its use. A wrong secret returns pki.ErrWrongPassword.
+func (h *Handle) UnlockConfigured(ctx context.Context, secret []byte) (*vault.Keyring, *db.UnlockMethod, error) {
+	if !vault.IsBackgroundSecret(string(secret)) {
+		return h.UnlockPassword(ctx, secret)
+	}
+	id, key, err := vault.ParseBackgroundSecret(string(secret))
+	if err != nil {
+		return nil, nil, pki.ErrWrongPassword
+	}
+	defer clear(key)
+	m, err := h.DB.UnlockMethod(ctx, id)
+	if errors.Is(err, db.ErrNoMethod) {
+		return nil, nil, pki.ErrWrongPassword
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	if m.Type != vault.SlotBackground {
+		return nil, nil, pki.ErrWrongPassword
+	}
+	kr, err := vault.UnwrapSlot(m.UUID, m.Type, m.KDF, m.Wrapped, key, cost(ctx, h.DB))
+	if err != nil {
+		if errors.Is(err, vault.ErrWrongPassword) {
+			return nil, nil, pki.ErrWrongPassword
+		}
+		return nil, nil, err
+	}
+	h.touch(ctx, m, m.SignCount)
+	return kr, m, nil
 }
 
 // RenameMethod sets a method's label.

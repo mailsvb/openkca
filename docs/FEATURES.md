@@ -42,12 +42,15 @@
   least 8 characters each), security keys such as a YubiKey, passkeys and
   passkeys of the server login (up to 16 together, through WebAuthn with
   the PRF extension, when `general.webauthn.rp_id` is set) or its one-time
-  backup code. Each
+  backup code, and the Background method (a generated secret in the
+  configuration file that keeps the database open in the background,
+  added and removed in the web UI without a restart). Each
   method wraps the same data key, so methods are added, renamed, changed
   and removed without touching a private key. Changes need a confirmation
   with an existing method in the last 5 minutes (logging in counts). The
   last password cannot be removed; the one the configuration file uses
-  cannot be changed or removed. Until a backup code exists, every database
+  cannot be changed or removed while the database is open in the
+  background (Stop background takes it out of the file). Until a backup code exists, every database
   page shows a notice. Removing or changing a method deletes the backups,
   which would still open with it. "Replace the data key" makes a new data
   key, re-seals every key and keeps only the password typed with it: the
@@ -308,7 +311,7 @@ those development versions are not supported; import the databases again
 from XCA. From schema 1 on, every schema change comes with a migration step
 (`internal/db`, `steps`) that upgrades older databases when they are
 opened. Schema 2 added connectors (EST); schema 3 the `server_passkey`
-unlock method. An older OpenKCA refuses a database migrated to a newer
+unlock method; schema 4 the `background` unlock method. An older OpenKCA refuses a database migrated to a newer
 schema; the backup taken before the migration still opens with it.
 
 An OpenKCA database is an SQLite file with its own schema (`internal/db`)

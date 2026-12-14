@@ -27,7 +27,8 @@
       <td class="col-name"><a href="?dialog=method-{{.UUID}}" data-open-dialog="dlg-method-{{.UUID}}" tabindex="-1">{{.Label}}</a>
         {{if .Configured}} <span class="badge badge-background" title="{{T "methods.badge.configured.help"}}">{{T "methods.badge.configured"}}</span>{{end}}
         {{if .Current}} <span class="badge">{{T "methods.badge.current"}}</span>{{end}}
-        {{if .Orphan}} <span class="badge badge-warn" title="{{T "methods.server.orphan"}}">{{T "methods.server.orphan.badge"}}</span>{{end}}</td>
+        {{if .Orphan}} <span class="badge badge-warn" title="{{T "methods.server.orphan"}}">{{T "methods.server.orphan.badge"}}</span>{{end}}
+        {{if .Unused}} <span class="badge badge-warn" title="{{T "methods.background.unused"}}">{{T "methods.background.unused.badge"}}</span>{{end}}</td>
       <td>{{date .Created}}</td>
       <td>{{if .LastUsed.IsZero}}<span class="muted">{{T "methods.never"}}</span>{{else}}{{time .LastUsed}}{{end}}</td>
     </tr>
@@ -48,7 +49,9 @@
         <button type="submit" class="secondary">{{T "methods.rename.submit"}}</button></span>
       </form>
       {{if .Configured}}
-      <p class="muted small">{{T "methods.configured.locked"}}</p>
+      <p class="muted small">{{if eq .Type "background"}}{{T "methods.background.configured"}}{{else}}{{T "methods.configured.locked"}}{{end}}</p>
+      {{else if .Unused}}
+      <p class="muted small">{{T "methods.background.unused"}}</p>
       {{else}}
       {{if eq .Type "password"}}
       <details class="dialog-section">
@@ -78,8 +81,15 @@
       {{end}}
       {{$last := and (eq .Type "password") (le $pws 1)}}
       <div class="dialog-actions dialog-actions-split">
-        {{if or .Configured $last}}
-        <button type="button" class="danger" disabled title="{{if .Configured}}{{T "methods.configured.locked"}}{{else}}{{T "methods.error.last"}}{{end}}">{{T "methods.remove.submit"}}</button>
+        {{if .Configured}}
+        <form method="post" action="/db/{{$db}}/methods/background/stop" data-auth>
+          <input type="hidden" name="csrf" value="{{$csrf}}">
+          <input type="hidden" name="back" value="/db/{{$db}}/methods">
+          <input type="hidden" name="dialog" value="{{$id}}">
+          <button type="submit" class="danger">{{if eq .Type "background"}}{{T "methods.remove.submit"}}{{else}}{{T "methods.background.stop"}}{{end}}</button>
+        </form>
+        {{else if $last}}
+        <button type="button" class="danger" disabled title="{{T "methods.error.last"}}">{{T "methods.remove.submit"}}</button>
         {{else}}
         <form method="post" action="/db/{{$db}}/methods/{{.UUID}}/remove" data-auth>
           <input type="hidden" name="csrf" value="{{$csrf}}">
@@ -164,6 +174,15 @@
         <input type="hidden" name="dialog" value="newmethod-backup-code">
         <p class="muted small">{{T "methods.backup.help"}}</p>
         <div class="dialog-actions"><button type="submit">{{T "methods.backup.generate"}}</button><button type="submit" class="secondary dialog-cancel" formmethod="dialog" formnovalidate>{{T "dialog.cancel"}}</button></div>
+      </form>
+      {{else if eq $kind "background"}}
+      <form method="post" action="/db/{{$db}}/methods/background" data-auth>
+        <input type="hidden" name="csrf" value="{{$csrf}}">
+        <input type="hidden" name="back" value="{{$back}}">
+        <input type="hidden" name="dialog" value="newmethod-background">
+        <p class="muted small">{{T "methods.new.background.intro"}}</p>
+        <p class="muted small">{{T "methods.new.background.file" $.Data.ConfigFile}}</p>
+        <div class="dialog-actions"><button type="submit">{{T "methods.new.background.submit"}}</button><button type="submit" class="secondary dialog-cancel" formmethod="dialog" formnovalidate>{{T "dialog.cancel"}}</button></div>
       </form>
       {{else if eq $kind "server-passkey"}}
       <p class="muted small">{{T "methods.new.server-passkey.intro"}}</p>

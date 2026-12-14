@@ -19,6 +19,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/go-webauthn/webauthn/webauthn"
@@ -67,6 +68,9 @@ type Config struct {
 	// ClientCertHeader is the header a trusted proxy passes the client's
 	// TLS certificate in (URL-encoded PEM); "" = none.
 	ClientCertHeader string
+	// ConfigFile is the configuration file, which the Background unlock
+	// method writes to; "" = that method is not offered.
+	ConfigFile string
 }
 
 // Server is the HTTP handler.
@@ -89,6 +93,7 @@ type Server struct {
 	mux        *http.ServeMux
 	est        *estserver.Handler // EST connectors, served without a session
 	stats      statsCache         // the dashboard's certificate statistics
+	bgMu       sync.Mutex         // turning the background on or off (config file)
 }
 
 // New builds the server.
@@ -273,6 +278,8 @@ func (s *Server) routes() {
 	m.HandleFunc("POST /db/{name}/methods/password", s.requireServer(s.requireDB(s.addPassword)))
 	m.HandleFunc("POST /db/{name}/methods/backup-code", s.requireServer(s.requireDB(s.backupCode)))
 	m.HandleFunc("POST /db/{name}/methods/rekey", s.requireServer(s.requireDB(s.rekey)))
+	m.HandleFunc("POST /db/{name}/methods/background", s.requireServer(s.requireDB(s.addBackground)))
+	m.HandleFunc("POST /db/{name}/methods/background/stop", s.requireServer(s.requireDB(s.stopBackground)))
 	m.HandleFunc("POST /db/{name}/methods/{id}/rename", s.requireServer(s.requireDB(s.renameMethod)))
 	m.HandleFunc("POST /db/{name}/methods/{id}/password", s.requireServer(s.requireDB(s.changeMethodPassword)))
 	m.HandleFunc("POST /db/{name}/methods/{id}/remove", s.requireServer(s.requireDB(s.removeMethod)))

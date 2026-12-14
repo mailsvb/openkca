@@ -160,11 +160,14 @@ func schema2DB(t *testing.T) *sql.DB {
 	t.Cleanup(func() { db.Close() })
 	for _, stmt := range ddl {
 		if stmt == unlockMethodsDDL("unlock_methods") {
-			stmt = strings.Replace(stmt, "'passkey', 'server_passkey', 'backup_code'", "'passkey', 'backup_code'", 1)
+			stmt = strings.Replace(stmt, "'passkey', 'server_passkey', 'backup_code', 'background'", "'passkey', 'backup_code'", 1)
 			stmt = strings.Replace(stmt, "('security_key', 'passkey', 'server_passkey')", "('security_key', 'passkey')", 1)
 			if strings.Contains(stmt, "server_passkey") {
 				t.Fatal("schema 2 fixture still knows server_passkey")
 			}
+		}
+		if stmt == unlockMethodsOneBackground {
+			continue
 		}
 		if _, err := db.Exec(stmt); err != nil {
 			t.Fatal(err)
@@ -254,5 +257,14 @@ func TestMigrateServerPasskey(t *testing.T) {
 	sdb.QueryRow("SELECT MAX(id) FROM unlock_methods").Scan(&maxID)
 	if m.ID != 4 || maxID != 4 {
 		t.Fatalf("new method id %d, max %d", m.ID, maxID)
+	}
+	// Schema 4: one background method.
+	bg := `INSERT INTO unlock_methods (uuid, type, label, created, kdf, wrapped) VALUES
+		('00000000-0000-7000-8000-00000000000%s', 'background', 'Background', '2026-01-09T00:00:00Z', 'k', x'09')`
+	if _, err := sdb.Exec(fmt.Sprintf(bg, "a")); err != nil {
+		t.Fatalf("background method after the migration: %v", err)
+	}
+	if _, err := sdb.Exec(fmt.Sprintf(bg, "b")); err == nil {
+		t.Fatal("second background method accepted")
 	}
 }

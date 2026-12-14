@@ -21,10 +21,13 @@ const (
 	// SlotServerPasskey is a passkey of the server login: its PRF output
 	// for the server's salt opens the database at the server login.
 	SlotServerPasskey = "server_passkey"
+	// SlotBackground is the secret in the configuration file that OpenKCA
+	// opens the database with on its own (BackgroundSecret).
+	SlotBackground = "background"
 )
 
 // SlotTypes lists the unlock method types in display order.
-var SlotTypes = []string{SlotPassword, SlotSecurityKey, SlotPasskey, SlotServerPasskey, SlotBackupCode}
+var SlotTypes = []string{SlotBackground, SlotPassword, SlotSecurityKey, SlotPasskey, SlotServerPasskey, SlotBackupCode}
 
 // ValidSlotType reports whether t is an unlock method type.
 func ValidSlotType(t string) bool {
@@ -187,4 +190,41 @@ func ParseBackupCode(s string) ([]byte, error) {
 		return nil, ErrWrongPassword
 	}
 	return secret, nil
+}
+
+// A background secret is written to the configuration file as
+// "okca-bg1:<slot UUID>:<32 random bytes, unpadded base64url>": the UUID
+// names the slot it opens, so no other slot is tried.
+const (
+	backgroundPrefix    = "okca-bg1:"
+	backgroundSecretLen = 32
+)
+
+// NewBackgroundSecret returns a fresh secret for the background slot id:
+// the secret to wrap the slot with and the text for the configuration file.
+func NewBackgroundSecret(id string) (secret []byte, text string) {
+	secret = random(backgroundSecretLen)
+	return secret, backgroundPrefix + id + ":" + base64.RawURLEncoding.EncodeToString(secret)
+}
+
+// IsBackgroundSecret reports whether s has the form of a background secret
+// (any other configured password is an ordinary password).
+func IsBackgroundSecret(s string) bool { return strings.HasPrefix(s, backgroundPrefix) }
+
+// ParseBackgroundSecret reads a background secret: the UUID of its slot and
+// the secret.
+func ParseBackgroundSecret(s string) (id string, secret []byte, err error) {
+	rest, ok := strings.CutPrefix(s, backgroundPrefix)
+	if !ok {
+		return "", nil, errors.New("vault: not a background secret")
+	}
+	id, enc, ok := strings.Cut(rest, ":")
+	if !ok || len(id) != 36 {
+		return "", nil, errors.New("vault: invalid background secret")
+	}
+	secret, err = base64.RawURLEncoding.DecodeString(enc)
+	if err != nil || len(secret) != backgroundSecretLen {
+		return "", nil, errors.New("vault: invalid background secret")
+	}
+	return id, secret, nil
 }

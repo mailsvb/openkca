@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sync"
 	"time"
 
@@ -28,6 +29,9 @@ type Database struct {
 
 	mu sync.Mutex
 	kr *vault.Keyring
+
+	stop context.CancelFunc // ends its work; nil while not running (Holder.mu)
+	done chan struct{}      // closed when its work ended
 }
 
 // Keyring returns the database's keyring, nil once Holder.Close wiped it.
@@ -38,47 +42,118 @@ func (d *Database) Keyring() *vault.Keyring {
 	return d.kr
 }
 
-// Holder holds the background databases.
+// Holder holds the background databases. Databases can be added and
+// removed while it runs (the web UI's Background unlock method).
 type Holder struct {
+	st    *store.Store
 	mu    sync.Mutex
 	dbs   []*Database
 	byKey map[string]*Database
+	ctx   context.Context // Run's, nil before Run and after it returned
+	wg    sync.WaitGroup  // the running databases' work
 }
 
-// Open opens and unlocks every configured database that has a password,
-// in the order of the configuration. passwords maps store names to
-// database passwords. If any database fails to open (missing, locked by
-// another process, wrong password), the ones opened so far are closed
-// again and the error says which one failed.
+// Open opens and unlocks every configured database that has a password
+// or background secret, in the order of the configuration. passwords maps
+// store names to those secrets. If any database fails to open (missing,
+// locked by another process, wrong password), the ones opened so far are
+// closed again and the error says which one failed.
 func Open(ctx context.Context, st *store.Store, names []string, passwords map[string][]byte) (*Holder, error) {
-	h := &Holder{byKey: map[string]*Database{}}
+	h := &Holder{st: st, byKey: map[string]*Database{}}
 	for _, name := range names {
 		pw, ok := passwords[name]
 		if !ok || len(pw) == 0 {
 			continue
 		}
-		label := name
-		if c, ok := st.ConfiguredDB(name); ok {
-			label = c.Label
-		}
-		d, err := open(ctx, st, name, label, pw)
-		if err != nil {
+		if err := h.Add(ctx, name, pw); err != nil {
 			h.Close()
-			return nil, fmt.Errorf("database %q (%s): %w", label, name, err)
+			return nil, err
 		}
-		h.dbs = append(h.dbs, d)
-		h.byKey[name] = d
-		slog.Info("database open in the background", "db", name, "name", label)
 	}
 	return h, nil
 }
 
-func open(ctx context.Context, st *store.Store, name, label string, pw []byte) (*Database, error) {
+// ErrOpen is returned by Add for a database that is open in the background
+// already.
+var ErrOpen = errors.New("the database is open in the background already")
+
+// Add opens and unlocks one database with the configuration file's
+// password or background secret and, while Run runs, starts its work.
+func (h *Holder) Add(ctx context.Context, name string, secret []byte) error {
+	if h == nil {
+		return errors.New("databases cannot be kept open in the background here")
+	}
+	label := name
+	if c, ok := h.st.ConfiguredDB(name); ok {
+		label = c.Label
+	}
+	h.mu.Lock()
+	_, dup := h.byKey[name]
+	h.mu.Unlock()
+	if dup {
+		return ErrOpen
+	}
+	d, err := open(ctx, h.st, name, label, secret)
+	if err != nil {
+		return fmt.Errorf("database %q (%s): %w", label, name, err)
+	}
+	h.mu.Lock()
+	if _, dup := h.byKey[name]; dup {
+		h.mu.Unlock()
+		d.close()
+		return ErrOpen
+	}
+	h.dbs = append(h.dbs, d)
+	h.byKey[name] = d
+	if h.ctx != nil {
+		h.start(d)
+	}
+	h.mu.Unlock()
+	slog.Info("database open in the background", "db", name, "name", label)
+	return nil
+}
+
+// Remove ends the background work of a database, wipes its keyring and
+// releases it; its connectors stop serving. It reports whether the
+// database was open in the background.
+func (h *Holder) Remove(name string) bool {
+	if h == nil {
+		return false
+	}
+	h.mu.Lock()
+	d, ok := h.byKey[name]
+	if ok {
+		delete(h.byKey, name)
+		h.dbs = slices.DeleteFunc(h.dbs, func(x *Database) bool { return x == d })
+	}
+	stop, done := d.stopFuncs()
+	h.mu.Unlock()
+	if !ok {
+		return false
+	}
+	if stop != nil {
+		stop()
+		<-done
+	}
+	d.Handle.Audit(context.Background(), "database.background_off", 0, "no longer kept open in the background")
+	d.close()
+	slog.Info("database no longer open in the background", "db", name, "name", d.Label)
+	return true
+}
+
+func (d *Database) stopFuncs() (context.CancelFunc, chan struct{}) {
+	if d == nil {
+		return nil, nil
+	}
+	return d.stop, d.done
+}
+
+func open(ctx context.Context, st *store.Store, name, label string, secret []byte) (*Database, error) {
 	hd, err := st.Acquire(ctx, name)
 	if err != nil {
 		return nil, err
 	}
-	kr, m, err := hd.UnlockPassword(ctx, pw)
+	kr, m, err := hd.UnlockConfigured(ctx, secret)
 	if err != nil {
 		if errors.Is(err, pki.ErrWrongPassword) {
 			hd.Audit(ctx, "database.unlock_failed", 0, "background")
@@ -87,10 +162,23 @@ func open(ctx context.Context, st *store.Store, name, label string, pw []byte) (
 		hd.Release()
 		return nil, err
 	}
-	// That password slot must keep working while OpenKCA runs.
+	// That slot must keep working while the database is open in the
+	// background.
 	hd.SetConfiguredMethod(m.UUID)
-	hd.Audit(ctx, "database.unlock", 0, fmt.Sprintf("background, password %q", m.Label))
+	hd.Audit(ctx, "database.unlock", 0, fmt.Sprintf("background, %s %q", m.Type, m.Label))
 	return &Database{Name: name, Label: label, Handle: hd, kr: kr}, nil
+}
+
+// close wipes the keyring and releases the database.
+func (d *Database) close() {
+	d.mu.Lock()
+	if d.kr != nil {
+		d.kr.Wipe()
+		d.kr = nil
+	}
+	d.mu.Unlock()
+	d.Handle.SetConfiguredMethod("")
+	d.Handle.Release()
 }
 
 // Get returns the background database with this store name, nil if there
@@ -118,23 +206,39 @@ func (h *Holder) Databases() []*Database {
 // it catches CRLs whose half validity passed and entries that aged out.
 var TickInterval = time.Minute
 
-// Run does the background CA work of every database until ctx ends:
-// after each change to a database and every TickInterval, it signs the
-// CRLs that are due (store.Handle.SignDueCRLs). It returns when ctx ends.
+// Run does the background CA work of every database, including those
+// added later, until ctx ends: after each change to a database and every
+// TickInterval, it signs the CRLs that are due (store.Handle.SignDueCRLs).
+// It returns when ctx ends and that work stopped.
 func (h *Holder) Run(ctx context.Context) {
-	var wg sync.WaitGroup
-	for _, d := range h.Databases() {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			d.run(ctx)
-		}()
+	h.mu.Lock()
+	h.ctx = ctx
+	for _, d := range h.dbs {
+		h.start(d)
 	}
-	wg.Wait()
+	h.mu.Unlock()
+	<-ctx.Done()
+	h.mu.Lock()
+	h.ctx = nil
+	h.mu.Unlock()
+	h.wg.Wait()
+}
+
+// start runs a database's work under h.ctx; h.mu is held.
+func (h *Holder) start(d *Database) {
+	ctx, stop := context.WithCancel(h.ctx)
+	d.stop, d.done = stop, make(chan struct{})
+	h.wg.Add(1)
+	go func() {
+		defer h.wg.Done()
+		defer close(d.done)
+		d.run(ctx)
+	}()
 }
 
 func (d *Database) run(ctx context.Context) {
 	changed := d.Handle.Watch()
+	defer d.Handle.Unwatch(changed)
 	t := time.NewTicker(TickInterval)
 	defer t.Stop()
 	for {
@@ -152,7 +256,8 @@ func (d *Database) run(ctx context.Context) {
 	}
 }
 
-// Close wipes every keyring and releases the databases.
+// Close wipes every keyring and releases the databases. Run must have
+// returned.
 func (h *Holder) Close() {
 	if h == nil {
 		return
@@ -162,12 +267,6 @@ func (h *Holder) Close() {
 	h.dbs, h.byKey = nil, map[string]*Database{}
 	h.mu.Unlock()
 	for _, d := range dbs {
-		d.mu.Lock()
-		if d.kr != nil {
-			d.kr.Wipe()
-			d.kr = nil
-		}
-		d.mu.Unlock()
-		d.Handle.Release()
+		d.close()
 	}
 }

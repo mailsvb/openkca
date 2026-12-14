@@ -65,8 +65,13 @@
 - A database configured with a `password` has its data key in memory for
   as long as OpenKCA runs, and the password is stored in plain text in the
   configuration file: anyone who can read that file or the process memory
-  can sign with its CA keys. Configure passwords only for databases that
-  need unattended CA work. Keys with their own password stay locked.
+  can sign with its CA keys. Keep databases open in the background only
+  when they need unattended CA work. Keys with their own password stay
+  locked. The Background unlock method stores a generated 256-bit secret
+  there instead of a password (HKDF, like the backup code): nobody chooses
+  or reuses it, and it opens only its own method, so it cannot be used to
+  log in through the web UI. OpenKCA writes it with mode 0600. Removing the
+  method in the web UI deletes it from the database and the file.
 - EST connectors sign with the keyring of a database kept open in the
   background, so they inherit its risk: anyone who passes a connector's
   checks gets a certificate from its CA. They answer only over TLS (or from

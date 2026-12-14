@@ -6,6 +6,7 @@ import (
 	"encoding/asn1"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -164,6 +165,13 @@ func (h *Handle) Watch() <-chan struct{} {
 	h.watchers = append(h.watchers, ch)
 	h.mu.Unlock()
 	return ch
+}
+
+// Unwatch stops the notifications of a channel from Watch.
+func (h *Handle) Unwatch(ch <-chan struct{}) {
+	h.mu.Lock()
+	h.watchers = slices.DeleteFunc(slices.Clone(h.watchers), func(w chan struct{}) bool { return w == ch })
+	h.mu.Unlock()
 }
 
 func (h *Handle) notify() {

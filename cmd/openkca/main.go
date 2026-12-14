@@ -273,7 +273,7 @@ func run(ctx context.Context, cfg *config.Config, log *slog.Logger) error {
 	srv, err := web.New(web.Config{Store: st, PasswordHash: g.PasswordHash, Catalog: cat, IdleTimeout: g.IdleTimeout,
 		MaxUpload: g.MaxUploadMB << 20, Logger: log, CRLAlerts: monitor.Alerts, TrustedProxies: g.Proxies,
 		WebAuthn:   web.WebAuthnConfig{RPID: g.WebAuthn.RPID, RPName: g.WebAuthn.RPName, Origins: g.WebAuthn.Origins},
-		Background: bg, ClientCertHeader: cfg.EST.ClientCertHeader})
+		Background: bg, ClientCertHeader: cfg.EST.ClientCertHeader, ConfigFile: cfg.File})
 	if err != nil {
 		return err
 	}
