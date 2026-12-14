@@ -1,6 +1,7 @@
 package pubserve
 
 import (
+	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -98,9 +99,13 @@ func TestHandler(t *testing.T) {
 }
 
 func TestMonitor(t *testing.T) {
+	// Valid from now-1h to now+48h: 80% of 49h is reached at now+38.2h.
 	dir, _, _ := fixture(t, time.Now().Add(48*time.Hour))
 	m := &Monitor{Dir: dir, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
-	a := m.Check(time.Now())
+	if a := m.Check(time.Now()); len(a) != 0 {
+		t.Fatalf("before 80%% of its validity: %+v", a)
+	}
+	a := m.Check(time.Now().Add(40 * time.Hour))
 	if len(a) != 1 || a[0].Expired || a[0].DB != "lab" || a[0].AuthorityID != id1 || !strings.Contains(a[0].Issuer, "Test CA") {
 		t.Fatalf("expiring: %+v", a)
 	}
@@ -113,4 +118,41 @@ func TestMonitor(t *testing.T) {
 	if len(m.Alerts()) != 0 {
 		t.Fatal("Alerts does not keep the last check")
 	}
+}
+
+// TestMonitorWeekCRL: a subordinate CA's default 7-day CRL does not warn
+// right after it was signed, only near its end.
+func TestMonitorWeekCRL(t *testing.T) {
+	dir, _, _ := fixture(t, time.Now().Add(7*24*time.Hour-time.Hour))
+	m := &Monitor{Dir: dir, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	if a := m.Check(time.Now()); len(a) != 0 {
+		t.Fatalf("fresh 7-day CRL: %+v", a)
+	}
+	if a := m.Check(time.Now().Add(6 * 24 * time.Hour)); len(a) != 1 || a[0].Expired {
+		t.Fatalf("one day before its next update: %+v", a)
+	}
+}
+
+// TestMonitorRefresh: Refresh picks up a newly published CRL at once.
+func TestMonitorRefresh(t *testing.T) {
+	dir, _, _ := fixture(t, time.Now().Add(-time.Minute))
+	m := &Monitor{Dir: dir, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	m.Run(canceled(), time.Hour)
+	if a := m.Alerts(); len(a) != 1 || !a[0].Expired {
+		t.Fatalf("expired CRL: %+v", a)
+	}
+	_, _, crl := fixture(t, time.Now().Add(7*24*time.Hour))
+	if err := os.WriteFile(filepath.Join(dir, "ca", "lab", id1, publish.CRLFile), crl, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	m.Refresh()
+	if a := m.Alerts(); len(a) != 0 {
+		t.Fatalf("after a new CRL: %+v", a)
+	}
+}
+
+func canceled() context.Context {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	return ctx
 }

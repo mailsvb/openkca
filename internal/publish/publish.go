@@ -28,8 +28,9 @@ const (
 )
 
 // Write publishes the certificate and the newest CRL of every live CA in
-// the snapshot. A file is only rewritten when its content changes.
-func Write(dir, dbName string, snap *db.Snapshot) error {
+// the snapshot. A file is only rewritten when its content changes;
+// crlChanged reports whether any CRL file was.
+func Write(dir, dbName string, snap *db.Snapshot) (crlChanged bool, err error) {
 	newest := NewestCRLs(snap)
 	for _, ca := range snap.Certs {
 		if !ca.CA || ca.Authority == nil {
@@ -37,21 +38,23 @@ func Write(dir, dbName string, snap *db.Snapshot) error {
 		}
 		folder, err := cadir.Path(dir, dbName, ca.Authority.UUID)
 		if err != nil {
-			return err
+			return crlChanged, err
 		}
 		if err := os.MkdirAll(folder, 0o700); err != nil {
-			return err
+			return crlChanged, err
 		}
-		if err := writeIfChanged(filepath.Join(folder, CertFile), ca.DER); err != nil {
-			return err
+		if _, err := writeIfChanged(filepath.Join(folder, CertFile), ca.DER); err != nil {
+			return crlChanged, err
 		}
 		if l := newest[ca.ID]; l != nil {
-			if err := writeIfChanged(filepath.Join(folder, CRLFile), l.DER); err != nil {
-				return err
+			changed, err := writeIfChanged(filepath.Join(folder, CRLFile), l.DER)
+			crlChanged = crlChanged || changed
+			if err != nil {
+				return crlChanged, err
 			}
 		}
 	}
-	return nil
+	return crlChanged, nil
 }
 
 // NewestCRLs returns each CA's newest CRL (latest thisUpdate, then the
@@ -83,25 +86,28 @@ func NewestCRLs(snap *db.Snapshot) map[int64]*db.CRL {
 	return res
 }
 
-func writeIfChanged(path string, data []byte) error {
+func writeIfChanged(path string, data []byte) (bool, error) {
 	if old, err := os.ReadFile(path); err == nil && bytes.Equal(old, data) {
-		return nil
+		return false, nil
 	}
 	tmp, err := os.CreateTemp(filepath.Dir(path), ".tmp-*")
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer os.Remove(tmp.Name())
 	if _, err := tmp.Write(data); err != nil {
 		tmp.Close()
-		return err
+		return false, err
 	}
 	if err := tmp.Chmod(0o644); err != nil {
 		tmp.Close()
-		return err
+		return false, err
 	}
 	if err := tmp.Close(); err != nil {
-		return err
+		return false, err
 	}
-	return os.Rename(tmp.Name(), path)
+	if err := os.Rename(tmp.Name(), path); err != nil {
+		return false, err
+	}
+	return true, nil
 }

@@ -124,9 +124,21 @@ func NewServer(addr string, h http.Handler) *http.Server {
 	}
 }
 
-// Warning is how long before its next update a CRL is reported as
-// expiring.
-const Warning = 7 * 24 * time.Hour
+// WarnFraction is the share of a CRL's validity (thisUpdate to nextUpdate)
+// after which it is reported as expiring, like the certificates' default
+// expiry warning (cert_expiry 80%). Automatically signed CRLs are renewed
+// at half their validity, so they never reach it.
+const WarnFraction = 0.8
+
+// warnAt returns when a CRL is reported as expiring. A CRL without a
+// usable validity span is only reported once it has expired.
+func warnAt(l *x509.RevocationList) time.Time {
+	span := l.NextUpdate.Sub(l.ThisUpdate)
+	if l.ThisUpdate.IsZero() || span <= 0 {
+		return l.NextUpdate
+	}
+	return l.ThisUpdate.Add(time.Duration(float64(span) * WarnFraction))
+}
 
 // Alert reports a published CRL that expires soon or has expired.
 type Alert struct {
@@ -142,14 +154,36 @@ type Monitor struct {
 	Dir string
 	Log *slog.Logger
 
+	scanMu sync.Mutex // one scan at a time, so the newest result wins
 	mu     sync.Mutex
 	alerts []Alert
 }
 
-// Check reads every published CRL and returns those whose next update is
-// less than Warning away or past, expired ones first. It also keeps them
-// for Alerts and logs them.
+// Check reads every published CRL and returns those past WarnFraction of
+// their validity or expired, expired ones first. It also keeps them for
+// Alerts and logs them.
 func (m *Monitor) Check(now time.Time) []Alert {
+	out := m.scan(now)
+	for _, a := range out {
+		if a.Expired {
+			m.Log.Error("published CRL has expired", "db", a.DB, "ca", a.Issuer, "authority", a.AuthorityID, "next_update", a.NextUpdate)
+		} else {
+			m.Log.Warn("published CRL expires soon", "db", a.DB, "ca", a.Issuer, "authority", a.AuthorityID, "next_update", a.NextUpdate)
+		}
+	}
+	return out
+}
+
+// Refresh checks again at once without logging, for Alerts to reflect a
+// CRL just published.
+func (m *Monitor) Refresh() {
+	m.scan(time.Now())
+}
+
+// scan is Check without logging.
+func (m *Monitor) scan(now time.Time) []Alert {
+	m.scanMu.Lock()
+	defer m.scanMu.Unlock()
 	matches, _ := filepath.Glob(filepath.Join(m.Dir, cadir.Root, "*", "*", publish.CRLFile))
 	var out []Alert
 	for _, p := range matches {
@@ -165,17 +199,11 @@ func (m *Monitor) Check(now time.Time) []Alert {
 		if err != nil || l.NextUpdate.IsZero() {
 			continue
 		}
-		if l.NextUpdate.Sub(now) > Warning {
+		if now.Before(warnAt(l)) {
 			continue
 		}
-		a := Alert{DB: filepath.Base(filepath.Dir(filepath.Dir(p))), AuthorityID: id, Issuer: l.Issuer.String(),
-			NextUpdate: l.NextUpdate, Expired: !now.Before(l.NextUpdate)}
-		out = append(out, a)
-		if a.Expired {
-			m.Log.Error("published CRL has expired", "db", a.DB, "ca", a.Issuer, "authority", id, "next_update", a.NextUpdate)
-		} else {
-			m.Log.Warn("published CRL expires soon", "db", a.DB, "ca", a.Issuer, "authority", id, "next_update", a.NextUpdate)
-		}
+		out = append(out, Alert{DB: filepath.Base(filepath.Dir(filepath.Dir(p))), AuthorityID: id, Issuer: l.Issuer.String(),
+			NextUpdate: l.NextUpdate, Expired: !now.Before(l.NextUpdate)})
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].Expired != out[j].Expired {

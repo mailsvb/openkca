@@ -279,10 +279,13 @@ CRL…" offers XCA's options. The CA page says which applies.
 cache a CRL until its next update, so a revocation reaches them only
 then: keep the interval of CAs that issue end-entity certificates short.
 
-**Expiry monitoring.** OpenKCA checks every published CRL hourly, logs a
-warning 7 days before its next update and an error once it has passed,
-and shows the same on the databases page. An expired CRL makes many
-clients reject every certificate below that CA.
+**Expiry monitoring.** OpenKCA checks every published CRL hourly and
+right after a new one is published. It logs a warning once 80% of a
+CRL's validity (this update to next update) has passed, about 1.4 days
+before the next update of a 7-day CRL, and an error once the next update
+has passed, and shows the same on the databases page. Automatically
+signed CRLs are renewed at half their validity, so they never warn. An
+expired CRL makes many clients reject every certificate below that CA.
 
 ## EST connectors
 

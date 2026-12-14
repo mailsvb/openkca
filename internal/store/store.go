@@ -204,6 +204,10 @@ type Store struct {
 	// BaseURLs are where CRLs and CA certificates are published (config
 	// crl.base_urls); set before the store is used.
 	BaseURLs []string
+
+	// OnCRLPublished, if set, is called after a published CRL file
+	// changed (package publish); set before the store is used.
+	OnCRLPublished func()
 }
 
 // Configured is a database listed in the configuration file.
@@ -508,8 +512,12 @@ func (h *Handle) Snapshot(ctx context.Context) (*db.Snapshot, error) {
 		slog.Error("writing index files failed", "db", h.Name, "err", err)
 	}
 	// ... and the published CA certificates and CRLs.
-	if err := publish.Write(h.store.Dir, h.Name, snap); err != nil {
+	crlChanged, err := publish.Write(h.store.Dir, h.Name, snap)
+	if err != nil {
 		slog.Error("publishing CA files failed", "db", h.Name, "err", err)
+	}
+	if crlChanged && h.store.OnCRLPublished != nil {
+		h.store.OnCRLPublished()
 	}
 	return snap, nil
 }

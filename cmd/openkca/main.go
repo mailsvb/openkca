@@ -230,6 +230,9 @@ func run(ctx context.Context, cfg *config.Config, log *slog.Logger) error {
 		return err
 	}
 	st.BaseURLs = cfg.CRL.BaseURLs
+	// The CRL alerts follow every newly published CRL at once.
+	monitor := &pubserve.Monitor{Dir: st.Dir, Log: log}
+	st.OnCRLPublished = monitor.Refresh
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
 
@@ -267,7 +270,6 @@ func run(ctx context.Context, cfg *config.Config, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	monitor := &pubserve.Monitor{Dir: st.Dir, Log: log}
 	srv, err := web.New(web.Config{Store: st, PasswordHash: g.PasswordHash, Catalog: cat, IdleTimeout: g.IdleTimeout,
 		MaxUpload: g.MaxUploadMB << 20, Logger: log, CRLAlerts: monitor.Alerts, TrustedProxies: g.Proxies,
 		WebAuthn:   web.WebAuthnConfig{RPID: g.WebAuthn.RPID, RPName: g.WebAuthn.RPName, Origins: g.WebAuthn.Origins},

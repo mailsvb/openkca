@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -138,6 +139,8 @@ func TestPublishedCDPAndAIA(t *testing.T) {
 			t.Errorf("CA page lacks %q", want)
 		}
 	}
+	var published atomic.Int32
+	srv.store.OnCRLPublished = func() { published.Add(1) }
 	r = post("/db/pki/item/"+rootID+"/crl/now", url.Values{})
 	if loc := r.Header.Get("Location"); !strings.Contains(loc, "notice=crlsigned") {
 		t.Fatalf("re-sign: %s", loc)
@@ -146,6 +149,11 @@ func TestPublishedCDPAndAIA(t *testing.T) {
 	if len(snap.CRLs) != 1 {
 		t.Fatalf("%d CRLs", len(snap.CRLs))
 	}
+	// The CRL alerts are refreshed once, when the new CRL is published.
+	if n := published.Load(); n != 1 {
+		t.Fatalf("OnCRLPublished called %d times", n)
+	}
+	srv.store.OnCRLPublished = nil
 
 	// The renew dialog pre-selects and the renewal gets both.
 	leafItem := m[1]
