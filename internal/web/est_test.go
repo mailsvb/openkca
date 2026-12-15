@@ -21,6 +21,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/mailsvb/openkca/internal/auth"
 	"github.com/mailsvb/openkca/internal/background"
 	"github.com/mailsvb/openkca/internal/codec"
 	"github.com/mailsvb/openkca/internal/db"
@@ -158,7 +159,7 @@ func (fx *estFixture) createConnector(t *testing.T, extra url.Values) string {
 	if b := body(t, post("/db/dev/connectors/new/est", v)); !strings.Contains(b, `"validity":"2 years"`) || !strings.Contains(b, "clientAuth") {
 		t.Fatalf("connector summaries: %s", b)
 	}
-	v.Set("action", "save")
+	v.Set("action", "save-generate")
 	v.Set("validn", "90")
 	v.Set("validunit", "d")
 	r = post("/db/dev/connectors/new/est", v)
@@ -714,7 +715,7 @@ func TestConnectorFormExpertAndPreset(t *testing.T) {
 	}
 	v = formValues(t, page, "connector")
 	v.Set("c.label", "")
-	v.Set("action", "save")
+	v.Set("action", "save-generate")
 	if r, b := post("/db/dev/connectors/new/est", v); r.StatusCode != http.StatusOK || passwordRE.FindStringSubmatch(b) == nil {
 		t.Fatalf("save: %d", r.StatusCode)
 	}
@@ -749,5 +750,125 @@ func TestConnectorFormExpertAndPreset(t *testing.T) {
 	}
 	if !strings.Contains(get(edit), `<option value="p:tls-server">`) {
 		t.Error("the dropped purpose is still shown as chosen")
+	}
+}
+
+// TestConnectorPasswordForm checks that the form keeps a typed password when
+// it is shown again, and that a password is only generated after the user
+// said yes.
+func TestConnectorPasswordForm(t *testing.T) {
+	fx := newESTFixture(t)
+	c := client(t, fx.ts)
+	csrf := login(t, fx.ts, c)
+	post := func(path string, v url.Values) (*http.Response, string) {
+		t.Helper()
+		v.Set("csrf", csrf)
+		r, err := c.PostForm(fx.ts.URL+path, v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r, body(t, r)
+	}
+	get := func(path string) string {
+		t.Helper()
+		r, err := c.Get(fx.ts.URL + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return body(t, r)
+	}
+	connectors := func() []*db.Connector {
+		t.Helper()
+		snap, err := fx.bg.Get("dev").Handle.Snapshot(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return snap.Connectors
+	}
+	hash := func() string {
+		t.Helper()
+		l := connectors()
+		if len(l) != 1 {
+			t.Fatalf("%d connectors, want 1", len(l))
+		}
+		cfg, err := est.Parse([]byte(l[0].Config))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return cfg.Auth.PassHash
+	}
+	const create, dialog = "/db/dev/connectors/new/est", `id="dlg-generate"`
+	post("/db/dev/login", url.Values{"password": {"password1"}})
+
+	// The typed password survives Apply, the expert switch, + and a refused save.
+	typed := `typed "pass" & <word>`
+	v := formValues(t, get(create), "connector")
+	v.Set("c.ca", strconv.FormatInt(fx.caID, 10))
+	v.Set("c.name", "Devices")
+	v.Set("template", "p:tls-server")
+	v.Set("c.password", typed)
+	for _, action := range []string{"apply", "expert-on", "expert-off", "addrule"} {
+		v.Set("action", action)
+		_, page := post(create, v)
+		if v = formValues(t, page, "connector"); v.Get("c.password") != typed {
+			t.Errorf("%s: password %q", action, v.Get("c.password"))
+		}
+	}
+	v.Set("action", "save")
+	v.Set("c.name", "")
+	r, page := post(create, v)
+	if got := formValues(t, page, "connector").Get("c.password"); r.StatusCode != http.StatusBadRequest || got != typed {
+		t.Errorf("refused save: %d, password %q", r.StatusCode, got)
+	}
+
+	// No password, another mistake: the mistake first, no question yet.
+	v.Set("c.password", "")
+	r, page = post(create, v)
+	if r.StatusCode != http.StatusBadRequest || strings.Contains(page, dialog) {
+		t.Errorf("save without name: %d, or the dialog is shown", r.StatusCode)
+	}
+
+	// No password: asked first, nothing stored, the form stays as it was.
+	v.Set("c.name", "Devices")
+	v.Set("c.label", "")
+	r, page = post(create, v)
+	if r.StatusCode != http.StatusOK || !strings.Contains(page, dialog) || len(connectors()) != 0 {
+		t.Fatalf("save without password: %d, %d connectors, or no dialog", r.StatusCode, len(connectors()))
+	}
+	if passwordRE.MatchString(page) || !strings.Contains(page, "Can be generated when saving") {
+		t.Error("the question shows a password or the form takes one as set")
+	}
+	v = formValues(t, page, "connector")
+	if v.Get("c.name") != "Devices" || v.Get("c.label") != "" || v.Get("c.password") != "" || v.Get("c.preset") != "p:tls-server" {
+		t.Errorf("the form changed: %v", v)
+	}
+
+	// Yes: generated, shown once, and it is the password stored.
+	v.Set("action", "save-generate")
+	r, page = post(create, v)
+	m := passwordRE.FindStringSubmatch(page)
+	if r.StatusCode != http.StatusOK || m == nil || !auth.CheckPassword(hash(), []byte(m[1])) {
+		t.Fatalf("save-generate: %d, password shown: %v", r.StatusCode, m != nil)
+	}
+
+	// Editing: an empty password keeps the stored one without a question.
+	old := hash()
+	edit := "/db/dev/connectors/" + strconv.FormatInt(connectors()[0].ID, 10) + "/edit"
+	v = formValues(t, get(edit), "connector")
+	if v.Get("c.password") != "" {
+		t.Error("the edit form carries a password")
+	}
+	v.Set("action", "save")
+	if r, _ = post(edit, v); r.StatusCode != http.StatusSeeOther || hash() != old {
+		t.Errorf("save unchanged: %d, or the password changed", r.StatusCode)
+	}
+	v.Set("template", "p:tls-server")
+	v.Set("action", "apply")
+	v.Set("c.password", typed)
+	_, page = post(edit, v)
+	v = formValues(t, page, "connector")
+	v.Set("action", "save")
+	if r, _ = post(edit, v); r.StatusCode != http.StatusSeeOther || !auth.CheckPassword(hash(), []byte(typed)) {
+		t.Errorf("password typed before Apply not saved: %d", r.StatusCode)
 	}
 }

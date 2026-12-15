@@ -1,7 +1,7 @@
 {{template "head" .}}
 {{$f := .Data.F}}{{$c := .Data.C}}{{$db := .DB.Name}}{{$sum := .Data.Sum}}{{$folds := .Data.Folds}}
 {{template "backhead" (dict "Back" .Data.Back "BackT" .Data.BackT "Title" (T (print "editor.heading." $f.Kind)))}}
-<form method="post" action="/db/{{$db}}/new/{{$f.Kind}}" class="editor" id="editor">
+<form method="post" action="/db/{{$db}}/new/{{$f.Kind}}" class="editor" id="editor" data-ignore-enter>
 <input type="hidden" name="csrf" value="{{.CSRF}}">
 <input type="hidden" name="source" value="{{$f.Source}}">
 <input type="hidden" name="id" value="{{$f.ID}}">

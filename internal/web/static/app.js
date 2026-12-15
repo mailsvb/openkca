@@ -1031,6 +1031,19 @@
   });
 })();
 
+// Enter in a field of a long form ([data-ignore-enter]) does nothing: the
+// browser would press the form's first button, which is the app bar's
+// expert switch. Buttons, lists and text areas keep their Enter.
+(function () {
+  "use strict";
+  document.addEventListener("keydown", function (ev) {
+    var el = ev.target;
+    if (ev.key !== "Enter" || ev.isComposing || !el.matches || !el.matches("input")) { return; }
+    if (/^(submit|button|reset|image|file|color)$/.test(el.type)) { return; }
+    if (el.form && el.form.hasAttribute("data-ignore-enter")) { ev.preventDefault(); }
+  });
+})();
+
 // Connector subject rules ([data-rules]): the last row is switched off,
 // with a + in front. The + switches it on and adds a new switched-off row
 // below it (without JavaScript the + asks the server for one more row).

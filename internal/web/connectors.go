@@ -38,17 +38,21 @@ var ruleModes = []string{est.ModeRequired, est.ModeOptional, est.ModeFixed, est.
 
 // connectorForm is the state of the connector form.
 type connectorForm struct {
-	ID       int64
-	Name     string
-	Label    string
-	Enabled  bool
-	CAID     int64
-	Password string // typed by hand; "" keeps the current one (generates one for a new connector)
+	ID      int64
+	Name    string
+	Label   string
+	Enabled bool
+	CAID    int64
+	// Password is typed by hand and shown again with the form; "" keeps the
+	// current one (without one, OpenKCA offers to generate it).
+	Password string
 	Cfg      est.Config
 	Rules    []est.DNRule // subject rules plus Blank empty rows, as the form shows them
 	// Blank is how many empty subject rule rows the form shows switched on
 	// (the + button adds one); they are not stored.
 	Blank int
+	// AskGenerate opens the dialog that asks whether to generate a password.
+	AskGenerate bool
 }
 
 func (s *Server) connectorPath(r *http.Request, rest string) string {
@@ -446,7 +450,9 @@ func (s *Server) connectorEdit(w http.ResponseWriter, r *http.Request) {
 }
 
 // connectorSave creates or updates a connector; action=apply fills the
-// certificate properties from a purpose or template instead.
+// certificate properties from a purpose or template instead. A connector
+// left without a password is not saved but asks whether to generate one;
+// action=save-generate is the answer yes.
 func (s *Server) connectorSave(w http.ResponseWriter, r *http.Request) {
 	ds := dbSession(r)
 	ctx := r.Context()
@@ -524,14 +530,16 @@ func (s *Server) connectorSave(w http.ResponseWriter, r *http.Request) {
 		s.renderConnectorForm(w, r, http.StatusOK, f, snap, "", nil)
 		return
 	}
+	typedLabel := f.Label
 	if f.Label == "" {
 		// A label left empty: a random one (UUID version 4).
 		f.Label = uuid.NewString()
 	}
 	generated := ""
 	if f.Password == "" && f.Cfg.Auth.PassHash == "" {
+		// Kept out of f.Password, which the form shows again.
 		generated = randomPassword()
-		f.Password = generated
+		f.Cfg.Auth.PassHash = auth.HashPassword([]byte(generated))
 	}
 	if f.Password != "" {
 		if len(f.Password) < 12 {
@@ -562,6 +570,12 @@ func (s *Server) connectorSave(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if generated != "" && r.PostFormValue("action") != "save-generate" {
+		// Everything else is fine: ask before a password is generated.
+		f.Label, f.AskGenerate = typedLabel, true
+		s.renderConnectorForm(w, r, http.StatusOK, f, snap, "", nil)
+		return
+	}
 	cfg, err := f.Cfg.Marshal()
 	if err != nil {
 		s.fail(w, r, err)
@@ -574,7 +588,7 @@ func (s *Server) connectorSave(w http.ResponseWriter, r *http.Request) {
 	}
 	c.Name, c.Label, c.CAID, c.Enabled, c.Config = f.Name, f.Label, f.CAID, f.Enabled, string(cfg)
 	action := ""
-	if existing != nil && f.Password != "" {
+	if existing != nil && (f.Password != "" || generated != "") {
 		action = "connector.password"
 	}
 	if err := ds.Handle.SaveConnector(ctx, c, action); err != nil {

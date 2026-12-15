@@ -5,7 +5,7 @@
 {{template "backhead" (dict "Back" $back "BackT" $backT "Title" $title)}}
 {{if not .Data.Served}}<p class="warn" role="note">{{T "connector.notbackground"}}</p>{{end}}
 {{with .Data.Problems}}<ul class="error">{{range .}}<li>{{.}}</li>{{end}}</ul>{{end}}
-<form method="post" action="{{.Data.Action}}" class="editor" id="connector">
+<form method="post" action="{{.Data.Action}}" class="editor" id="connector" data-ignore-enter>
 <input type="hidden" name="csrf" value="{{.CSRF}}">
 
 <section class="card">
@@ -30,7 +30,7 @@
     <label for="c-user">{{T "connector.user"}}</label>
     <input type="text" id="c-user" name="c.user" value="{{$cfg.Auth.User}}" autocomplete="off">
     <label for="c-password">{{T "connector.password"}}</label>
-    <input type="password" id="c-password" name="c.password" autocomplete="new-password" placeholder="{{if $cf.ID}}{{T "connector.password.ph.keep"}}{{else}}{{T "connector.password.ph.generate"}}{{end}}">
+    <input type="password" id="c-password" name="c.password" value="{{$cf.Password}}" autocomplete="new-password" placeholder="{{if $cf.ID}}{{T "connector.password.ph.keep"}}{{else}}{{T "connector.password.ph.generate"}}{{end}}">
     <span></span>
     <label class="toggle"><input type="checkbox" name="c.reenroll" value="1"{{if $cfg.Auth.Reenroll}} checked{{end}}><span class="toggle-track" aria-hidden="true"></span><span>{{T "connector.reenroll"}}</span></label>
   </div>
@@ -134,6 +134,17 @@
   <button type="submit" name="action" value="save">{{T "connector.save"}}</button>
 </div>
 </form>
+{{/* asked by the server when a connector without a password is saved; the
+     button sends the form again, closing the dialog goes back to it */}}
+{{if $cf.AskGenerate}}
+{{template "dlg" (dict "ID" "dlg-generate" "Open" true "Icon" "password" "Title" "connector.generate.heading")}}
+      <p>{{T "connector.generate.text"}}</p>
+      <form method="dialog"><div class="dialog-actions">
+        <button type="submit" class="secondary">{{T "dialog.cancel"}}</button>
+        <button type="submit" form="connector" name="action" value="save-generate">{{T "connector.generate.confirm"}}</button>
+      </div></form>
+{{template "dialogfoot"}}
+{{end}}
 {{template "sectionhelp" .}}
 {{template "foot" .}}
 
