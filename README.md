@@ -2,7 +2,7 @@
 
 **Your own certificate authority, in one binary.**
 
-OpenKCA (Open Key and Certificate Authority, formerly go-ca) runs a complete
+OpenKCA (Open Key and Certificate Authority) runs a complete
 PKI from your browser: X.509 certificates, SSH keys and OpenPGP keys. It is a
 single Go binary with no dependencies and no C compiler, serving HTTPS out of
 the box. Coming from [XCA](https://github.com/chris2511/xca)? Drop in your
