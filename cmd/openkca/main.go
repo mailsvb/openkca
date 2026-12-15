@@ -5,6 +5,8 @@
 //	openkca [serve] [--config FILE]   run the server
 //	openkca setup [--config FILE]     ask for HTTPS, the ports and the server password
 //	openkca set-password              print a server password hash for general.password_hash
+//	openkca healthcheck [--config FILE]
+//	                                  check that the running server answers (exit status 0 or 1)
 //	openkca version                   print the version
 //
 // The configuration file defaults to config.yaml next to the executable, or
@@ -73,10 +75,12 @@ func main() {
 		err = setup(args)
 	case "set-password":
 		err = setPassword(args)
+	case "healthcheck":
+		err = healthcheck(args)
 	case "version", "--version", "-version":
 		fmt.Println("openkca", version)
 	default:
-		err = fmt.Errorf("unknown command %q (use serve, setup, set-password or version)", cmd)
+		err = fmt.Errorf("unknown command %q (use serve, setup, set-password, healthcheck or version)", cmd)
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "openkca:", err)

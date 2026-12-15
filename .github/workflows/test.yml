@@ -81,9 +81,18 @@ jobs:
             if curl -ksf -o /dev/null https://localhost:9080/setup; then ok=1; break; fi
             sleep 1
           done
+          # the image's HEALTHCHECK
+          health=
+          for _ in $(seq 45); do
+            health=$(docker inspect -f '{{.State.Health.Status}}' okca-wizard)
+            [ "$health" != healthy ] || break
+            sleep 1
+          done
+          docker inspect -f '{{json .State.Health}}' okca-wizard
           docker logs okca-wizard 2>&1 | tee wizard.log
           docker rm -f okca-wizard
           [ -n "$ok" ] || { echo "::error::the setup wizard did not answer"; exit 1; }
+          [ "$health" = healthy ] || { echo "::error::the setup wizard is not healthy"; exit 1; }
           grep -q 'setup_token=' wizard.log
           docker image ls openkca:test
 
@@ -106,8 +115,17 @@ jobs:
             if curl -sf -o /dev/null http://localhost:9080/login; then ok=1; break; fi
             sleep 1
           done
+          # the image's HEALTHCHECK
+          health=
+          for _ in $(seq 45); do
+            health=$(docker inspect -f '{{.State.Health.Status}}' okca)
+            [ "$health" != healthy ] || break
+            sleep 1
+          done
+          docker inspect -f '{{json .State.Health}}' okca
           docker logs okca
           [ -n "$ok" ] || { echo "::error::the web UI did not answer"; exit 1; }
+          [ "$health" = healthy ] || { echo "::error::the container is not healthy"; exit 1; }
           code=$(curl -s -o /dev/null -w '%{http_code}' http://localhost:9081/)
           echo "CRL server: HTTP $code"
           [ "$code" != 000 ]

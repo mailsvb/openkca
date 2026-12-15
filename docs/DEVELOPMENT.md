@@ -88,8 +88,8 @@ Releases need two repository secrets, the same as go-fs's:
 `PACKAGE_SIGNING_PASSPHRASE` if the key has one. GitHub Pages must be set to
 deploy from GitHub Actions (Settings → Pages → Source).
 - `.github/workflows/test.yml` checks formatting and runs `go vet` and
-  `go test -race` on every push to `main`, and builds the container image
-  and runs its binary.
+  `go test -race` on every push to `main`, and builds the container image,
+  runs its binary and waits for its health check.
 
 ## Translations
 

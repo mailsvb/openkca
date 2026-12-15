@@ -27,6 +27,9 @@ echo "$PASSWORD" | ./openkca setup --https=true --port 9443 --password-stdin
 # print a server password hash for password_hash
 ./openkca set-password
 
+# check that the running server answers (exit status 0 or 1)
+./openkca healthcheck [--config FILE]
+
 # print the version
 ./openkca version
 ```
@@ -519,6 +522,30 @@ same volume. To edit `config.yaml` by hand, for instance to add
   ownership into a new named volume by itself.
 - **Verify the image**: `gh attestation verify oci://ghcr.io/mailsvb/openkca:X.Y.Z --owner mailsvb`.
   This checks that the image was built by this repository's release workflow.
+
+### Health check
+
+`docker ps` shows the container as `healthy` or `unhealthy`: every 30
+seconds the image runs `openkca healthcheck`, which requests `/healthz` from
+the web UI, or from the setup wizard before there is a configuration. The
+port and HTTP or HTTPS come from `config.yaml`, and any certificate is
+accepted. `docker inspect -f '{{json .State.Health}}' openkca` shows why a
+check failed.
+
+- `/healthz` answers `200` and `ok` without a sign-in. It says only that the
+  web server answers, nothing about the databases.
+- Docker only marks the container as unhealthy; it does not restart it.
+- Kubernetes ignores the image's health check; point an `httpGet` probe at
+  `/healthz` there.
+- After a change of `listen` or `https`, the check fails until the container
+  is restarted.
+- With a configuration file of another name (`serve --config FILE`), give
+  the check the same one, in Compose:
+
+  ```yaml
+  healthcheck:
+    test: ["CMD", "/usr/bin/openkca", "healthcheck", "--config", "FILE"]
+  ```
 
 ## Data folder
 

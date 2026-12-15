@@ -189,6 +189,7 @@ func (s *Server) routes() {
 	m := http.NewServeMux()
 	static, _ := fs.Sub(staticFS, "static")
 	m.Handle("GET /static/", http.StripPrefix("/static/", staticHandler(http.FileServerFS(static))))
+	m.HandleFunc("GET "+HealthPath, healthz)
 	m.Handle(estserver.PathPrefix, s.est) // machines: no session, no CSRF
 	m.HandleFunc("GET /login", s.loginPage)
 	m.HandleFunc("POST /login", s.login)

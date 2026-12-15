@@ -58,6 +58,7 @@ func NewWizard(cfg WizardConfig) (*Wizard, error) {
 	z := &Wizard{cfg: cfg, templates: t, mux: http.NewServeMux(), done: make(chan struct{})}
 	static, _ := fs.Sub(staticFS, "static")
 	z.mux.Handle("GET /static/", http.StripPrefix("/static/", staticHandler(http.FileServerFS(static))))
+	z.mux.HandleFunc("GET "+HealthPath, healthz)
 	z.mux.HandleFunc("GET /{$}", z.form)
 	z.mux.HandleFunc("GET /setup", z.form)
 	z.mux.HandleFunc("POST /setup", z.apply)

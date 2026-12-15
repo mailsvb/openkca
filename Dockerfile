@@ -6,7 +6,9 @@
 # /var/lib/openkca (config.yaml and the data folder data/). On an empty
 # volume it serves the setup wizard over HTTPS on 9080, which asks for the
 # one-time token in the log (docs/CONFIGURATION.md#container). The CRLs
-# are on 9081 by default.
+# are on 9081 by default. The health check is the binary itself, as there
+# is no curl or shell: it requests /healthz with the configured port and
+# scheme, or from the setup wizard.
 #
 #   docker build --build-arg VERSION=$(cat VERSION) -t openkca .
 #
@@ -44,5 +46,8 @@ COPY --chmod=0644 internal/web/static/htmx.LICENSE /usr/share/licenses/openkca/h
 USER 1000:1000
 EXPOSE 9080 9081
 VOLUME ["/var/lib/openkca"]
+# --start-interval needs Docker 25
+HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --start-interval=2s --retries=3 \
+  CMD ["/usr/bin/openkca", "healthcheck"]
 ENTRYPOINT ["/usr/bin/openkca"]
 CMD ["serve"]
