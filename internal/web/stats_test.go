@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/mailsvb/openkca/internal/store"
 )
 
 func TestNewDatabaseScreen(t *testing.T) {
@@ -43,6 +45,43 @@ func TestNewDatabaseScreen(t *testing.T) {
 	r, _ = c.Get(ts.URL + "/new/import?error=create.error.mismatch")
 	if b := body(t, r); strings.Contains(b, `class="error" role="alert"`) {
 		t.Fatal("create error shown on the import form")
+	}
+}
+
+// TestSidebar checks what the sidebar says without any database, and that
+// its tools have no heading but a name each while it is collapsed.
+func TestSidebar(t *testing.T) {
+	const emptyText, emptyIcon = `class="nav-empty"`, `class="nav-empty-icon" role="img" title="There are no databases`
+	ts, _ := newTestServer(t)
+	c := client(t, ts)
+	login(t, ts, c)
+	r, _ := c.Get(ts.URL + "/")
+	b := body(t, r)
+	if strings.Contains(b, emptyText) || strings.Contains(b, emptyIcon) {
+		t.Error("the sidebar says there are no databases although there are")
+	}
+	if strings.Contains(b, "<span>Tools</span>") || !strings.Contains(b, `class="nav-tools" aria-label="Tools"`) {
+		t.Error("the tools have a visible heading, or no label")
+	}
+	for _, want := range []string{`title="OID resolver"`, `title="DH parameters"`, `title="Inspector"`} {
+		if !strings.Contains(b, want) {
+			t.Errorf("the tools lack %s", want)
+		}
+	}
+
+	empty, err := store.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts, _ = newTestServer(t, func(cfg *Config) { cfg.Store = empty })
+	c = client(t, ts)
+	if r, err = c.PostForm(ts.URL+"/login", url.Values{"password": {serverPassword}}); err != nil {
+		t.Fatal(err)
+	}
+	r.Body.Close()
+	r, _ = c.Get(ts.URL + "/")
+	if b := body(t, r); !strings.Contains(b, emptyText) || !strings.Contains(b, emptyIcon) {
+		t.Error("the sidebar lacks the text or the icon for no databases")
 	}
 }
 

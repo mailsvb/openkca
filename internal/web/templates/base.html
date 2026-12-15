@@ -27,11 +27,10 @@
   </a>
   {{if .DB}}{{template "nav_db" .}}{{else}}{{template "nav_databases" .}}{{end}}
   <nav class="nav-tools" aria-label="{{T "nav.tools"}}">
-    <div class="nav-section"><span>{{T "nav.tools"}}</span></div>
     {{$tb := "/"}}{{if .DB}}{{$tb = print "/db/" .DB.Name "/"}}{{end}}
-    <a href="{{$tb}}oid"{{if eq .Title "oid.title"}} aria-current="page"{{end}}>{{template "icon" "search"}}<span class="nav-label">{{T "oid.title"}}</span></a>
-    <a href="{{$tb}}dh"{{if eq .Title "dh.heading"}} aria-current="page"{{end}}>{{template "icon" "dh"}}<span class="nav-label">{{T "dh.title"}}</span></a>
-    <a href="{{$tb}}inspect"{{if eq .Title "inspect.title"}} aria-current="page"{{end}}>{{template "icon" "inspect"}}<span class="nav-label">{{T "inspect.title"}}</span></a>
+    <a href="{{$tb}}oid"{{if eq .Title "oid.title"}} aria-current="page"{{end}} title="{{T "oid.title"}}">{{template "icon" "search"}}<span class="nav-label">{{T "oid.title"}}</span></a>
+    <a href="{{$tb}}dh"{{if eq .Title "dh.heading"}} aria-current="page"{{end}} title="{{T "dh.title"}}">{{template "icon" "dh"}}<span class="nav-label">{{T "dh.title"}}</span></a>
+    <a href="{{$tb}}inspect"{{if eq .Title "inspect.title"}} aria-current="page"{{end}} title="{{T "inspect.title"}}">{{template "icon" "inspect"}}<span class="nav-label">{{T "inspect.title"}}</span></a>
   </nav>
   <div class="sidebar-foot">
     <button type="button" class="sidebar-collapse" data-sidebar-collapse aria-controls="sidebar" aria-expanded="true" aria-label="{{T "nav.collapse"}}" data-label-collapse="{{T "nav.collapse"}}" data-label-expand="{{T "nav.expand"}}">{{template "icon" "sidebar"}}</button>
@@ -166,7 +165,8 @@
 {{/* nav_databases: the sidebar's upper section while no database is
      shown: every database. One that is open in this browser leads to it;
      one that can be opened opens its password dialog ("dbopen"); the
-     others are listed, dimmed, with the reason as a tooltip. */}}
+     others are listed, dimmed, with the reason as a tooltip. Without any
+     database a text says so, or an icon while the sidebar is collapsed. */}}
 {{define "nav_databases"}}
 <nav class="nav-main" aria-label="{{T "nav.databases"}}">
   <div class="nav-section"><span>{{T "nav.databases"}}</span><a class="nav-add" href="/new"{{if eq .Title "newdb.title"}} aria-current="page"{{end}} title="{{T "create.heading"}}" aria-label="{{T "create.heading"}}">{{template "icon" "plus"}}</a></div>
@@ -181,6 +181,7 @@
     {{end}}
   {{else}}
     <p class="nav-empty">{{T "databases.empty"}}</p>
+    <div class="nav-empty-icon" role="img" title="{{T "databases.empty"}}" aria-label="{{T "databases.empty"}}">{{template "icon" "database-off"}}</div>
   {{end}}
   {{end}}
 </nav>

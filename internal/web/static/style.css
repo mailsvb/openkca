@@ -319,6 +319,7 @@ body.app {
 .sidebar nav a.nav-disabled { color: var(--sidebar-muted); }
 .sidebar nav a.nav-disabled .nav-label { text-decoration: line-through; text-decoration-color: rgb(255 255 255 / .25); }
 .nav-empty { padding: .3rem .7rem; color: var(--sidebar-muted); font-size: .88rem; white-space: normal; }
+.nav-empty-icon { display: none; align-items: center; justify-content: center; height: 40px; color: var(--sidebar-muted); }
 /* An open database: back button and name, then New... */
 .dbhead { display: flex; align-items: center; gap: .45rem; min-height: 44px; padding: .2rem 0 .3rem; }
 .sidebar nav a.nav-back {
@@ -360,7 +361,8 @@ body.app {
 
 /* Collapsed (wide screens): icons only; the labels show as tooltips. */
 @media (min-width: 901px) {
-  .sidebar-collapsed .sidebar :is(.brand, .nav-label, .dbtitle, .nav-section > span) { display: none; }
+  .sidebar-collapsed .sidebar :is(.brand, .nav-label, .dbtitle, .nav-section > span, .nav-empty) { display: none; }
+  .sidebar-collapsed .nav-empty-icon { display: flex; }
   .sidebar-collapsed .sidebar-head { justify-content: center; padding: 0; }
   .sidebar-collapsed .sidebar nav :is(a, button.nav-item) { justify-content: center; padding: 0; }
   .sidebar-collapsed .nav-section { justify-content: center; padding: 0; }
