@@ -201,7 +201,7 @@ func (s *Server) exportSubmit(w http.ResponseWriter, r *http.Request) {
 	format := f.Effective()
 	action := r.PostFormValue("action")
 	show := action == "show-text" || action == "show-base64"
-	if show && !format.Text() {
+	if action == "show-text" && !format.Text() {
 		fail("export.error.binary")
 		return
 	}

@@ -95,8 +95,20 @@ func TestExportChainAndShow(t *testing.T) {
 			t.Errorf("%s: %d %v %v", action, r.StatusCode, err, out)
 		}
 	}
+	// Binary formats show as Base64 only.
+	for format, name := range map[string]string{"13": "Leaf.cer", "8": "Leaf.p7b"} {
+		_, file := export(leaf, format, "download")
+		r, b := export(leaf, format, "show-base64")
+		var out map[string]string
+		if err := json.Unmarshal([]byte(b), &out); err != nil || r.StatusCode != http.StatusOK || out["text"] != base64.StdEncoding.EncodeToString([]byte(file)) || out["filename"] != name {
+			t.Errorf("format %s as Base64: %d %v %v", format, r.StatusCode, err, out)
+		}
+	}
+	if r, b := export(leaf, "15", "show-base64"); r.StatusCode != http.StatusUnprocessableEntity || !strings.Contains(b, "enter an export password") {
+		t.Errorf("PKCS#12 as Base64 without password: %d %s", r.StatusCode, b)
+	}
 	for _, x := range []struct{ format, want string }{
-		{"13", "only be downloaded"}, {"8", "only be downloaded"}, {"15", "only be downloaded"}, // binary
+		{"13", "format is binary"}, {"8", "format is binary"}, {"15", "format is binary"},
 		{"7", "enter an export password"}, {"38", "Choose a format"}, {"40", "Choose a format"}} {
 		r, b := export(leaf, x.format, "show-text")
 		var out map[string]string

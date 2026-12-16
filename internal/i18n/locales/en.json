@@ -947,7 +947,7 @@
   "export.copied": "Copied",
   "export.error.selection": "Nothing to export: select items of one type.",
   "export.error.format": "Choose a format.",
-  "export.error.binary": "This format is binary: it can only be downloaded.",
+  "export.error.binary": "This format is binary: show it as Base64 or download it.",
   "export.error.nopassword": "This format encrypts the private key: enter an export password.",
   "export.error.mismatch": "The export passwords do not match.",
   "export.error.keypass": "The key has its own password: enter it.",

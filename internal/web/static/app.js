@@ -841,7 +841,9 @@
       pw.hidden = !opt.hasAttribute("data-crypt");
       pw.querySelectorAll("input").forEach(function (i) { i.disabled = pw.hidden; i.required = !pw.hidden; });
     }
-    form.querySelector("[data-export-showas]").disabled = !opt.hasAttribute("data-text");
+    form.querySelector("[data-export-showas]").disabled = false;
+    // binary formats have no plain text
+    form.querySelector('[data-showas-panel] [value="show-text"]').disabled = !opt.hasAttribute("data-text");
   }
   function fail(form, text) {
     var err = form.querySelector("[data-export-error]");

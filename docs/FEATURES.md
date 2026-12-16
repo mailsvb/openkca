@@ -258,8 +258,8 @@
   OpenPGP keys export as armored or binary public keys, as secret keys
   (plain or passphrase protected: iterated SHA-256 and AES-256 for v4,
   Argon2 and AES-256-OCB for v6) and as revocation certificates. Select
-  several items in a list to export them together; text formats can be
-  shown as plain text or Base64 and copied.
+  several items in a list to export them together; every format can
+  be shown as Base64 and copied, text formats also as plain text.
 - Every row of a table has its actions in a menu behind three dots in the
   last column, which stays in view when the table scrolls sideways: the
   Options of an item or connector without opening its page, also for the
