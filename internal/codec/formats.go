@@ -1,7 +1,7 @@
 // Package codec converts between the objects of an XCA database and the
 // file formats XCA exports and imports: PEM, DER, PKCS#7, PKCS#8, PKCS#12,
-// OpenSSH, PuTTY, PVK, JWK, vCalendar, OpenVPN, OpenSSL config and XCA
-// templates, plus OpenPGP keys.
+// OpenSSH, PuTTY, PVK, JWK, vCalendar, OpenVPN and XCA templates, plus
+// OpenPGP keys.
 // It works on DER and Go keys only; it does not touch databases.
 package codec
 
@@ -21,14 +21,12 @@ const (
 	FJWK              // JSON Web Key
 	FX5C              // JWK with the certificate chain
 	FCal              // vCalendar
-	FConfig           // OpenSSL config
 	FOVPN             // OpenVPN inline tags
 	FIndex            // OpenSSL index file
 	FChain            // the item and its issuers
 	FPrivate          // includes the private key
 	FCrypt            // asks for an export password
 	FTradition        // OpenSSL "traditional" key format
-	FUnusable         // all expired or revoked certificates
 	FCA               // needs a CA certificate
 	FSingle           // exactly one item
 	FMulti            // several items
@@ -60,28 +58,26 @@ func (f Format) Text() bool {
 }
 
 // Formats follows XCA's pki_export::init_elements without the OpenVPN
-// tls-auth key, with OpenKCA's SSH and OpenPGP formats next to XCA's.
+// tls-auth key, the OpenSSL config and the collections of all unusable
+// certificates, with OpenKCA's SSH and OpenPGP formats next to XCA's.
 var Formats = []Format{
 	{1, db.TypeCert, "crt", "fmt.pem", "fmt.help.cert_pem", FPEM | FUsual | FSingle | FClipboard},
-	{3, db.TypeCert, "pem", "fmt.pem_selected", "fmt.help.cert_pem_selected", FPEM | FMulti},
+	{3, db.TypeCert, "pem", "fmt.pem", "fmt.help.cert_pem_selected", FPEM | FMulti},
 	{2, db.TypeCert, "pem", "fmt.pem_chain", "fmt.help.cert_pem_chain", FPEM | FUsual | FChain | FSingle | FClipboard},
 	{4, db.TypeCert, "ovpn", "fmt.openvpn", "fmt.help.cert_ovpn", FOVPN | FChain | FPrivate | FSingle},
 	{6, db.TypeCert, "pem", "fmt.pem_key", "fmt.help.cert_pem_key", FPEM | FPrivate | FSingle | FClipboard},
 	{7, db.TypeCert, "pem", "fmt.pem_pkcs8", "fmt.help.cert_pem_pkcs8", FPEM | FPKCS8 | FPrivate | FCrypt | FSingle | FClipboard},
-	{40, db.TypeCert, "pem", "fmt.all_unusable", "fmt.help.cert_unusable", FPEM | FUnusable},
 	{8, db.TypeCert, "p7b", "fmt.pkcs7", "fmt.help.cert_p7_single", FPKCS7 | FUsual | FSingle},
 	{10, db.TypeCert, "p7b", "fmt.pkcs7", "fmt.help.cert_p7_selected", FPKCS7 | FUsual | FMulti},
 	{12, db.TypeCert, "p7b", "fmt.pkcs7_chain", "fmt.help.cert_p7_chain", FPKCS7 | FUsual | FChain | FSingle},
-	{41, db.TypeCert, "p7b", "fmt.pkcs7_unusable", "fmt.help.cert_p7_unusable", FPKCS7 | FUnusable},
 	{13, db.TypeCert, "cer", "fmt.der", "fmt.help.cert_der", FDER | FSingle},
 	{14, db.TypeCert, "pfx", "fmt.pkcs12_chain", "fmt.help.cert_p12_chain", FPKCS12 | FUsual | FChain | FCrypt | FPrivate | FSingle},
 	{15, db.TypeCert, "pfx", "fmt.pkcs12", "fmt.help.cert_p12", FPKCS12 | FUsual | FCrypt | FPrivate | FSingle},
 	{16, db.TypeCert, "txt", "fmt.index", "fmt.help.cert_index", FIndex | FCA},
 	{17, db.TypeCert, "ics", "fmt.vcal", "fmt.help.cert_vcal", FCal},
 	{18, db.TypeCert, "ics", "fmt.ca_vcal", "fmt.help.cert_ca_vcal", FCal | FCA},
-	{38, db.TypeCert, "conf", "fmt.conf", "fmt.help.conf", FSingle | FConfig},
 	{42, db.TypeCert, "jwk", "fmt.jwk", "fmt.help.cert_jwk", FJWK},
-	{43, db.TypeCert, "jwk", "fmt.jwk_chain", "fmt.help.cert_jwk_chain", FJWK | FX5C},
+	{43, db.TypeCert, "jwk", "fmt.jwk_chain", "fmt.help.cert_jwk_chain", FJWK | FX5C | FChain},
 
 	{19, db.TypeKey, "pem", "fmt.pem_public", "fmt.help.key_pem_public", FPEM | FClipboard},
 	{20, db.TypeKey, "pem", "fmt.pem_private", "fmt.help.key_pem_private", FPEM | FPrivate | FUsual | FClipboard},
@@ -110,7 +106,6 @@ var Formats = []Format{
 
 	{30, db.TypeRequest, "csr", "fmt.pem", "fmt.help.req_pem", FPEM},
 	{31, db.TypeRequest, "der", "fmt.der", "fmt.help.req_der", FDER | FSingle},
-	{37, db.TypeRequest, "conf", "fmt.conf", "fmt.help.conf", FSingle | FConfig},
 
 	{32, db.TypeCRL, "crl", "fmt.pem", "fmt.help.crl_pem", FPEM},
 	{33, db.TypeCRL, "der", "fmt.der", "fmt.help.crl_der", FDER | FSingle},
@@ -119,6 +114,13 @@ var Formats = []Format{
 	{35, db.TypeTemplate, "xca", "fmt.pem", "fmt.help.tmpl_single", FPEM | FSingle},
 	{36, db.TypeTemplate, "pem", "fmt.pem", "fmt.help.tmpl_multi", FPEM | FMulti},
 }
+
+// chainVariants maps a format to the one that adds the issuers' certificates.
+var chainVariants = map[int]int{1: 2, 8: 12, 15: 14, 42: 43}
+
+// ChainVariant returns the ID of the format that writes the same as format
+// id plus the certificate chain, 0 when there is none.
+func ChainVariant(id int) int { return chainVariants[id] }
 
 // FormatByID returns the format with an XCA export ID.
 func FormatByID(id int) (Format, bool) {

@@ -235,15 +235,16 @@
 
 **Import and export**
 
-- Export in every format XCA offers except the OpenVPN tls-auth key:
-  certificates as PEM, PEM chain, PEM with key (plain or PKCS#8), DER,
-  PKCS#7 (single, selected, chain), PKCS#12 (with or without chain, every
-  certificate under its name, using the `pkcs12_enc_algo` option:
+- Export in the formats XCA offers, except the OpenVPN tls-auth key, the
+  OpenSSL config and the collections of all unusable certificates:
+  certificates as PEM, PEM with key (plain or PKCS#8), DER, PKCS#7, PKCS#12
+  (every certificate under its name, using the `pkcs12_enc_algo` option:
   AES-256-CBC by default, PBE-SHA1-3DES and RC2-40 for old Windows and
   Java; AES-256-CBC files use `pkcs12_iterations`, 200 000 by default,
   for the MAC and both encryptions, the most Windows and .NET import
-  (OpenSSL writes 2048)), OpenVPN inline tags, OpenSSL config,
-  vCalendar reminders, JSON Web Key and the OpenSSL index; keys as PEM
+  (OpenSSL writes 2048)), OpenVPN inline tags,
+  vCalendar reminders, JSON Web Key and the OpenSSL index; a switch adds
+  the certificate chain to PEM, PKCS#7, PKCS#12 and JSON Web Key; keys as PEM
   (public, private, encrypted), DER, PKCS#8, SSH, PVK and JWK; requests,
   CRLs and templates in their formats. Only the formats that can hold a
   key are offered: encrypted traditional PEM takes RSA, EC and DSA keys;
@@ -258,7 +259,7 @@
   (plain or passphrase protected: iterated SHA-256 and AES-256 for v4,
   Argon2 and AES-256-OCB for v6) and as revocation certificates. Select
   several items in a list to export them together; text formats can be
-  shown and copied.
+  shown as plain text or Base64 and copied.
 - Import PEM (any number of blocks), DER, PKCS#7, PKCS#8 (encrypted with
   PBES2 using PBKDF2 or scrypt, with the PKCS#12 schemes such as
   PBE-SHA1-3DES, old OpenSSL's default, or with PBES1 MD5/SHA-1 and DES or

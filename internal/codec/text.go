@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"crypto/sha1"
 	"crypto/sha256"
-	"crypto/x509/pkix"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/hex"
@@ -16,7 +15,6 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/mailsvb/openkca/internal/pki"
 	"github.com/mailsvb/openkca/internal/tmpl"
 )
 
@@ -101,33 +99,6 @@ func OpenVPN(ca, extra, cert, key []byte) []byte {
 		}
 	}
 	return b.Bytes()
-}
-
-// OpenSSLConf writes an "openssl req" configuration that recreates a
-// subject and extensions (pki_x509super::opensslConf). stringOpt is the
-// string_opt setting, which openssl accepts as string_mask unchanged.
-func OpenSSLConf(subject []byte, exts []pkix.Extension, stringOpt string) []byte {
-	if stringOpt == "" {
-		stringOpt = "MASK:0x2002"
-	}
-	var dn strings.Builder
-	entries, _ := pki.ParseName(subject)
-	for i, e := range entries {
-		fmt.Fprintf(&dn, "%d.%s=%s\n", i, e.Short, e.Value)
-	}
-	return []byte(fmt.Sprintf("[ req ]\n"+
-		"default_bits = 1024\n"+
-		"default_keyfile = privkey.pem\n"+
-		"distinguished_name = xca_dn\n"+
-		"x509_extensions = xca_extensions\n"+
-		"req_extensions = xca_extensions\n"+
-		"string_mask = %s\n"+
-		"utf8 = yes\n"+
-		"prompt = no\n\n"+
-		"[ xca_dn ]\n"+
-		"%s\n"+
-		"[ xca_extensions ]\n"+
-		"%s", stringOpt, dn.String(), pki.ConfFromExtensions(exts)))
 }
 
 // XCATemplate writes a template in XCA's export form: a PEM block "XCA

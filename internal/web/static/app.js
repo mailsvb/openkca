@@ -145,10 +145,19 @@
       btn.textContent = btn.getAttribute("data-copied") || label;
       setTimeout(function () { btn.textContent = label; }, 1500);
     };
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      navigator.clipboard.writeText(text).then(done, function () { src.select(); });
-    } else if (src.select) {
+    // Plain HTTP has no clipboard API: copy the selection instead.
+    var fallback = function () {
+      if (!src.select) { return; }
+      src.focus();
       src.select();
+      var ok = false;
+      try { ok = document.execCommand("copy"); } catch (e) { ok = false; }
+      if (ok) { btn.focus(); done(); }
+    };
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(done, fallback);
+    } else {
+      fallback();
     }
   });
 })();
@@ -801,6 +810,104 @@
       setTimeout(function () { dlg.close(); }, 300);
     }
   });
+})();
+
+// The export form: the dropdown's option tells what applies to a format,
+// its help, the chain switch, the export password and "Show as", whose
+// result opens in an overlay (#export-show) above the form.
+(function () {
+  "use strict";
+  function sync(form) {
+    var sel = form.querySelector("select[data-export-format]");
+    var opt = sel && sel.options[sel.selectedIndex];
+    if (!opt) { return; }
+    var chain = form.querySelector("[data-export-chain]");
+    chain.disabled = !opt.hasAttribute("data-chain");
+    if (chain.disabled) { chain.checked = false; }
+    form.querySelector("[data-export-help]").textContent = opt.getAttribute(chain.checked ? "data-chain" : "data-help");
+    form.querySelector("[data-export-private]").hidden = !opt.hasAttribute("data-private");
+    form.querySelector("[data-export-crypt]").hidden = !opt.hasAttribute("data-crypt");
+    var pw = form.querySelector("[data-export-password]");
+    if (pw) {
+      pw.hidden = !opt.hasAttribute("data-crypt");
+      pw.querySelectorAll("input").forEach(function (i) { i.disabled = pw.hidden; i.required = !pw.hidden; });
+    }
+    form.querySelector("[data-export-showas]").disabled = !opt.hasAttribute("data-text");
+  }
+  function fail(form, text) {
+    var err = form.querySelector("[data-export-error]");
+    err.textContent = text;
+    err.hidden = !text;
+    if (text) { err.scrollIntoView({ block: "nearest" }); }
+  }
+  document.addEventListener("change", function (ev) {
+    var form = ev.target.closest ? ev.target.closest("form[data-export-form]") : null;
+    if (!form) { return; }
+    fail(form, "");
+    sync(form);
+  });
+  function init() { document.querySelectorAll("form[data-export-form]").forEach(sync); }
+  document.addEventListener("DOMContentLoaded", init);
+  window.addEventListener("pageshow", init); // the browser may restore the form
+
+  // The menu of "Show as" lies in the top layer, below its button or, when
+  // there is no room, above it.
+  function place(panel) {
+    var btn = document.querySelector('[popovertarget="' + panel.id + '"]');
+    if (!btn) { return; }
+    var r = btn.getBoundingClientRect(), w = panel.offsetWidth, h = panel.offsetHeight;
+    var y = r.bottom + 6;
+    if (y + h > window.innerHeight - 8 && r.top - 6 - h >= 8) { y = r.top - 6 - h; }
+    panel.style.left = Math.max(8, Math.min(r.left, document.documentElement.clientWidth - w - 8)) + "px";
+    panel.style.top = y + "px";
+  }
+  document.addEventListener("toggle", function (ev) {
+    if (ev.newState === "open" && ev.target.matches && ev.target.matches("[data-showas-panel]")) { place(ev.target); }
+  }, true);
+  function hideMenus() {
+    document.querySelectorAll("[data-showas-panel]").forEach(function (p) {
+      if (p.hidePopover && p.matches(":popover-open")) { p.hidePopover(); }
+    });
+  }
+  window.addEventListener("resize", hideMenus);
+  document.addEventListener("scroll", hideMenus, true);
+
+  document.addEventListener("submit", function (ev) {
+    var form = ev.target, btn = ev.submitter;
+    if (!form.matches || !form.matches("form[data-export-form]")) { return; }
+    fail(form, "");
+    var dlg = document.getElementById("export-show");
+    if (!btn || btn.value.indexOf("show-") !== 0 || !dlg || !window.fetch) { return; }
+    ev.preventDefault();
+    hideMenus();
+    var data = new URLSearchParams(new FormData(form));
+    data.set("action", btn.value);
+    var open = form.querySelector("[data-export-showas]");
+    open.disabled = true;
+    // form.action would be the buttons of that name
+    fetch(form.getAttribute("action"), { method: "POST", credentials: "same-origin", headers: { "Accept": "application/json" }, body: data })
+      .then(function (res) {
+        // Not JSON: the session ended and the answer is the login page.
+        return res.json().catch(function () { window.location.reload(); return null; });
+      })
+      .then(function (out) {
+        sync(form);
+        if (!out) { return; }
+        if (out.text === undefined) { fail(form, out.error || ""); return; }
+        dlg.querySelector(".dialog-body p").textContent = out.filename;
+        var text = dlg.querySelector("textarea");
+        text.value = out.text;
+        window.okcaShowDialog(dlg);
+        text.scrollTop = 0;
+      })
+      .catch(function () { sync(form); });
+  });
+  // The overlay may have shown a private key: forget it.
+  document.addEventListener("close", function (ev) {
+    if (ev.target.id !== "export-show") { return; }
+    var text = ev.target.querySelector("textarea");
+    text.value = text.defaultValue = "";
+  }, true);
 })();
 
 // Dialogs in steps (data-steps), such as the Create overlay of unlock

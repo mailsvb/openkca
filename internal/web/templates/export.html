@@ -2,46 +2,60 @@
 {{$f := .Data.F}}{{$db := .DB.Name}}
 {{if eq (len $f.Items) 1}}{{with index $f.Items 0}}{{template "backhead" (dict "Back" (print "/db/" $db "/item/" .ID) "BackT" "nav.backtoitem" "Title" (T "export.heading"))}}{{end}}
 {{else}}{{template "backhead" (dict "Back" (print "/db/" $db "/" .Tab) "BackT" (print "nav.backto." .Tab) "Title" (T "export.heading"))}}{{end}}
-{{if $f.Text}}
-<section class="card">
-  <h2>{{$f.Filename}}</h2>
-  <textarea id="export-text" class="mono small" rows="18" readonly>{{$f.Text}}</textarea>
-  <div class="actionbar"><button type="button" data-copy="export-text" data-copied="{{T "export.copied"}}">{{T "export.copy"}}</button></div>
-</section>
-{{end}}
 <section class="card">
   <p class="muted">{{T "export.items" (len $f.Items)}}: {{range $i, $it := $f.Items}}{{if $i}}, {{end}}{{$it.Name}}{{end}}</p>
   {{template "exportform" (dict "F" $f "DB" $db "CSRF" .CSRF "P" "")}}
 </section>
+{{template "exportshow" $f}}
 {{template "foot" .}}
 
-{{/* exportform: the export form, on the export page and in a key's export
-     dialog. Takes F (the exportForm), DB, CSRF and P (an id prefix). */}}
-{{define "exportform"}}{{$f := .F}}{{$db := .DB}}
+{{/* exportform: the export form, on the export page and in an item's export
+     dialog. Takes F (the exportForm), DB, CSRF and P (an id prefix). The
+     script shows what applies to the chosen format (the data attributes of
+     its option) and opens "Show as" in the overlay (exportshow), which has
+     to be on the page next to the form. */}}
+{{define "exportform"}}{{$f := .F}}{{$db := .DB}}{{$eff := $f.Effective}}
   <form method="post" action="/db/{{$db}}/export" class="stack wide" data-export-form>
+    <p class="error" role="alert" data-export-error hidden></p>
     <input type="hidden" name="csrf" value="{{$.CSRF}}">
     {{range $f.IDs}}<input type="hidden" name="id" value="{{.}}">{{end}}
-    <fieldset class="formats">
-      <legend>{{T "export.format"}}</legend>
+    <label for="{{$.P}}ex-format">{{T "export.format"}}</label>
+    <select id="{{$.P}}ex-format" name="format" required aria-describedby="{{$.P}}ex-help" data-export-format>
       {{range $f.Formats}}
-      <label class="format"><input type="radio" name="format" value="{{.ID}}"{{if eq .ID $f.Format}} checked{{end}} required>
-        <span><strong>{{T .Label}}</strong> <span class="mono small">.{{.Ext}}</span>{{if flag .Flags "private"}} <span class="badge">{{T "export.withkey"}}</span>{{end}}{{if flag .Flags "crypt"}} <span class="badge">{{T "export.encrypted"}}</span>{{end}}<br>
-        <span class="muted small">{{T .Help}}</span></span></label>
+      <option value="{{.ID}}"{{if eq .ID $f.Format}} selected{{end}} data-help="{{T .Help}}"{{if .Text}} data-text{{end}}{{if flag .Flags "private"}} data-private{{end}}{{if flag .Flags "crypt"}} data-crypt{{end}}{{with .Chain}} data-chain="{{T .Help}}"{{end}}>{{T .Label}} (.{{.Ext}})</option>
       {{end}}
-    </fieldset>
+    </select>
+    <p class="export-help muted small" id="{{$.P}}ex-help" aria-live="polite"><span data-export-help>{{T $eff.Help}}</span>
+      <span class="badge" data-export-private{{if not (flag $eff.Flags "private")}} hidden{{end}}>{{T "export.withkey"}}</span>
+      <span class="badge" data-export-crypt{{if not (flag $eff.Flags "crypt")}} hidden{{end}}>{{T "export.encrypted"}}</span></p>
+    <label class="toggle"><input type="checkbox" name="chain" value="1"{{if $f.WithChain}} checked{{end}}{{if not $f.HasChain}} disabled{{end}} data-export-chain><span class="toggle-track" aria-hidden="true"></span><span>{{T "export.chain"}}</span></label>
     <label class="toggle"><input type="checkbox" name="comment" value="1"{{if $f.Comment}} checked{{end}}><span class="toggle-track" aria-hidden="true"></span><span>{{T "export.comment"}}</span></label>
     {{if $f.Crypt}}
-    <label for="{{$.P}}ex-pw">{{T "export.password"}}</label>
-    <input type="password" id="{{$.P}}ex-pw" name="password" autocomplete="new-password">
-    <label for="{{$.P}}ex-pw2">{{T "export.password2"}}</label>
-    <input type="password" id="{{$.P}}ex-pw2" name="password2" autocomplete="new-password">
-    <span class="muted small">{{T "export.password.help"}}</span>
+    <div class="export-password" data-export-password>
+      <label for="{{$.P}}ex-pw">{{T "export.password"}}</label>
+      <input type="password" id="{{$.P}}ex-pw" name="password" autocomplete="new-password">
+      <label for="{{$.P}}ex-pw2">{{T "export.password2"}}</label>
+      <input type="password" id="{{$.P}}ex-pw2" name="password2" autocomplete="new-password">
+      <span class="muted small">{{T "export.password.help"}}</span>
+    </div>
     {{end}}
     {{if $f.OwnPass}}<label for="{{$.P}}ex-kp">{{T "editor.keypass"}}</label><input type="password" id="{{$.P}}ex-kp" name="keypass" autocomplete="off">{{end}}
     <div class="actionbar">
       <button type="submit" name="action" value="download">{{T "export.download"}}</button>
-      <button type="submit" name="action" value="show" class="secondary">{{T "export.show"}}</button>
+      <button type="button" class="secondary showas" popovertarget="{{$.P}}ex-showas" data-export-showas>{{T "export.show"}}{{template "icon" "chevron"}}</button>
+      <div class="menu-panel showas-panel" id="{{$.P}}ex-showas" popover data-showas-panel>
+        <button type="submit" name="action" value="show-text" class="menu-item">{{T "export.show.text"}}</button>
+        <button type="submit" name="action" value="show-base64" class="menu-item">{{T "export.show.base64"}}</button>
+      </div>
     </div>
-    <span class="muted small">{{T "export.show.help"}}</span>
   </form>
+{{end}}
+
+{{/* exportshow: the overlay with an export as text, filled by the script
+     or, without JavaScript, by the server. Takes the exportForm. */}}
+{{define "exportshow"}}
+{{template "dlg" (dict "ID" "export-show" "Open" (ne .Text "") "Icon" "download" "Title" "export.show.heading" "Sub" (or .Filename " ") "Wide" true)}}
+      <textarea id="export-text" class="mono small" rows="16" readonly spellcheck="false" aria-labelledby="export-show-h">{{.Text}}</textarea>
+      <div class="dialog-actions"><button type="button" data-copy="export-text" data-copied="{{T "export.copied"}}">{{T "export.copy"}}</button></div>
+{{template "dialogfoot"}}
 {{end}}

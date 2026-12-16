@@ -212,6 +212,7 @@
 {{template "dialoghead" (dict "ID" "export" "D" $d "Icon" "upload-box" "Title" "export.heading" "Wide" true)}}
       {{template "exportform" (dict "F" $d.Export "DB" $db "CSRF" $csrf "P" "dlg-")}}
 {{template "dialogfoot"}}
+{{template "exportshow" $d.Export}}
 {{end}}
 {{template "dialoghead" (dict "ID" "rename" "D" $d "Icon" "templates" "Title" "actions.rename")}}
       <form method="post" action="/db/{{$db}}/item/{{$id}}/rename">

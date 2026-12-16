@@ -4,10 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
-	"crypto/x509"
 	"encoding/json"
-	"encoding/pem"
-	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -113,6 +110,22 @@ func TestExportAllFormats(t *testing.T) {
 	if _, err := p.h.Export(ctx, ExportRequest{Format: 26, IDs: []int64{p.edKey}, Keyring: krOf(t, p.h)}); err == nil {
 		t.Fatal("PVK of an Ed25519 key")
 	}
+	// XCA's OpenSSL config and "unusable" formats are not supported
+	for _, f := range []int{37, 38, 40, 41} {
+		id := p.leaf
+		if f == 37 {
+			id = p.req
+		}
+		if _, err := p.h.Export(ctx, ExportRequest{Format: f, IDs: []int64{id}, Keyring: krOf(t, p.h)}); err == nil {
+			t.Fatalf("format %d exported", f)
+		}
+	}
+	// A root has no chain to include
+	for _, f := range ExportFormats(snap, []int64{p.root}) {
+		if f.Flags&codec.FChain != 0 {
+			t.Fatalf("chain format %d offered for a root", f.ID)
+		}
+	}
 	if _, err := p.h.Export(ctx, ExportRequest{Format: 15, IDs: []int64{p.leaf}, Keyring: krOf(t, p.h)}); err != ErrNeedExportPassword {
 		t.Fatalf("PKCS#12 without password: %v", err)
 	}
@@ -205,26 +218,6 @@ func TestExportAllFormats(t *testing.T) {
 	run("crl", "-in", f("Sub_CA-32.crl"), "-noout")
 	run("req", "-in", f("request-30.csr"), "-noout", "-verify")
 	run("x509", "-inform", "DER", "-in", f("www.example.org-13.cer"), "-noout")
-	// The OpenSSL config recreates the certificate's subject and extensions;
-	// the result is compared parsed, as openssl's text output varies by version.
-	run("req", "-new", "-x509", "-config", f("www.example.org-38.conf"), "-key", f("www.example.org-20.pem"), "-out", f("from-conf.pem"))
-	pemData, _ := os.ReadFile(f("from-conf.pem"))
-	blk, _ := pem.Decode(pemData)
-	if blk == nil {
-		t.Fatal("openssl req wrote no certificate")
-	}
-	got, err := x509.ParseCertificate(blk.Bytes)
-	if err != nil {
-		t.Fatal(err)
-	}
-	orig, _ := x509.ParseCertificate(findCert(snap, p.leaf).DER)
-	if !bytes.Equal(got.RawSubject, orig.RawSubject) {
-		t.Fatalf("conf export: subject %q, want %q\n%s", got.Subject, orig.Subject, files["www.example.org-38.conf"])
-	}
-	if fmt.Sprint(got.DNSNames, got.IPAddresses, got.ExtKeyUsage, got.KeyUsage, got.BasicConstraintsValid, got.IsCA) !=
-		fmt.Sprint(orig.DNSNames, orig.IPAddresses, orig.ExtKeyUsage, orig.KeyUsage, orig.BasicConstraintsValid, orig.IsCA) {
-		t.Fatalf("conf export: extensions differ\n%s", files["www.example.org-38.conf"])
-	}
 }
 
 func TestSSHExportImport(t *testing.T) {

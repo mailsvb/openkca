@@ -18,7 +18,7 @@ answers() { for _ in 1 2 3; do sleep 2; echo export; sleep 2; echo secret; done;
 cd "$dir/export"
 for f in *; do
   case "$f" in
-    *.ics|*.jwk|*.conf|*.txt|*.ovpn) continue ;; # not importable by XCA
+    *.ics|*.jwk|*.txt|*.ovpn) continue ;; # not importable by XCA
     *-10[0-9].*) continue ;; # OpenKCA's SSH formats, which XCA does not offer
     *-11[0-9].*) continue ;; # OpenKCA's OpenPGP formats, which XCA does not offer
     *-23.pub) case "$f" in spare-*) continue ;; esac ;; # XCA reads only nistp256 SSH keys

@@ -367,11 +367,7 @@ func (h *Handle) Export(ctx context.Context, req ExportRequest) (*ExportResult, 
 			h.auditIf(ctx, nil, "key.export", r.item.ID, "%s", f.Label)
 		}
 	}
-	name := FileName(refs[0].item.Name)
-	if f.Flags&codec.FUnusable != 0 {
-		name = "unusable"
-	}
-	return &ExportResult{Filename: name + "." + f.Ext, ContentType: contentType(f), Data: e.out.Bytes(), Text: f.Text()}, nil
+	return &ExportResult{Filename: FileName(refs[0].item.Name) + "." + f.Ext, ContentType: contentType(f), Data: e.out.Bytes(), Text: f.Text()}, nil
 }
 
 func (e *exporter) dbName() string { return e.h.Name + ExtOKCA }
@@ -414,15 +410,6 @@ func (e *exporter) certs() error {
 	for _, r := range e.refs {
 		certs = append(certs, r.cert)
 	}
-	unusableCerts := func() []*db.Cert {
-		var out []*db.Cert
-		for _, c := range e.snap.Certs {
-			if unusable(e.snap, c, e.req.Now) {
-				out = append(out, c)
-			}
-		}
-		return out
-	}
 	ders := func(l []*db.Cert) [][]byte {
 		var out [][]byte
 		for _, c := range l {
@@ -435,8 +422,6 @@ func (e *exporter) certs() error {
 		switch {
 		case f&codec.FChain != 0:
 			certs = chain(e.snap, first)
-		case f&codec.FUnusable != 0:
-			certs = unusableCerts()
 		case f&codec.FPrivate != 0:
 			k := keyOf(e.snap, first)
 			if f&codec.FPKCS8 != 0 {
@@ -495,11 +480,8 @@ func (e *exporter) certs() error {
 		}
 		e.out.Write(codec.OpenVPN(ca, extra, cert, key))
 	case f&codec.FPKCS7 != 0:
-		switch {
-		case f&codec.FChain != 0:
+		if f&codec.FChain != 0 {
 			certs = chain(e.snap, first)
-		case f&codec.FUnusable != 0:
-			certs = unusableCerts()
 		}
 		b, err := codec.PKCS7(ders(certs))
 		if err != nil {
@@ -580,12 +562,6 @@ func (e *exporter) certs() error {
 			}
 		}
 		e.vcal(ev)
-	case f&codec.FConfig != 0:
-		x, err := pki.ParseCertificate(first.DER)
-		if err != nil {
-			return err
-		}
-		e.out.Write(codec.OpenSSLConf(x.RawSubject, x.Extensions, e.snap.Settings["string_opt"]))
 	case f&codec.FJWK != 0:
 		var keys []map[string]any
 		for _, r := range e.refs {
@@ -751,12 +727,6 @@ func (e *exporter) requests() error {
 			e.out.Write(codec.PEM(codec.PEMRequest, q.DER))
 		case f&codec.FDER != 0:
 			e.out.Write(q.DER)
-		case f&codec.FConfig != 0:
-			x, err := pki.ParseCertificateRequest(q.DER)
-			if err != nil {
-				return err
-			}
-			e.out.Write(codec.OpenSSLConf(x.RawSubject, x.Extensions, e.snap.Settings["string_opt"]))
 		}
 	}
 	return nil

@@ -33,21 +33,92 @@ func formIDs(vals []string) []int64 {
 	return ids
 }
 
+// exportChoice is a format of the export form's dropdown. Chain is the
+// format that adds the issuers' certificates, nil when the selection has
+// none; the form offers it as a switch, not as a format of its own.
+type exportChoice struct {
+	codec.Format
+	Chain *codec.Format
+}
+
 type exportForm struct {
-	IDs      []int64
-	Items    []link
-	Formats  []codec.Format
-	Format   int
-	Comment  bool
-	Type     string
-	OwnPass  bool // a key with its own password is involved
-	Crypt    bool // an offered format asks for an export password
-	Text     string
-	Filename string
+	IDs       []int64
+	Items     []link
+	Formats   []exportChoice
+	Format    int  // the ID of the chosen format, without the chain
+	WithChain bool // include the chain, where the format has one
+	Comment   bool
+	Type      string
+	OwnPass   bool   // a key with its own password is involved
+	Crypt     bool   // an offered format asks for an export password
+	Text      string // the export as shown in the overlay
+	Filename  string
+}
+
+// Choice is the chosen format.
+func (f *exportForm) Choice() exportChoice {
+	for _, c := range f.Formats {
+		if c.ID == f.Format {
+			return c
+		}
+	}
+	return exportChoice{}
+}
+
+// HasChain reports whether an offered format can include the chain.
+func (f *exportForm) HasChain() bool {
+	return slices.ContainsFunc(f.Formats, func(c exportChoice) bool { return c.Chain != nil })
+}
+
+// Effective is the format to write: the chosen one, or its variant with
+// the chain.
+func (f *exportForm) Effective() codec.Format {
+	c := f.Choice()
+	if f.WithChain && c.Chain != nil {
+		return *c.Chain
+	}
+	return c.Format
+}
+
+// choose sets the format and the chain switch, which is off where the
+// format has no chain. The ID of a chain format selects it as well.
+func (f *exportForm) choose(id int, chain bool) bool {
+	for _, c := range f.Formats {
+		if c.ID == id || c.Chain != nil && c.Chain.ID == id {
+			f.Format, f.WithChain = c.ID, c.Chain != nil && (chain || c.ID != id)
+			return true
+		}
+	}
+	return false
+}
+
+// exportChoices folds the formats with the chain into those without.
+func exportChoices(formats []codec.Format) []exportChoice {
+	chains := map[int]*codec.Format{}
+	for _, f := range formats {
+		if id := codec.ChainVariant(f.ID); id != 0 {
+			for i := range formats {
+				if formats[i].ID == id {
+					chains[f.ID] = &formats[i]
+				}
+			}
+		}
+	}
+	folded := map[int]bool{}
+	for _, c := range chains {
+		folded[c.ID] = true
+	}
+	var out []exportChoice
+	for _, f := range formats {
+		if !folded[f.ID] {
+			out = append(out, exportChoice{f, chains[f.ID]})
+		}
+	}
+	return out
 }
 
 func (s *Server) exportForm(r *http.Request, snap *db.Snapshot, ids []int64) (*exportForm, bool) {
-	f := &exportForm{IDs: ids, Formats: store.ExportFormats(snap, ids)}
+	f := &exportForm{IDs: ids, Formats: exportChoices(store.ExportFormats(snap, ids))}
 	if len(ids) == 0 || len(f.Formats) == 0 {
 		return f, false
 	}
@@ -100,21 +171,38 @@ func (s *Server) exportSubmit(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, dbPath(ds.DBName)+"export?"+q.Encode(), http.StatusSeeOther)
 		return
 	}
+	// The overlay that shows an export asks for it in the background.
+	asJSON := strings.Contains(r.Header.Get("Accept"), "application/json")
 	f, ok := s.exportForm(r, snap, formIDs(r.PostForm["id"]))
 	if !ok {
+		if asJSON {
+			s.jsonError(w, r, http.StatusBadRequest, "export.error.selection")
+			return
+		}
 		s.render(w, r, http.StatusBadRequest, "error", &page{Title: "export.title", Error: "export.error.selection"})
 		return
 	}
-	f.Format, _ = strconv.Atoi(r.PostFormValue("format"))
+	id, _ := strconv.Atoi(r.PostFormValue("format"))
+	known := f.choose(id, r.PostFormValue("chain") != "")
 	f.Comment = r.PostFormValue("comment") != ""
 	p := &page{Title: "export.title", Tab: typeTabs[f.Formats[0].Type], Data: map[string]any{"F": f}}
 	fail := func(key string) {
+		if asJSON {
+			s.jsonError(w, r, http.StatusUnprocessableEntity, key)
+			return
+		}
 		p.Error = key
 		s.render(w, r, http.StatusUnprocessableEntity, "export", p)
 	}
-	format, ok := codec.FormatByID(f.Format)
-	if !ok {
+	if !known {
 		fail("export.error.format")
+		return
+	}
+	format := f.Effective()
+	action := r.PostFormValue("action")
+	show := action == "show-text" || action == "show-base64"
+	if show && !format.Text() {
+		fail("export.error.binary")
 		return
 	}
 	pw, pw2 := []byte(r.PostFormValue("password")), []byte(r.PostFormValue("password2"))
@@ -135,7 +223,7 @@ func (s *Server) exportSubmit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	kr := ds.Keyring()
-	res, err := ds.Handle.Export(r.Context(), store.ExportRequest{Format: f.Format, IDs: f.IDs, Password: pw, PEMComment: f.Comment,
+	res, err := ds.Handle.Export(r.Context(), store.ExportRequest{Format: format.ID, IDs: f.IDs, Password: pw, PEMComment: f.Comment,
 		Keyring: kr, Keys: keyPasswords(r, snap), T: s.printer(r).T})
 	switch {
 	case errors.Is(err, store.ErrNeedKeyPassword):
@@ -148,16 +236,27 @@ func (s *Server) exportSubmit(w http.ResponseWriter, r *http.Request) {
 		fail("export.error.nopassword")
 		return
 	case err != nil:
-		s.log.Warn("export failed", "db", ds.DBName, "format", f.Format, "err", err)
+		s.log.Warn("export failed", "db", ds.DBName, "format", format.ID, "err", err)
+		if asJSON {
+			s.writeJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": s.printer(r).T("export.error.failed", err.Error())})
+			return
+		}
 		p.Error, p.ErrorArg = "export.error.failed", err.Error()
 		s.render(w, r, http.StatusUnprocessableEntity, "export", p)
 		return
 	}
 	if format.Flags&codec.FPrivate != 0 {
-		s.log.Info("private key exported", "db", ds.DBName, "items", f.IDs, "format", f.Format, "ip", clientIP(r))
+		s.log.Info("private key exported", "db", ds.DBName, "items", f.IDs, "format", format.ID, "ip", clientIP(r))
 	}
-	if r.PostFormValue("action") == "show" && res.Text {
+	if show {
 		f.Text, f.Filename = string(res.Data), res.Filename
+		if action == "show-base64" {
+			f.Text = codec.Base64(res.Data)
+		}
+		if asJSON {
+			s.writeJSON(w, http.StatusOK, map[string]string{"filename": f.Filename, "text": f.Text})
+			return
+		}
 		s.render(w, r, http.StatusOK, "export", p)
 		return
 	}

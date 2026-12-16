@@ -900,6 +900,17 @@ fieldset.formats { gap: 2px; }
 label.format { display: flex; gap: 8px; align-items: flex-start; color: var(--fg); padding: 4px 0; border-bottom: 1px solid var(--line); }
 label.format:last-child { border-bottom: none; }
 label.format input { margin-top: 4px; }
+/* The export form: a format's help, the password of encrypted formats and
+   the "Show as" menu, a popover that app.js places at its button. */
+.stack .export-help { margin: 0 0 4px; }
+.export-help .badge[hidden] { display: none; }
+.export-password:not([hidden]) { display: grid; gap: 6px; }
+.stack .actionbar button { margin-top: 0; }
+.showas { display: inline-flex; align-items: center; gap: .45rem; }
+.showas svg.icon { width: 16px; height: 16px; }
+.showas:disabled { cursor: not-allowed; }
+.showas-panel { position: fixed; inset: auto; margin: 0; width: max-content; min-width: 11rem; }
+.showas-panel:not(:popover-open) { display: none; }
 .files { margin: 0 0 12px; padding-left: 20px; }
 table.list td.col-sel, table.list th.col-sel { width: 1%; padding-right: 0; }
 

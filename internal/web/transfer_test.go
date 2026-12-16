@@ -7,16 +7,104 @@ import (
 	"crypto/rand"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/base64"
+	"encoding/json"
 	"encoding/pem"
 	"io"
 	"math/big"
 	"mime/multipart"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
 )
+
+// chainOffRE matches the export form's chain switch when it is disabled.
+var chainOffRE = regexp.MustCompile(`name="chain" value="1" disabled`)
+
+func TestExportChainAndShow(t *testing.T) {
+	ts, _ := newTestServer(t)
+	c := client(t, ts)
+	csrf := login(t, ts, c)
+	send := func(path string, v url.Values, accept string) (*http.Response, string) {
+		t.Helper()
+		v.Set("csrf", csrf)
+		req, _ := http.NewRequest("POST", ts.URL+path, strings.NewReader(v.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		if accept != "" {
+			req.Header.Set("Accept", accept)
+		}
+		r, err := c.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r, body(t, r)
+	}
+	create := func(v url.Values) string {
+		t.Helper()
+		for k, x := range map[string]string{"subj.0.key": "CN", "subj.0.val": v.Get("name"), "keymode": "new", "newkey": "EC:P-256",
+			"hash": "sha256", "notbefore": "2026-01-01T00:00", "validn": "1", "validunit": "y"} {
+			v.Set(k, x)
+		}
+		r, _ := send("/db/cs/new/cert", v, "")
+		_, id, ok := strings.Cut(r.Header.Get("Location"), "/item/")
+		if !ok {
+			t.Fatalf("create %s: %d", v.Get("name"), r.StatusCode)
+		}
+		id, _, _ = strings.Cut(id, "?")
+		return id
+	}
+	send("/", url.Values{"name": {"cs"}, "password": {"password1"}, "password2": {"password1"}}, "")
+	send("/db/cs/login", url.Values{"password": {"password1"}}, "")
+	root := create(url.Values{"name": {"Root"}, "signer": {"self"}, "ca": {"1"}, "subkey": {"1"}, "ku.5": {"1"}})
+	leaf := create(url.Values{"name": {"Leaf"}, "signer": {root}})
+	export := func(id, format, action string, more ...string) (*http.Response, string) {
+		t.Helper()
+		v := url.Values{"id": {id}, "format": {format}, "action": {action}}
+		for i := 0; i+1 < len(more); i += 2 {
+			v.Set(more[i], more[i+1])
+		}
+		accept := ""
+		if strings.HasPrefix(action, "show") {
+			accept = "application/json"
+		}
+		return send("/db/cs/export", v, accept)
+	}
+
+	r, _ := c.Get(ts.URL + "/db/cs/export?id=" + leaf)
+	if b := body(t, r); chainOffRE.MatchString(b) || strings.Count(b, " data-chain=") != 4 {
+		t.Fatalf("the certificate's chain switch, %d formats with a chain", strings.Count(b, " data-chain="))
+	}
+	for _, x := range []struct {
+		id, format, chain string
+		certs             int
+	}{{leaf, "1", "", 1}, {leaf, "1", "1", 2}, {leaf, "2", "", 2}, {root, "1", "1", 1}, {leaf, "6", "1", 1}} {
+		r, b := export(x.id, x.format, "download", "chain", x.chain)
+		if r.StatusCode != http.StatusOK || strings.Count(b, "BEGIN CERTIFICATE") != x.certs {
+			t.Errorf("format %s, chain %q: %d, %d certificates, want %d", x.format, x.chain, r.StatusCode, strings.Count(b, "BEGIN CERTIFICATE"), x.certs)
+		}
+	}
+
+	_, file := export(leaf, "1", "download", "chain", "1")
+	for action, want := range map[string]string{"show-text": file, "show-base64": base64.StdEncoding.EncodeToString([]byte(file))} {
+		r, b := export(leaf, "1", action, "chain", "1")
+		var out map[string]string
+		if err := json.Unmarshal([]byte(b), &out); err != nil || r.StatusCode != http.StatusOK || out["text"] != want || out["filename"] != "Leaf.pem" {
+			t.Errorf("%s: %d %v %v", action, r.StatusCode, err, out)
+		}
+	}
+	for _, x := range []struct{ format, want string }{
+		{"13", "only be downloaded"}, {"8", "only be downloaded"}, {"15", "only be downloaded"}, // binary
+		{"7", "enter an export password"}, {"38", "Choose a format"}, {"40", "Choose a format"}} {
+		r, b := export(leaf, x.format, "show-text")
+		var out map[string]string
+		if err := json.Unmarshal([]byte(b), &out); err != nil || r.StatusCode != http.StatusUnprocessableEntity || !strings.Contains(out["error"], x.want) {
+			t.Errorf("show format %s: %d %v %v", x.format, r.StatusCode, err, out)
+		}
+	}
+}
 
 func TestTransferPages(t *testing.T) {
 	ts, _ := newTestServer(t)
@@ -43,15 +131,17 @@ func TestTransferPages(t *testing.T) {
 	root := strings.Split(strings.Split(loc, "/item/")[1], "?")[0]
 
 	r, _ = c.Get(ts.URL + "/db/tx/export?id=" + root)
-	if b := body(t, r); r.StatusCode != 200 || !strings.Contains(b, "PKCS #12 chain") && !strings.Contains(b, "PKCS #12") {
-		t.Fatalf("export page: %d", r.StatusCode)
+	if b := body(t, r); r.StatusCode != 200 || strings.Count(b, ">PEM (.crt)</option>") != 1 || strings.Count(b, ">PKCS #12 (.pfx)</option>") != 1 ||
+		strings.Contains(b, "chain (.") || strings.Contains(b, "unusable") || strings.Contains(b, "OpenSSL config") ||
+		strings.Contains(b, `type="radio"`) || !chainOffRE.MatchString(b) {
+		t.Fatalf("export page: %d\n%s", r.StatusCode, b)
 	}
 	r = post("/db/tx/export", url.Values{"id": {root}, "format": {"1"}, "action": {"download"}})
 	if cd := r.Header.Get("Content-Disposition"); !strings.Contains(cd, `filename=Root.crt`) || !strings.Contains(body(t, r), "BEGIN CERTIFICATE") {
 		t.Fatalf("PEM download: %q", cd)
 	}
-	r = post("/db/tx/export", url.Values{"id": {root}, "format": {"1"}, "action": {"show"}})
-	if b := body(t, r); !strings.Contains(b, "data-copy") || !strings.Contains(b, "BEGIN CERTIFICATE") {
+	r = post("/db/tx/export", url.Values{"id": {root}, "format": {"1"}, "action": {"show-text"}})
+	if b := body(t, r); !strings.Contains(b, `id="export-show" aria-labelledby="export-show-h" open data-autoopen`) || !strings.Contains(b, "BEGIN CERTIFICATE") {
 		t.Fatal("show as text")
 	}
 	r = post("/db/tx/export", url.Values{"id": {root}, "format": {"15"}})
