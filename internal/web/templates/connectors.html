@@ -28,7 +28,7 @@
 <table class="list" id="tbl-connectors">
   <thead><tr>
     <th class="col-sel"><input type="checkbox" data-select-all="connsel" aria-label="{{T "list.selectall"}}" title="{{T "list.selectall"}}"></th>
-    <th class="col-name">{{T "connector.name"}}</th>{{range .Data.Columns}}<th class="col-{{.Key}}">{{T .Label}}</th>{{end}}
+    <th class="col-name">{{T "connector.name"}}</th>{{range .Data.Columns}}<th class="col-{{.Key}}">{{T .Label}}</th>{{end}}{{template "rowmenuth"}}
   </tr></thead>
   <tbody id="rows">{{template "connectorrows" .}}</tbody>
 </table>
@@ -56,8 +56,9 @@
   <td class="col-status">{{if .Problem}}<span class="warn">{{T (print "connector.problem." .Problem)}}</span>{{else}}{{T "connector.active"}}{{end}}</td>
   <td class="col-issued">{{.Issued}}</td>
   <td class="col-lastused">{{time .C.LastUsed}}</td>
+  {{template "rowmenu" (dict "ID" .C.ID "Name" .C.Name "Href" (print "/db/" $db "/connectors/" .C.ID) "Src" (print "/db/" $db "/connectors/" .C.ID "/menu"))}}
 </tr>
 {{else}}
-<tr><td></td><td colspan="7" class="muted">{{if .Data.Total}}{{T "list.none"}}{{else}}{{T "connector.none"}}{{end}}</td></tr>
+<tr><td></td><td colspan="7" class="muted">{{if .Data.Total}}{{T "list.none"}}{{else}}{{T "connector.none"}}{{end}}</td><td></td></tr>
 {{end}}
 {{end}}

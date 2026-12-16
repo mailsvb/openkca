@@ -331,11 +331,14 @@ func (s *Server) header(r *http.Request, ds *session.Session) *dbHeader {
 	return h
 }
 
-// hereURI is the request's path and query without the one-time
-// parameters (notices, errors, open dialogs).
+// oneTimeParams are the parameters that do not belong to a page's
+// address: notices, errors and open dialogs (app.js has the same list).
+var oneTimeParams = []string{"notice", "n", "error", "dialog", "reauth", "reauth_error", "activity", "row", "rowdialog", "rowerror"}
+
+// hereURI is the request's path and query without the one-time parameters.
 func hereURI(r *http.Request) string {
 	q := r.URL.Query()
-	for _, k := range []string{"notice", "n", "error", "dialog", "reauth", "reauth_error"} {
+	for _, k := range oneTimeParams {
 		q.Del(k)
 	}
 	if len(q) == 0 {

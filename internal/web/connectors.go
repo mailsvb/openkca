@@ -645,7 +645,7 @@ func (s *Server) renderConnector(w http.ResponseWriter, r *http.Request, id int6
 	scheme := "https"
 	data := map[string]any{
 		"C": c, "Cfg": cfg, "CA": ca, "Problem": s.connectorProblem(r, snap, c), "Issued": issued, "Password": password,
-		"URL": scheme + "://" + host + estserver.PathPrefix + c.Label + "/",
+		"URL": scheme + "://" + host + estserver.PathPrefix + c.Label + "/", "P": "",
 	}
 	// ?dialog=delete shows the delete dialog open, with the error of a
 	// failed attempt inside it.
@@ -656,6 +656,30 @@ func (s *Server) renderConnector(w http.ResponseWriter, r *http.Request, id int6
 		}
 	}
 	s.render(w, r, http.StatusOK, "connector", &page{Title: "connector.title", Tab: "connectors", Data: data})
+}
+
+// connectorMenu answers with a connector's actions and their dialog, for
+// the menu of its row in the list (see itemMenu).
+func (s *Server) connectorMenu(w http.ResponseWriter, r *http.Request) {
+	snap, err := dbSession(r).Handle.Snapshot(r.Context())
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	c := connectorID(r, snap)
+	if c == nil {
+		http.NotFound(w, r)
+		return
+	}
+	q := r.URL.Query()
+	data := map[string]any{"C": c, "P": rowPrefix, "ListBack": rowBack(q.Get("back"), dbSession(r).DBName)}
+	if q.Get("dialog") == "delete" {
+		data["Dialog"] = "delete"
+		if e := q.Get("error"); e == "connector.err.confirm" {
+			data["DialogError"] = e
+		}
+	}
+	s.render(w, r, http.StatusOK, "connectorrowmenu", &page{Tab: "connectors", Data: data})
 }
 
 func (s *Server) connectorToggle(w http.ResponseWriter, r *http.Request) {
@@ -680,7 +704,9 @@ func (s *Server) connectorToggle(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
-	s.redirect(w, r, s.connectorPath(r, "/"+strconv.FormatInt(c.ID, 10)))
+	if !s.afterRow(w, r, c.ID, "") {
+		s.redirect(w, r, s.connectorPath(r, "/"+strconv.FormatInt(c.ID, 10)))
+	}
 }
 
 // connectorPassword replaces the password with a generated one, shown once.
@@ -730,14 +756,18 @@ func (s *Server) connectorDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.PostFormValue("confirm") != c.Label {
-		s.redirect(w, r, s.connectorPath(r, "/"+strconv.FormatInt(c.ID, 10)+"?dialog=delete&error=connector.err.confirm"))
+		if !s.afterRow(w, r, c.ID, "dialog=delete&error=connector.err.confirm") {
+			s.redirect(w, r, s.connectorPath(r, "/"+strconv.FormatInt(c.ID, 10)+"?dialog=delete&error=connector.err.confirm"))
+		}
 		return
 	}
 	if err := ds.Handle.DeleteConnector(r.Context(), c.ID); err != nil {
 		s.fail(w, r, err)
 		return
 	}
-	s.redirect(w, r, s.connectorPath(r, ""))
+	if !s.afterRow(w, r, c.ID, "notice=deleted&n=1") {
+		s.redirect(w, r, s.connectorPath(r, ""))
+	}
 }
 
 // connectorTest evaluates a pasted CSR against the connector's rules
@@ -818,6 +848,7 @@ func (s *Server) renderConnectorTest(w http.ResponseWriter, r *http.Request, c *
 		cfg, _ := est.Parse([]byte(c.Config))
 		data["Cfg"], data["CA"], data["Problem"] = cfg, certByID(snap, c.CAID), s.connectorProblem(r, snap, c)
 		data["Issued"] = store.IssuedBy(snap, c.ID)
+		data["P"] = ""
 		data["URL"] = "https://" + r.Host + estserver.PathPrefix + c.Label + "/"
 		delete(data, "fragment")
 	}

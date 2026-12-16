@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"errors"
 	"net/http"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -31,6 +32,60 @@ func (s *Server) toItem(w http.ResponseWriter, r *http.Request, id int64, query 
 	http.Redirect(w, r, target, http.StatusSeeOther)
 }
 
+// rowPrefix goes before the ids of a row menu's dialogs, as the page they
+// are added to has dialogs of its own.
+const rowPrefix = "row-"
+
+// rowBack is the page of the table an action was started from, "" when it
+// was started elsewhere or back is not a page of the database.
+func rowBack(back, dbName string) string {
+	if b := backPath(back, dbName); b != dbPath(dbName) {
+		return b
+	}
+	return ""
+}
+
+// backWithQuery adds the parameters to the address back, in place of the
+// one-time parameters it may still have.
+func backWithQuery(back string, add url.Values) string {
+	path, query, _ := strings.Cut(back, "?")
+	q, _ := url.ParseQuery(query)
+	for _, k := range oneTimeParams {
+		q.Del(k)
+	}
+	for k, v := range add {
+		q[k] = v
+	}
+	if len(q) == 0 {
+		return path
+	}
+	return path + "?" + q.Encode()
+}
+
+// afterItem returns from an item's action to the table whose row menu
+// started it, else to the item's page. A dialog that failed is named in
+// row, rowdialog and rowerror: app.js opens it again over the table.
+func (s *Server) afterItem(w http.ResponseWriter, r *http.Request, id int64, query string) {
+	if !s.afterRow(w, r, id, query) {
+		s.toItem(w, r, id, query)
+	}
+}
+
+// afterRow is afterItem for any row with a menu; it reports false when the
+// action was not started from one.
+func (s *Server) afterRow(w http.ResponseWriter, r *http.Request, id int64, query string) bool {
+	back := rowBack(r.PostFormValue("back"), dbSession(r).DBName)
+	if back == "" {
+		return false
+	}
+	q, _ := url.ParseQuery(query)
+	if d := q.Get("dialog"); d != "" {
+		q = url.Values{"row": {strconv.FormatInt(id, 10)}, "rowdialog": {d}, "rowerror": {q.Get("error")}}
+	}
+	s.redirect(w, r, backWithQuery(back, q))
+	return true
+}
+
 func (s *Server) toList(w http.ResponseWriter, r *http.Request, tab, query string) {
 	target := dbPath(dbSession(r).DBName) + tab
 	if query != "" {
@@ -54,14 +109,14 @@ func (s *Server) renameItem(w http.ResponseWriter, r *http.Request) {
 	name := strings.TrimSpace(r.PostFormValue("name"))
 	comment := strings.ReplaceAll(r.PostFormValue("comment"), "\r\n", "\n")
 	if name == "" {
-		s.toItem(w, r, id, "error=item.error.noname&dialog=rename")
+		s.afterItem(w, r, id, "error=item.error.noname&dialog=rename")
 		return
 	}
 	if err := ds.Handle.Rename(r.Context(), id, name, comment); err != nil {
 		s.fail(w, r, err)
 		return
 	}
-	s.toItem(w, r, id, "notice=saved")
+	s.afterItem(w, r, id, "notice=saved")
 }
 
 func (s *Server) deleteItem(w http.ResponseWriter, r *http.Request) {
@@ -99,6 +154,10 @@ func (s *Server) deleteItem(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.log.Info("deleted", "db", ds.DBName, "id", id)
+	if rowBack(r.PostFormValue("back"), ds.DBName) != "" {
+		s.afterItem(w, r, id, "notice=deleted")
+		return
+	}
 	if ca != 0 {
 		s.toItem(w, r, ca, "notice=deleted")
 		return
@@ -155,7 +214,7 @@ func (s *Server) markSigned(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
-	s.toItem(w, r, id, "notice=saved")
+	s.afterItem(w, r, id, "notice=saved")
 }
 
 func (s *Server) extractKey(w http.ResponseWriter, r *http.Request) {
@@ -166,7 +225,7 @@ func (s *Server) extractKey(w http.ResponseWriter, r *http.Request) {
 	}
 	kid, err := dbSession(r).Handle.ExtractPublicKey(r.Context(), id)
 	if err != nil {
-		s.toItem(w, r, id, "error=item.error.extract")
+		s.afterItem(w, r, id, "error=item.error.extract")
 		return
 	}
 	s.toItem(w, r, kid, "notice=created")
@@ -184,10 +243,10 @@ func (s *Server) toRequest(w http.ResponseWriter, r *http.Request) {
 	rid, err := ds.Handle.CertToRequest(r.Context(), id, kr, keyPasswords(r, snap))
 	switch {
 	case errors.Is(err, store.ErrNeedKeyPassword):
-		s.toItem(w, r, id, "error=item.error.keypass&dialog=torequest")
+		s.afterItem(w, r, id, "error=item.error.keypass&dialog=torequest")
 	case err != nil:
 		s.log.Warn("transform to request failed", "id", id, "err", err)
-		s.toItem(w, r, id, "error=item.error.torequest")
+		s.afterItem(w, r, id, "error=item.error.torequest")
 	default:
 		s.toItem(w, r, rid, "notice=created")
 	}
@@ -212,19 +271,19 @@ func (s *Server) keyPassword(w http.ResponseWriter, r *http.Request) {
 	} else {
 		n1, n2 := r.PostFormValue("new"), r.PostFormValue("new2")
 		if n1 == "" || n1 != n2 {
-			s.toItem(w, r, id, "error=keypw.error.mismatch&dialog=password")
+			s.afterItem(w, r, id, "error=keypw.error.mismatch&dialog=password")
 			return
 		}
 		err = ds.Handle.SetKeyPassword(r.Context(), id, kr, kp, []byte(n1))
 	}
 	switch {
 	case errors.Is(err, store.ErrNeedKeyPassword), errors.Is(err, pki.ErrWrongPassword):
-		s.toItem(w, r, id, "error=keypw.error.current&dialog=password")
+		s.afterItem(w, r, id, "error=keypw.error.current&dialog=password")
 	case err != nil:
 		s.fail(w, r, err)
 	default:
 		s.log.Info("key password changed", "db", ds.DBName, "id", id, "action", r.PostFormValue("action"))
-		s.toItem(w, r, id, "notice=keypw")
+		s.afterItem(w, r, id, "notice=keypw")
 	}
 }
 
@@ -285,7 +344,7 @@ func (s *Server) toTemplate(w http.ResponseWriter, r *http.Request) {
 	tid, err := dbSession(r).Handle.TemplateFromItem(r.Context(), id)
 	if err != nil {
 		s.log.Warn("transform to template failed", "id", id, "err", err)
-		s.toItem(w, r, id, "error=item.error.totemplate")
+		s.afterItem(w, r, id, "error=item.error.totemplate")
 		return
 	}
 	s.toItem(w, r, tid, "notice=created")

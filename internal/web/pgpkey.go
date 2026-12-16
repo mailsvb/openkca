@@ -303,6 +303,7 @@ func (s *Server) pgpKeyPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p := &page{}
+	itemMessages(p, r.URL.Query())
 	switch n := r.URL.Query().Get("notice"); n {
 	case "created", "subkey", "removed":
 		p.Notice = "pgpkey.notice." + n

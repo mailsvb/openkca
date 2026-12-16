@@ -6,13 +6,7 @@
   <details class="menu keymenu">
     <summary class="button secondary" title="{{T "actions.options"}}" aria-label="{{T "actions.options"}}">{{template "icon" "options"}}<span class="btn-label">{{T "actions.options"}}</span></summary>
     <div class="menu-panel">
-      <a class="menu-item" href="/db/{{$db}}/connectors/{{$c.ID}}/edit">{{template "icon" "templates"}}{{T "connector.edit"}}</a>
-      <form method="post" action="/db/{{$db}}/connectors/{{$c.ID}}/toggle"><input type="hidden" name="csrf" value="{{.CSRF}}">
-        <button type="submit" class="menu-item">{{if $c.Enabled}}{{template "icon" "alert-circle"}}{{T "connector.disable"}}{{else}}{{template "icon" "check-circle"}}{{T "connector.enable"}}{{end}}</button></form>
-      <form method="post" action="/db/{{$db}}/connectors/{{$c.ID}}/password"><input type="hidden" name="csrf" value="{{.CSRF}}">
-        <button type="submit" class="menu-item">{{template "icon" "password"}}{{T "connector.newpassword"}}</button></form>
-      <hr class="menu-sep">
-      <a class="menu-item danger" href="/db/{{$db}}/connectors/{{$c.ID}}?dialog=delete" data-open-dialog="dlg-delete">{{template "icon" "trash"}}{{T "connector.delete"}}</a>
+{{template "connectoractions" .}}
     </div>
   </details>
 </div>
@@ -58,15 +52,7 @@
   {{else}}<p class="muted">{{T "connector.issued.none"}}</p>{{end}}
 </section>
 
-{{template "dialoghead" (dict "ID" "delete" "D" (dict "Dialog" (or .Data.Dialog "") "DialogError" .Data.DialogError "Item" (dict "Name" $c.Name)) "Icon" "trash" "Title" "connector.delete" "Danger" true)}}
-      <form method="post" action="/db/{{$db}}/connectors/{{$c.ID}}/delete">
-        <input type="hidden" name="csrf" value="{{.CSRF}}">
-        <p>{{T "connector.delete.help" $c.Label}}</p>
-        <label for="cd-confirm">{{T "connector.delete.confirm"}}</label>
-        <input type="text" id="cd-confirm" name="confirm" autocomplete="off" required>
-        <div class="dialog-actions"><button type="submit" class="danger">{{T "connector.delete"}}</button><button type="submit" class="secondary dialog-cancel" formmethod="dialog" formnovalidate>{{T "dialog.cancel"}}</button></div>
-      </form>
-{{template "dialogfoot"}}
+{{template "connectordialogs" .}}
 {{template "foot" .}}
 
 {{define "connectortest"}}
@@ -83,4 +69,28 @@
   <dt>{{T "editor.validity"}}</dt><dd>{{.Data.Validity}}</dd>
 </dl>
 {{end}}{{end}}
+{{end}}
+
+{{/* connectoractions: the entries of a connector's Options menu and of its
+     row menu in the list; connectordialogs: their dialogs. */}}
+{{define "connectoractions"}}{{$db := .DB.Name}}{{$c := .Data.C}}
+<a class="menu-item" href="/db/{{$db}}/connectors/{{$c.ID}}/edit">{{template "icon" "templates"}}{{T "connector.edit"}}</a>
+<form method="post" action="/db/{{$db}}/connectors/{{$c.ID}}/toggle">{{template "backhidden" .}}
+  <button type="submit" class="menu-item">{{if $c.Enabled}}{{template "icon" "alert-circle"}}{{T "connector.disable"}}{{else}}{{template "icon" "check-circle"}}{{T "connector.enable"}}{{end}}</button></form>
+<form method="post" action="/db/{{$db}}/connectors/{{$c.ID}}/password">{{template "backhidden" .}}
+  <button type="submit" class="menu-item">{{template "icon" "password"}}{{T "connector.newpassword"}}</button></form>
+<hr class="menu-sep">
+<a class="menu-item danger" href="/db/{{$db}}/connectors/{{$c.ID}}?dialog=delete" data-open-dialog="dlg-{{.Data.P}}delete">{{template "icon" "trash"}}{{T "connector.delete"}}</a>
+{{end}}
+
+{{define "connectordialogs"}}{{$db := .DB.Name}}{{$c := .Data.C}}
+{{template "dialoghead" (dict "ID" "delete" "D" (dict "P" .Data.P "Dialog" (or .Data.Dialog "") "DialogError" .Data.DialogError "Item" (dict "Name" $c.Name)) "Icon" "trash" "Title" "connector.delete" "Danger" true)}}
+      <form method="post" action="/db/{{$db}}/connectors/{{$c.ID}}/delete">
+        {{template "backhidden" .}}
+        <p>{{T "connector.delete.help" $c.Label}}</p>
+        <label for="{{.Data.P}}cd-confirm">{{T "connector.delete.confirm"}}</label>
+        <input type="text" id="{{.Data.P}}cd-confirm" name="confirm" autocomplete="off" required>
+        <div class="dialog-actions"><button type="submit" class="danger">{{T "connector.delete"}}</button><button type="submit" class="secondary dialog-cancel" formmethod="dialog" formnovalidate>{{T "dialog.cancel"}}</button></div>
+      </form>
+{{template "dialogfoot"}}
 {{end}}

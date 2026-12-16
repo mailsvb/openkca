@@ -750,7 +750,7 @@
   }
   document.addEventListener("click", function (ev) {
     var a = ev.target.closest ? ev.target.closest("a[data-open-dialog], button[data-confirm-dialog], a.nav-disabled, tr[data-open-dialog]") : null;
-    if (a && a.tagName === "TR" && ev.target.closest("a, button, input, select, label, summary")) { return; }
+    if (a && a.tagName === "TR" && ev.target.closest("a, button, input, select, label, summary, [popover]")) { return; }
     if (!a) {
       // A click on the backdrop (outside the box) closes the dialog.
       if (ev.target.tagName === "DIALOG" && ev.target.classList.contains("dialog")) { ev.target.close(); }
@@ -763,6 +763,15 @@
       ev.preventDefault();
       var menu = a.closest("details.menu");
       if (menu) { menu.removeAttribute("open"); }
+      var row = a.closest("[data-rowmenu]");
+      if (row && row.matches(":popover-open")) { row.hidePopover(); }
+      // A folded part of the dialog to open with it, such as a password change.
+      var part = document.getElementById(a.getAttribute("data-open-section"));
+      if (part) {
+        part.open = true;
+        var field = part.querySelector("input:not([type=hidden])");
+        if (field) { field.focus(); }
+      }
       document.documentElement.classList.remove("sidebar-open");
     }
   });
@@ -848,6 +857,7 @@
   });
   function init() { document.querySelectorAll("form[data-export-form]").forEach(sync); }
   document.addEventListener("DOMContentLoaded", init);
+  document.addEventListener("htmx:afterSwap", init);
   window.addEventListener("pageshow", init); // the browser may restore the form
 
   // The menu of "Show as" lies in the top layer, below its button or, when
@@ -1428,6 +1438,121 @@
   window.addEventListener("resize", function () {
     document.querySelectorAll("details.dbmenu[open]").forEach(function (m) { m.open = false; });
   });
+})();
+
+// Row menus ([data-rowmenu], rowmenu.html): the panel goes below its three
+// dots or, when there is no room, above them. With data-src its entries
+// and their dialogs are loaded when it opens; the address of this page goes
+// along as back, where the actions return to. The dialogs lie outside the
+// table, in #rowdialogs. After a failed action the address names its row
+// and dialog (row, rowdialog, rowerror), which opens again.
+(function () {
+  "use strict";
+  // Parameters that are not part of the page's address (render.go oneTimeParams).
+  var ONCE = ["notice", "n", "error", "dialog", "reauth", "reauth_error", "activity", "row", "rowdialog", "rowerror"];
+  function here() {
+    var url = new URL(location.href);
+    ONCE.forEach(function (k) { url.searchParams.delete(k); });
+    return url.pathname + url.search;
+  }
+  function button(panel) { return document.querySelector('[popovertarget="' + panel.id + '"]'); }
+  function place(panel) {
+    var btn = button(panel);
+    if (!btn) { return; }
+    var r = btn.getBoundingClientRect(), w = panel.offsetWidth, h = panel.offsetHeight;
+    var y = r.bottom + 4;
+    if (y + h > window.innerHeight - 8) { y = r.top - 4 - h >= 8 ? r.top - 4 - h : Math.max(8, window.innerHeight - h - 8); }
+    panel.style.left = Math.max(8, Math.min(r.right, document.documentElement.clientWidth - 8) - w) + "px";
+    panel.style.top = y + "px";
+  }
+  function fetchMenu(panel, extra) {
+    var q = new URLSearchParams(extra || {});
+    q.set("back", here());
+    return fetch(panel.getAttribute("data-src") + "?" + q, { credentials: "same-origin", headers: { "Accept": "text/html" } })
+      .then(function (res) { return res.text(); })
+      .then(function (html) {
+        var doc = new DOMParser().parseFromString(html, "text/html");
+        var items = doc.querySelector("[data-rowmenu-items]"), dialogs = doc.querySelector("[data-rowmenu-dialogs]");
+        // Not a menu: the session ended, or the row is gone.
+        if (!items || !dialogs) { throw new Error("no menu"); }
+        return { items: items, dialogs: dialogs };
+      });
+  }
+  // Only one menu is open at a time, so its dialogs replace the last ones.
+  function setDialogs(dialogs) {
+    var box = document.getElementById("rowdialogs");
+    if (!box) {
+      box = document.createElement("div");
+      box.id = "rowdialogs";
+      document.getElementById("main").appendChild(box);
+    }
+    box.replaceChildren();
+    // An item's page has the overlay for exports already.
+    var show = dialogs.querySelector("#export-show");
+    if (show && document.getElementById("export-show")) { show.remove(); }
+    box.append.apply(box, Array.from(dialogs.childNodes));
+    if (window.htmx) { window.htmx.process(box); }
+    box.dispatchEvent(new CustomEvent("htmx:afterSwap", { bubbles: true, detail: { target: box, elt: box } }));
+    return box;
+  }
+  document.addEventListener("toggle", function (ev) {
+    var panel = ev.target;
+    if (!panel.matches || !panel.matches("[data-rowmenu]")) { return; }
+    var btn = button(panel), open = ev.newState === "open";
+    if (btn) { btn.classList.toggle("active", open); }
+    if (!open) { return; }
+    place(panel);
+    if (!panel.hasAttribute("data-src")) { return; }
+    panel.setAttribute("aria-busy", "true");
+    fetchMenu(panel).then(function (menu) {
+      panel.removeAttribute("aria-busy");
+      if (!panel.isConnected || !panel.matches(":popover-open")) { return; }
+      panel.replaceChildren.apply(panel, Array.from(menu.items.childNodes));
+      setDialogs(menu.dialogs);
+      place(panel);
+    }).catch(function () { window.location.reload(); });
+  }, true);
+  function hide(ev) {
+    document.querySelectorAll("[data-rowmenu]:popover-open").forEach(function (p) {
+      if (!ev || !ev.target.closest || !p.contains(ev.target)) { p.hidePopover(); }
+    });
+  }
+  window.addEventListener("resize", function () { hide(null); });
+  document.addEventListener("scroll", hide, true);
+
+  // The dialog of a failed action.
+  document.addEventListener("DOMContentLoaded", function () {
+    var url = new URL(location.href), row = url.searchParams.get("row"), dialog = url.searchParams.get("rowdialog");
+    if (!row || !dialog) { return; }
+    var err = url.searchParams.get("rowerror") || "";
+    ["row", "rowdialog", "rowerror"].forEach(function (k) { url.searchParams.delete(k); });
+    history.replaceState(history.state, "", url.pathname + url.search + url.hash);
+    var panel = document.getElementById("rm-" + row);
+    if (!panel || !panel.hasAttribute("data-src")) { return; }
+    fetchMenu(panel, { dialog: dialog, error: err }).then(function (menu) {
+      var dlg = setDialogs(menu.dialogs).querySelector("dialog[data-autoopen]");
+      if (dlg) { window.okcaShowDialog(dlg); }
+    }).catch(function () { /* the list stays as it is */ });
+  });
+
+  // The column's edge shows while the table goes on below it.
+  function edge(wrap) {
+    wrap.classList.toggle("more-right", wrap.scrollLeft + wrap.clientWidth < wrap.scrollWidth - 1);
+  }
+  var sizes = window.ResizeObserver ? new ResizeObserver(function (entries) {
+    entries.forEach(function (e) { edge(e.target.closest(".tablewrap")); });
+  }) : null;
+  function watch() {
+    document.querySelectorAll(".tablewrap:has(.col-actions)").forEach(function (wrap) {
+      edge(wrap);
+      if (sizes) { sizes.observe(wrap); sizes.observe(wrap.querySelector("table")); }
+    });
+  }
+  document.addEventListener("scroll", function (ev) {
+    if (ev.target.matches && ev.target.matches(".tablewrap")) { edge(ev.target); }
+  }, true);
+  document.addEventListener("DOMContentLoaded", watch);
+  document.addEventListener("htmx:afterSwap", watch);
 })();
 
 // Folded editor sections: the summary next to a section's heading

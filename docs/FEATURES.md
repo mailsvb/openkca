@@ -260,6 +260,12 @@
   Argon2 and AES-256-OCB for v6) and as revocation certificates. Select
   several items in a list to export them together; text formats can be
   shown as plain text or Base64 and copied.
+- Every row of a table has its actions in a menu behind three dots in the
+  last column, which stays in view when the table scrolls sideways: the
+  Options of an item or connector without opening its page, also for the
+  certificates and CRLs listed on a CA's page, and the actions of trashed
+  items, unlock methods, passkeys and revocations. Dialogs open over the
+  table, and the action returns to it with the search kept.
 - Import PEM (any number of blocks), DER, PKCS#7, PKCS#8 (encrypted with
   PBES2 using PBKDF2 or scrypt, with the PKCS#12 schemes such as
   PBE-SHA1-3DES, old OpenSSL's default, or with PBES1 MD5/SHA-1 and DES or

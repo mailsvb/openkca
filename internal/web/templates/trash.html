@@ -17,7 +17,7 @@
 <table class="list" id="tbl-trash">
   <thead><tr>
     <th class="col-sel"><input type="checkbox" data-select-all="trashsel" aria-label="{{T "trash.selectall"}}" title="{{T "trash.selectall"}}"></th>
-    <th class="col-name">{{T "col.name"}}</th><th class="col-type">{{T "trash.col.kind"}}</th><th class="col-trashed">{{T "trash.col.trashed"}}</th>
+    <th class="col-name">{{T "col.name"}}</th><th class="col-type">{{T "trash.col.kind"}}</th><th class="col-trashed">{{T "trash.col.trashed"}}</th>{{template "rowmenuth"}}
   </tr></thead>
   <tbody id="rows">{{template "trashrows" .}}</tbody>
 </table>
@@ -52,15 +52,16 @@
 {{end}}
 {{template "foot" .}}
 
-{{define "trashrows"}}
+{{define "trashrows"}}{{$db := .DB.Name}}
 {{range .Data.Rows}}
 <tr data-id="{{.ID}}">
   <td class="col-sel"><input type="checkbox" name="id" value="{{.ID}}" form="trashsel" aria-label="{{T "list.select"}}"{{if .Selected}} checked{{end}}></td>
   <td class="col-name">{{.Name}}</td>
   <td class="col-type">{{T (print "kind." .Kind)}}</td>
   <td class="col-trashed">{{time .Trashed}}</td>
+  {{template "rowmenu" (dict "ID" .ID "Name" .Name "Src" (print "/db/" $db "/trash/" .ID "/menu"))}}
 </tr>
 {{else}}
-<tr><td></td><td colspan="3" class="muted">{{if .Data.Total}}{{T "list.none"}}{{else}}{{T "trash.none"}}{{end}}</td></tr>
+<tr><td></td><td colspan="3" class="muted">{{if .Data.Total}}{{T "list.none"}}{{else}}{{T "trash.none"}}{{end}}</td><td></td></tr>
 {{end}}
 {{end}}

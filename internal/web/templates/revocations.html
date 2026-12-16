@@ -3,12 +3,12 @@
 {{template "backhead" (dict "Back" (print "/db/" $db "/item/" $ca.ID) "BackT" "nav.backtoitem" "Title" (T "rev.heading" $ca.Name))}}
 <div class="tablewrap">
 <table class="list">
-  <thead><tr><th>{{T "cert.serial"}}</th><th>{{T "crl.certificate"}}</th><th>{{T "crl.date"}}</th><th>{{T "rev.invaldate"}}</th><th>{{T "crl.reason"}}</th><th>{{T "rev.crlno"}}</th><th>{{T "rev.expires"}}</th><th>{{T "rev.status"}}</th></tr></thead>
+  <thead><tr><th>{{T "cert.serial"}}</th><th>{{T "crl.certificate"}}</th><th>{{T "crl.date"}}</th><th>{{T "rev.invaldate"}}</th><th>{{T "crl.reason"}}</th><th>{{T "rev.crlno"}}</th><th>{{T "rev.expires"}}</th><th>{{T "rev.status"}}</th>{{template "rowmenuth"}}</tr></thead>
   <tbody>
-  {{range .Data.Rows}}{{$row := .}}
+  {{range $i, $row := .Data.Rows}}
   <tr>
     <td class="mono">{{.Serial}}</td>
-    <td>{{if .Cert.ID}}<a href="/db/{{$db}}/item/{{.Cert.ID}}">{{.Cert.Name}}</a>{{end}}</td>
+    <td>{{.Cert.Name}}</td>
     <td>{{time .Date}}</td>
     <td colspan="2">
       <form method="post" class="inline-fields">
@@ -16,15 +16,22 @@
         <input type="datetime-local" name="invaldate" value="{{.InvalLocal}}" aria-label="{{T "rev.invaldate"}}">
         <select name="reason" aria-label="{{T "crl.reason"}}">{{range $reasons}}<option value="{{.Code}}"{{if eq .Code $row.ReasonBit}} selected{{end}}>{{T (print "reason." .Name)}}</option>{{end}}</select>
         <button type="submit" name="action" value="edit" class="secondary">{{T "actions.save"}}</button>
-        <button type="submit" name="action" value="delete" class="secondary">{{T "actions.delete"}}</button>
       </form>
     </td>
     <td>{{if .CRLNo}}{{.CRLNo}}{{end}}</td>
     <td>{{if not .Expires.IsZero}}{{time .Expires}}{{end}}</td>
     <td{{if ne .Status "rev.status.on"}} class="muted"{{end}}>{{T .Status}}</td>
+    {{template "rowmenuhead" (dict "ID" $i "Name" (or .Cert.Name .Serial))}}
+      {{if .Cert.ID}}<a class="menu-item" href="/db/{{$db}}/item/{{.Cert.ID}}">{{template "icon" "certs"}}{{T "rev.opencert"}}</a>
+      <hr class="menu-sep">{{end}}
+      <form method="post">
+        <input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="serial" value="{{.Serial}}">
+        <button type="submit" name="action" value="delete" class="menu-item danger">{{template "icon" "trash"}}{{T "rev.delete"}}</button>
+      </form>
+    {{template "rowmenufoot"}}
   </tr>
   {{else}}
-  <tr><td colspan="8" class="muted">{{T "rev.none"}}</td></tr>
+  <tr><td colspan="9" class="muted">{{T "rev.none"}}</td></tr>
   {{end}}
   </tbody>
 </table>

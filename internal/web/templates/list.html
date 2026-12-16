@@ -33,7 +33,7 @@
 </div>
 <div class="tablewrap">
 <table class="list" id="tbl-{{.Tab}}">
-  <thead><tr><th class="col-sel"><input type="checkbox" data-select-all="selform" aria-label="{{T "list.selectall"}}" title="{{T "list.selectall"}}"></th>{{range .Data.Columns}}<th class="col-{{.Key}}">{{T .Label}}</th>{{end}}</tr></thead>
+  <thead><tr><th class="col-sel"><input type="checkbox" data-select-all="selform" aria-label="{{T "list.selectall"}}" title="{{T "list.selectall"}}"></th>{{range .Data.Columns}}<th class="col-{{.Key}}">{{T .Label}}</th>{{end}}{{template "rowmenuth"}}</tr></thead>
   <tbody id="rows">{{template "rows" .}}</tbody>
 </table>
 </div>
@@ -66,8 +66,9 @@
   {{- else}}{{$v}}{{end -}}
   </td>
 {{end}}
+{{template "rowmenu" (dict "ID" $row.ID "Name" (index $row.Cells "name") "Href" (print "/db/" $db "/item/" $row.ID) "Src" (print "/db/" $db "/item/" $row.ID "/menu"))}}
 </tr>
 {{else}}
-<tr><td></td><td colspan="{{len $cols}}" class="muted">{{T "list.none"}}</td></tr>
+<tr><td></td><td colspan="{{len $cols}}" class="muted">{{T "list.none"}}</td><td></td></tr>
 {{end}}
 {{end}}

@@ -3,6 +3,7 @@ package web
 import (
 	"errors"
 	"net/http"
+	"net/url"
 	"slices"
 	"sort"
 	"strconv"
@@ -248,11 +249,10 @@ func (s *Server) list(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	itemMessages(p, r.URL.Query())
 	switch r.URL.Query().Get("notice") {
 	case "imported":
 		p.Notice, p.NoticeArg = "importitems.done", r.URL.Query().Get("n")
-	case "deleted":
-		p.Notice = "list.deleted.notice"
 	case "deleted.n":
 		p.Notice, p.NoticeArg = "list.notice.deleted", r.URL.Query().Get("n")
 	case "converted":
@@ -483,6 +483,9 @@ type detail struct {
 	Export      *exportForm // the export dialog, nil when nothing can be exported
 	Dialog      string      // the overlay open on load (?dialog=)
 	DialogError string      // its error, a message key
+	// row menus: the item's actions in a table
+	P        string // prefix of the dialogs' and fields' ids
+	ListBack string // the page of the table, where the actions return to
 }
 
 // usedRow is a certificate or request that uses a key.
@@ -528,6 +531,11 @@ func (d *detail) hasDialog(name string) bool {
 	return true
 }
 
+// canOpen reports whether ?dialog= can open the dialog.
+func (d *detail) canOpen(name string) bool {
+	return slices.Contains(itemDialogs[d.Kind], name) && d.hasDialog(name)
+}
+
 // certRow describes a certificate for a table of related items.
 func certRow(c *db.Cert, ix *index, snap *db.Snapshot, now time.Time) usedRow {
 	u := usedRow{ID: c.ID, Name: ix.names[c.ID], Kind: "cert"}
@@ -566,16 +574,65 @@ type crlEntry struct {
 }
 
 func (s *Server) item(w http.ResponseWriter, r *http.Request) {
+	d, tab, ok := s.itemDetail(w, r)
+	if !ok {
+		return
+	}
+	d.History, _ = dbSession(r).Handle.AuditLog(r.Context(), d.Item.ID, 0, 50)
+	p := &page{Title: "tab." + tab, Tab: tab, Data: map[string]any{"D": d}}
+	q := r.URL.Query()
+	itemMessages(p, q)
+	if dl := q.Get("dialog"); d.canOpen(dl) {
+		d.Dialog, d.DialogError, p.Error = dl, p.Error, ""
+	}
+	s.render(w, r, http.StatusOK, "item", p)
+}
+
+// itemMenu answers with an item's actions and their dialogs, for the menu
+// of its row in a table. ?back= is the table's page, where the actions
+// return to; ?dialog= shows that dialog open with ?error= inside it.
+func (s *Server) itemMenu(w http.ResponseWriter, r *http.Request) {
+	d, tab, ok := s.itemDetail(w, r)
+	if !ok {
+		return
+	}
+	q := r.URL.Query()
+	d.P, d.ListBack = rowPrefix, rowBack(q.Get("back"), dbSession(r).DBName)
+	p := &page{Tab: tab, Data: map[string]any{"D": d}}
+	if dl := q.Get("dialog"); d.canOpen(dl) {
+		itemMessages(p, q)
+		d.Dialog, d.DialogError, p.Error = dl, p.Error, ""
+	}
+	s.render(w, r, http.StatusOK, "itemrowmenu", p)
+}
+
+// itemMessages takes the notice and the error of an item's action from
+// the address it returned to.
+func itemMessages(p *page, q url.Values) {
+	switch n := q.Get("notice"); n {
+	case "created", "saved", "keypw", "revoked", "unrevoked", "crlsigned":
+		p.Notice = "item.notice." + n
+	case "deleted":
+		p.Notice = "list.deleted.notice"
+	}
+	if e := q.Get("error"); strings.HasPrefix(e, "item.error.") || strings.HasPrefix(e, "keypw.error.") || strings.HasPrefix(e, "ca.error.") {
+		p.Error = e
+	}
+}
+
+// itemDetail reads the item a request names, and the tab it belongs to.
+// Without one it has answered the request.
+func (s *Server) itemDetail(w http.ResponseWriter, r *http.Request) (*detail, string, bool) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil {
 		http.NotFound(w, r)
-		return
+		return nil, "", false
 	}
 	ds := dbSession(r)
 	snap, err := ds.Handle.Snapshot(r.Context())
 	if err != nil {
 		s.fail(w, r, err)
-		return
+		return nil, "", false
 	}
 	ix := newIndex(snap)
 	d := &detail{Links: map[string]*link{}}
@@ -711,7 +768,7 @@ func (s *Server) item(w http.ResponseWriter, r *http.Request) {
 	}
 	if d.Kind == "" {
 		s.render(w, r, http.StatusNotFound, "error", &page{Title: "error.title", Error: "error.notfound"})
-		return
+		return nil, "", false
 	}
 	d.Source = "source." + db.SourceName(d.Item.Source)
 	if f, ok := s.exportForm(r, snap, []int64{id}); ok {
@@ -745,21 +802,7 @@ func (s *Server) item(w http.ResponseWriter, r *http.Request) {
 		d.Reasons = reasonChoices()
 		d.Now = nowLocal()
 	}
-	if d.Item.ID != 0 {
-		d.History, _ = ds.Handle.AuditLog(r.Context(), d.Item.ID, 0, 50)
-	}
-	p := &page{Title: "tab." + tab, Tab: tab, Data: map[string]any{"D": d}}
-	q := r.URL.Query()
-	if n := q.Get("notice"); n == "created" || n == "saved" || n == "keypw" || n == "revoked" || n == "unrevoked" || n == "crlsigned" {
-		p.Notice = "item.notice." + n
-	}
-	if e := q.Get("error"); strings.HasPrefix(e, "item.error.") || strings.HasPrefix(e, "keypw.error.") || strings.HasPrefix(e, "ca.error.") {
-		p.Error = e
-	}
-	if dl := q.Get("dialog"); slices.Contains(itemDialogs[d.Kind], dl) && d.hasDialog(dl) {
-		d.Dialog, d.DialogError, p.Error = dl, p.Error, ""
-	}
-	s.render(w, r, http.StatusOK, "item", p)
+	return d, tab, true
 }
 
 // checkKey decrypts a private key in memory and checks it against the

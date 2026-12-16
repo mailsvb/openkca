@@ -110,8 +110,8 @@
   <h2>{{T "crl.entries" (len $d.Entries)}}</h2>
   {{if $d.Entries}}
   <div class="tablewrap"><table class="list">
-    <thead><tr><th>{{T "cert.serial"}}</th><th>{{T "crl.certificate"}}</th><th>{{T "crl.date"}}</th><th>{{T "crl.reason"}}</th></tr></thead>
-    <tbody>{{range $d.Entries}}<tr><td class="mono">{{.Serial}}</td><td>{{if .Cert.ID}}<a href="/db/{{$db}}/item/{{.Cert.ID}}">{{.Cert.Name}}</a>{{end}}</td><td>{{time .Date}}</td><td>{{if .Reason}}{{T (print "reason." .Reason)}}{{end}}</td></tr>{{end}}</tbody>
+    <thead><tr><th>{{T "cert.serial"}}</th><th>{{T "crl.certificate"}}</th><th>{{T "crl.date"}}</th><th>{{T "crl.reason"}}</th>{{template "rowmenuth"}}</tr></thead>
+    <tbody>{{range $d.Entries}}<tr><td class="mono">{{.Serial}}</td><td>{{if .Cert.ID}}<a href="/db/{{$db}}/item/{{.Cert.ID}}">{{.Cert.Name}}</a>{{end}}</td><td>{{time .Date}}</td><td>{{if .Reason}}{{T (print "reason." .Reason)}}{{end}}</td>{{if .Cert.ID}}{{template "rowmenu" (dict "ID" .Cert.ID "Name" .Cert.Name "Href" (print "/db/" $db "/item/" .Cert.ID) "Src" (print "/db/" $db "/item/" .Cert.ID "/menu"))}}{{else}}<td class="col-actions"></td>{{end}}</tr>{{end}}</tbody>
   </table></div>
   {{end}}
 </section>
@@ -143,82 +143,94 @@
 </section>{{end}}
 {{template "foot" .}}
 
-{{/* itemmenu: the actions of an item, in the Options menu
-     right of its name. Those that take input open a dialog (itemdialogs);
-     without JavaScript the link opens the page with that dialog shown. */}}
-{{define "itemmenu"}}{{$d := .Data.D}}{{$db := .DB.Name}}{{$id := $d.Item.ID}}{{$k := $d.Key}}{{$csrf := .CSRF}}
+{{/* itemmenu: the actions of an item, in the Options menu right of its
+     name. */}}
+{{define "itemmenu"}}
 <details class="menu keymenu">
   <summary class="button secondary" title="{{T "actions.options"}}" aria-label="{{T "actions.options"}}">{{template "icon" "options"}}<span class="btn-label">{{T "actions.options"}}</span></summary>
   <div class="menu-panel">
-    {{if $d.Export}}<a class="menu-item" href="?dialog=export" data-open-dialog="dlg-export">{{template "icon" "download"}}{{T "actions.export"}}</a>{{end}}
-    <a class="menu-item" href="?dialog=rename" data-open-dialog="dlg-rename">{{template "icon" "templates"}}{{T "actions.rename.short"}}</a>
-    {{if eq $d.Kind "key"}}
-    {{if and $k.HasPrivate (ne $k.Protection 3)}}<a class="menu-item" href="?dialog=password" data-open-dialog="dlg-password">{{template "icon" "lock"}}{{T "actions.password"}}</a>{{end}}
-    {{if $k.HasPrivate}}<a class="menu-item" href="?dialog=check" data-open-dialog="dlg-check">{{template "icon" "check-circle"}}{{T "actions.check"}}</a>{{end}}
-    {{end}}
-    {{if $d.SSH}}<a class="menu-item" href="/db/{{$db}}/item/{{$id}}/ssh">{{template "icon" "connectors"}}{{T "actions.sshkey"}}</a>{{end}}
-    {{if $d.PGP}}<a class="menu-item" href="/db/{{$db}}/item/{{$id}}/pgp">{{template "icon" "keys"}}{{T "actions.pgpkey"}}</a>{{end}}
-    {{if eq $d.Kind "request"}}
-    <hr class="menu-sep">
-    <a class="menu-item" href="/db/{{$db}}/new?req={{$id}}">{{template "icon" "certs"}}{{T "actions.sign"}}</a>
-    <a class="menu-item" href="/db/{{$db}}/new/request?similar={{$id}}&amp;back=/db/{{$db}}/item/{{$id}}">{{template "icon" "plus-square"}}{{T "actions.similar.request"}}</a>
-    <form method="post" action="/db/{{$db}}/item/{{$id}}/signed"><input type="hidden" name="csrf" value="{{$csrf}}">
-      {{if $d.Request.Signed}}<input type="hidden" name="signed" value="0"><button type="submit" class="menu-item">{{template "icon" "refresh"}}{{T "actions.unmarksigned"}}</button>
-      {{else}}<input type="hidden" name="signed" value="1"><button type="submit" class="menu-item">{{template "icon" "check-circle"}}{{T "actions.marksigned"}}</button>{{end}}</form>
-    {{if not $d.HasKey}}<form method="post" action="/db/{{$db}}/item/{{$id}}/extract-key"><input type="hidden" name="csrf" value="{{$csrf}}"><button type="submit" class="menu-item">{{template "icon" "keys"}}{{T "actions.extractkey"}}</button></form>{{end}}
-    <form method="post" action="/db/{{$db}}/item/{{$id}}/to-template"><input type="hidden" name="csrf" value="{{$csrf}}"><button type="submit" class="menu-item">{{template "icon" "templates"}}{{T "actions.totemplate"}}</button></form>
-    {{end}}
-    {{if eq $d.Kind "template"}}
-    <hr class="menu-sep">
-    <a class="menu-item" href="/db/{{$db}}/item/{{$id}}/edit">{{template "icon" "templates"}}{{T "actions.edit"}}</a>
-    <a class="menu-item" href="/db/{{$db}}/new/cert?template={{$id}}&amp;back=/db/{{$db}}/item/{{$id}}">{{template "icon" "certs"}}{{T "actions.fromtemplate.cert"}}</a>
-    <a class="menu-item" href="/db/{{$db}}/new/request?template={{$id}}&amp;back=/db/{{$db}}/item/{{$id}}">{{template "icon" "requests"}}{{T "actions.fromtemplate.request"}}</a>
-    <form method="post" action="/db/{{$db}}/item/{{$id}}/duplicate"><input type="hidden" name="csrf" value="{{$csrf}}"><button type="submit" class="menu-item">{{template "icon" "plus-square"}}{{T "actions.duplicate"}}</button></form>
-    {{end}}
-    {{if eq $d.Kind "crl"}}{{with index $d.Links "issuer"}}
-    <hr class="menu-sep">
-    <a class="menu-item" href="/db/{{$db}}/item/{{.ID}}/revocations">{{template "icon" "audit"}}{{T "ca.managerev"}}</a>
-    {{end}}{{end}}
-    {{if eq $d.Kind "cert"}}
-    <hr class="menu-sep">
-    <a class="menu-item" href="/db/{{$db}}/new/cert?similar={{$id}}&amp;back=/db/{{$db}}/item/{{$id}}">{{template "icon" "plus-square"}}{{T "actions.similar.cert"}}</a>
-    {{if $d.CanRenew}}<a class="menu-item" href="/db/{{$db}}/item/{{$id}}/renew">{{template "icon" "refresh"}}{{T "actions.renew"}}</a>{{end}}
-    {{if $d.KeyPrivate}}{{if $d.KeyOwnPass}}<a class="menu-item" href="?dialog=torequest" data-open-dialog="dlg-torequest">{{template "icon" "requests"}}{{T "actions.torequest"}}</a>
-    {{else}}<form method="post" action="/db/{{$db}}/item/{{$id}}/to-request"><input type="hidden" name="csrf" value="{{$csrf}}"><button type="submit" class="menu-item">{{template "icon" "requests"}}{{T "actions.torequest"}}</button></form>{{end}}{{end}}
-    {{if not $d.HasKey}}<form method="post" action="/db/{{$db}}/item/{{$id}}/extract-key"><input type="hidden" name="csrf" value="{{$csrf}}"><button type="submit" class="menu-item">{{template "icon" "keys"}}{{T "actions.extractkey"}}</button></form>{{end}}
-    <form method="post" action="/db/{{$db}}/item/{{$id}}/to-template"><input type="hidden" name="csrf" value="{{$csrf}}"><button type="submit" class="menu-item">{{template "icon" "templates"}}{{T "actions.totemplate"}}</button></form>
-    {{if and $d.Cert.CA $d.Cert.Authority}}
-    <hr class="menu-sep">
-    {{if $d.KeyPrivate}}<a class="menu-item" href="/db/{{$db}}/new?signer={{$id}}">{{template "icon" "certs"}}{{T "actions.issue"}}</a>
-    {{if $d.KeyOwnPass}}<a class="menu-item" href="?dialog=crlnow" data-open-dialog="dlg-crlnow">{{template "icon" "crls"}}{{T "ca.resign"}}</a>
-    {{else}}<form method="post" action="/db/{{$db}}/item/{{$id}}/crl/now"><input type="hidden" name="csrf" value="{{$csrf}}"><button type="submit" class="menu-item">{{template "icon" "crls"}}{{T "ca.resign"}}</button></form>{{end}}
-    <a class="menu-item" href="/db/{{$db}}/item/{{$id}}/crl">{{template "icon" "crls"}}{{T "ca.gencrl"}}</a>{{end}}
-    <a class="menu-item" href="/db/{{$db}}/item/{{$id}}/revocations">{{template "icon" "audit"}}{{T "ca.managerev"}}</a>
-    <a class="menu-item" href="?dialog=caprops" data-open-dialog="dlg-caprops">{{template "icon" "options"}}{{T "ca.edit"}}</a>
-    {{end}}
-    {{end}}
-    <hr class="menu-sep">
-    {{if and (eq $d.Kind "cert") $d.HasIssuer}}{{if $d.Status.Revoked}}<form method="post" action="/db/{{$db}}/item/{{$id}}/unrevoke"><input type="hidden" name="csrf" value="{{$csrf}}"><button type="submit" class="menu-item">{{template "icon" "refresh"}}{{T "actions.unrevoke"}}</button></form>
-    {{else}}<a class="menu-item danger" href="?dialog=revoke" data-open-dialog="dlg-revoke">{{template "icon" "alert-circle"}}{{T "actions.revoke"}}</a>{{end}}{{end}}
-    <a class="menu-item danger" href="?dialog=delete" data-open-dialog="dlg-delete">{{template "icon" "trash"}}{{T "actions.delete.short"}}</a>
+{{template "itemactions" .}}
   </div>
 </details>
 {{end}}
 
+{{/* itemactions: the entries of itemmenu and of an item's row menu in a
+     table (rowmenu.html). Those that take input open a dialog
+     (itemdialogs); without JavaScript the link opens the item's page with
+     that dialog shown. */}}
+{{define "itemactions"}}{{$d := .Data.D}}{{$db := .DB.Name}}{{$id := $d.Item.ID}}{{$k := $d.Key}}{{$p := $d.P}}
+{{- $ret := or $d.ListBack (print "/db/" $db "/item/" $id)}}
+{{if $d.Export}}<a class="menu-item" href="/db/{{$db}}/item/{{$id}}?dialog=export" data-open-dialog="dlg-{{$p}}export">{{template "icon" "download"}}{{T "actions.export"}}</a>{{end}}
+<a class="menu-item" href="/db/{{$db}}/item/{{$id}}?dialog=rename" data-open-dialog="dlg-{{$p}}rename">{{template "icon" "templates"}}{{T "actions.rename.short"}}</a>
+{{if eq $d.Kind "key"}}
+{{if and $k.HasPrivate (ne $k.Protection 3)}}<a class="menu-item" href="/db/{{$db}}/item/{{$id}}?dialog=password" data-open-dialog="dlg-{{$p}}password">{{template "icon" "lock"}}{{T "actions.password"}}</a>{{end}}
+{{if $k.HasPrivate}}<a class="menu-item" href="/db/{{$db}}/item/{{$id}}?dialog=check" data-open-dialog="dlg-{{$p}}check">{{template "icon" "check-circle"}}{{T "actions.check"}}</a>{{end}}
+{{end}}
+{{if $d.SSH}}<a class="menu-item" href="/db/{{$db}}/item/{{$id}}/ssh">{{template "icon" "connectors"}}{{T "actions.sshkey"}}</a>{{end}}
+{{if $d.PGP}}<a class="menu-item" href="/db/{{$db}}/item/{{$id}}/pgp">{{template "icon" "keys"}}{{T "actions.pgpkey"}}</a>{{end}}
+{{if eq $d.Kind "request"}}
+<hr class="menu-sep">
+<a class="menu-item" href="/db/{{$db}}/new?req={{$id}}">{{template "icon" "certs"}}{{T "actions.sign"}}</a>
+<a class="menu-item" href="/db/{{$db}}/new/request?similar={{$id}}&amp;back={{$ret}}">{{template "icon" "plus-square"}}{{T "actions.similar.request"}}</a>
+<form method="post" action="/db/{{$db}}/item/{{$id}}/signed">{{template "itemhidden" $}}
+  {{if $d.Request.Signed}}<input type="hidden" name="signed" value="0"><button type="submit" class="menu-item">{{template "icon" "refresh"}}{{T "actions.unmarksigned"}}</button>
+  {{else}}<input type="hidden" name="signed" value="1"><button type="submit" class="menu-item">{{template "icon" "check-circle"}}{{T "actions.marksigned"}}</button>{{end}}</form>
+{{if not $d.HasKey}}<form method="post" action="/db/{{$db}}/item/{{$id}}/extract-key">{{template "itemhidden" $}}<button type="submit" class="menu-item">{{template "icon" "keys"}}{{T "actions.extractkey"}}</button></form>{{end}}
+<form method="post" action="/db/{{$db}}/item/{{$id}}/to-template">{{template "itemhidden" $}}<button type="submit" class="menu-item">{{template "icon" "templates"}}{{T "actions.totemplate"}}</button></form>
+{{end}}
+{{if eq $d.Kind "template"}}
+<hr class="menu-sep">
+<a class="menu-item" href="/db/{{$db}}/item/{{$id}}/edit">{{template "icon" "templates"}}{{T "actions.edit"}}</a>
+<a class="menu-item" href="/db/{{$db}}/new/cert?template={{$id}}&amp;back={{$ret}}">{{template "icon" "certs"}}{{T "actions.fromtemplate.cert"}}</a>
+<a class="menu-item" href="/db/{{$db}}/new/request?template={{$id}}&amp;back={{$ret}}">{{template "icon" "requests"}}{{T "actions.fromtemplate.request"}}</a>
+<form method="post" action="/db/{{$db}}/item/{{$id}}/duplicate">{{template "itemhidden" $}}<button type="submit" class="menu-item">{{template "icon" "plus-square"}}{{T "actions.duplicate"}}</button></form>
+{{end}}
+{{if eq $d.Kind "crl"}}{{with index $d.Links "issuer"}}
+<hr class="menu-sep">
+<a class="menu-item" href="/db/{{$db}}/item/{{.ID}}/revocations">{{template "icon" "audit"}}{{T "ca.managerev"}}</a>
+{{end}}{{end}}
+{{if eq $d.Kind "cert"}}
+<hr class="menu-sep">
+<a class="menu-item" href="/db/{{$db}}/new/cert?similar={{$id}}&amp;back={{$ret}}">{{template "icon" "plus-square"}}{{T "actions.similar.cert"}}</a>
+{{if $d.CanRenew}}<a class="menu-item" href="/db/{{$db}}/item/{{$id}}/renew">{{template "icon" "refresh"}}{{T "actions.renew"}}</a>{{end}}
+{{if $d.KeyPrivate}}{{if $d.KeyOwnPass}}<a class="menu-item" href="/db/{{$db}}/item/{{$id}}?dialog=torequest" data-open-dialog="dlg-{{$p}}torequest">{{template "icon" "requests"}}{{T "actions.torequest"}}</a>
+{{else}}<form method="post" action="/db/{{$db}}/item/{{$id}}/to-request">{{template "itemhidden" $}}<button type="submit" class="menu-item">{{template "icon" "requests"}}{{T "actions.torequest"}}</button></form>{{end}}{{end}}
+{{if not $d.HasKey}}<form method="post" action="/db/{{$db}}/item/{{$id}}/extract-key">{{template "itemhidden" $}}<button type="submit" class="menu-item">{{template "icon" "keys"}}{{T "actions.extractkey"}}</button></form>{{end}}
+<form method="post" action="/db/{{$db}}/item/{{$id}}/to-template">{{template "itemhidden" $}}<button type="submit" class="menu-item">{{template "icon" "templates"}}{{T "actions.totemplate"}}</button></form>
+{{if and $d.Cert.CA $d.Cert.Authority}}
+<hr class="menu-sep">
+{{if $d.KeyPrivate}}<a class="menu-item" href="/db/{{$db}}/new?signer={{$id}}">{{template "icon" "certs"}}{{T "actions.issue"}}</a>
+{{if $d.KeyOwnPass}}<a class="menu-item" href="/db/{{$db}}/item/{{$id}}?dialog=crlnow" data-open-dialog="dlg-{{$p}}crlnow">{{template "icon" "crls"}}{{T "ca.resign"}}</a>
+{{else}}<form method="post" action="/db/{{$db}}/item/{{$id}}/crl/now">{{template "itemhidden" $}}<button type="submit" class="menu-item">{{template "icon" "crls"}}{{T "ca.resign"}}</button></form>{{end}}
+<a class="menu-item" href="/db/{{$db}}/item/{{$id}}/crl">{{template "icon" "crls"}}{{T "ca.gencrl"}}</a>{{end}}
+<a class="menu-item" href="/db/{{$db}}/item/{{$id}}/revocations">{{template "icon" "audit"}}{{T "ca.managerev"}}</a>
+<a class="menu-item" href="/db/{{$db}}/item/{{$id}}?dialog=caprops" data-open-dialog="dlg-{{$p}}caprops">{{template "icon" "options"}}{{T "ca.edit"}}</a>
+{{end}}
+{{end}}
+<hr class="menu-sep">
+{{if and (eq $d.Kind "cert") $d.HasIssuer}}{{if $d.Status.Revoked}}<form method="post" action="/db/{{$db}}/item/{{$id}}/unrevoke">{{template "itemhidden" $}}<button type="submit" class="menu-item">{{template "icon" "refresh"}}{{T "actions.unrevoke"}}</button></form>
+{{else}}<a class="menu-item danger" href="/db/{{$db}}/item/{{$id}}?dialog=revoke" data-open-dialog="dlg-{{$p}}revoke">{{template "icon" "alert-circle"}}{{T "actions.revoke"}}</a>{{end}}{{end}}
+<a class="menu-item danger" href="/db/{{$db}}/item/{{$id}}?dialog=delete" data-open-dialog="dlg-{{$p}}delete">{{template "icon" "trash"}}{{T "actions.delete.short"}}</a>
+{{end}}
+
+{{/* itemhidden: the hidden fields of an item's forms: the token and, in a
+     row menu, the page of the table to return to. */}}
+{{define "itemhidden"}}<input type="hidden" name="csrf" value="{{.CSRF}}">{{with .Data.D.ListBack}}<input type="hidden" name="back" value="{{.}}">{{end}}{{end}}
+
 {{/* itemdialogs: the dialogs of itemmenu. ?dialog= renders one open,
      with the error of a failed attempt inside it. */}}
-{{define "itemdialogs"}}{{$d := .Data.D}}{{$db := .DB.Name}}{{$csrf := .CSRF}}{{$id := $d.Item.ID}}{{$k := $d.Key}}
+{{define "itemdialogs"}}{{$d := .Data.D}}{{$db := .DB.Name}}{{$csrf := .CSRF}}{{$id := $d.Item.ID}}{{$k := $d.Key}}{{$p := $d.P}}
 {{if $d.Export}}
 {{template "dialoghead" (dict "ID" "export" "D" $d "Icon" "upload-box" "Title" "export.heading" "Wide" true)}}
-      {{template "exportform" (dict "F" $d.Export "DB" $db "CSRF" $csrf "P" "dlg-")}}
+      {{template "exportform" (dict "F" $d.Export "DB" $db "CSRF" $csrf "P" (print "dlg-" $p))}}
 {{template "dialogfoot"}}
 {{template "exportshow" $d.Export}}
 {{end}}
 {{template "dialoghead" (dict "ID" "rename" "D" $d "Icon" "templates" "Title" "actions.rename")}}
       <form method="post" action="/db/{{$db}}/item/{{$id}}/rename">
-        <input type="hidden" name="csrf" value="{{$csrf}}">
-        <label for="rn-name">{{T "col.name"}}</label><input type="text" id="rn-name" name="name" value="{{$d.Item.Name}}" required>
-        <label for="rn-comment">{{T "item.comment"}}</label><textarea id="rn-comment" name="comment" rows="3">{{$d.Item.Comment}}</textarea>
+        {{template "itemhidden" $}}
+        <label for="{{$p}}rn-name">{{T "col.name"}}</label><input type="text" id="{{$p}}rn-name" name="name" value="{{$d.Item.Name}}" required>
+        <label for="{{$p}}rn-comment">{{T "item.comment"}}</label><textarea id="{{$p}}rn-comment" name="comment" rows="3">{{$d.Item.Comment}}</textarea>
         <div class="dialog-actions"><button type="submit" class="secondary" formmethod="dialog" formnovalidate>{{T "dialog.cancel"}}</button><button type="submit">{{T "actions.save"}}</button></div>
       </form>
 {{template "dialogfoot"}}
@@ -226,10 +238,10 @@
 {{if and $k.HasPrivate (ne $k.Protection 3)}}
 {{template "dialoghead" (dict "ID" "password" "D" $d "Icon" "lock" "Title" "keypw.heading")}}
       <form method="post" action="/db/{{$db}}/item/{{$id}}/key-password">
-        <input type="hidden" name="csrf" value="{{$csrf}}">
-        {{if eq $k.Protection 2}}<label for="kp-cur">{{T "keypw.current"}}</label><input type="password" id="kp-cur" name="current" autocomplete="off">{{end}}
-        <label for="kp-new">{{T "keypw.new"}}</label><input type="password" id="kp-new" name="new" autocomplete="new-password">
-        <label for="kp-new2">{{T "keypw.new2"}}</label><input type="password" id="kp-new2" name="new2" autocomplete="new-password">
+        {{template "itemhidden" $}}
+        {{if eq $k.Protection 2}}<label for="{{$p}}kp-cur">{{T "keypw.current"}}</label><input type="password" id="{{$p}}kp-cur" name="current" autocomplete="off">{{end}}
+        <label for="{{$p}}kp-new">{{T "keypw.new"}}</label><input type="password" id="{{$p}}kp-new" name="new" autocomplete="new-password">
+        <label for="{{$p}}kp-new2">{{T "keypw.new2"}}</label><input type="password" id="{{$p}}kp-new2" name="new2" autocomplete="new-password">
         <p class="muted small">{{T "keypw.help"}}</p>
         <div class="dialog-actions">
           {{if eq $k.Protection 2}}<button type="submit" name="action" value="reset" class="secondary">{{T "keypw.reset"}}</button>{{end}}
@@ -240,12 +252,12 @@
 {{end}}
 {{if $k.HasPrivate}}
 {{template "dialoghead" (dict "ID" "check" "D" $d "Icon" "keys" "Title" "keycheck.button")}}
-      <form class="keycheck" hx-post="/db/{{$db}}/item/{{$id}}/check-key" hx-target="#keycheck" hx-swap="innerHTML">
+      <form class="keycheck" hx-post="/db/{{$db}}/item/{{$id}}/check-key" hx-target="#{{$p}}keycheck" hx-swap="innerHTML">
         {{if eq $k.Protection 2}}
-        <label for="kpw">{{T "keycheck.ownpass"}}</label>
-        <input type="password" id="kpw" name="password" autocomplete="off" required>
+        <label for="{{$p}}kpw">{{T "keycheck.ownpass"}}</label>
+        <input type="password" id="{{$p}}kpw" name="password" autocomplete="off" required>
         {{else}}<p class="muted small">{{T "keycheck.help"}}</p>{{end}}
-        <div id="keycheck" aria-live="polite"></div>
+        <div id="{{$p}}keycheck" aria-live="polite"></div>
         <div class="dialog-actions"><button type="submit">{{T "keycheck.submit"}}</button></div>
       </form>
 {{template "dialogfoot"}}
@@ -255,8 +267,8 @@
 {{if and $d.KeyPrivate $d.KeyOwnPass}}
 {{template "dialoghead" (dict "ID" "torequest" "D" $d "Icon" "requests" "Title" "actions.torequest")}}
       <form method="post" action="/db/{{$db}}/item/{{$id}}/to-request">
-        <input type="hidden" name="csrf" value="{{$csrf}}">
-        <label for="tr-pass">{{T "editor.keypass"}}</label><input type="password" id="tr-pass" name="keypass" autocomplete="off" required>
+        {{template "itemhidden" $}}
+        <label for="{{$p}}tr-pass">{{T "editor.keypass"}}</label><input type="password" id="{{$p}}tr-pass" name="keypass" autocomplete="off" required>
         <div class="dialog-actions"><button type="submit" class="secondary" formmethod="dialog" formnovalidate>{{T "dialog.cancel"}}</button><button type="submit">{{T "actions.torequest"}}</button></div>
       </form>
 {{template "dialogfoot"}}
@@ -265,18 +277,18 @@
 {{if and $d.KeyPrivate $d.KeyOwnPass}}
 {{template "dialoghead" (dict "ID" "crlnow" "D" $d "Icon" "crls" "Title" "ca.resign")}}
       <form method="post" action="/db/{{$db}}/item/{{$id}}/crl/now">
-        <input type="hidden" name="csrf" value="{{$csrf}}">
-        <label for="cn-pass">{{T "editor.keypass"}}</label><input type="password" id="cn-pass" name="keypass" autocomplete="off" required>
+        {{template "itemhidden" $}}
+        <label for="{{$p}}cn-pass">{{T "editor.keypass"}}</label><input type="password" id="{{$p}}cn-pass" name="keypass" autocomplete="off" required>
         <div class="dialog-actions"><button type="submit" class="secondary" formmethod="dialog" formnovalidate>{{T "dialog.cancel"}}</button><button type="submit">{{T "ca.resign"}}</button></div>
       </form>
 {{template "dialogfoot"}}
 {{end}}
 {{template "dialoghead" (dict "ID" "caprops" "D" $d "Icon" "options" "Title" "ca.edit")}}
       <form method="post" action="/db/{{$db}}/item/{{$id}}/ca-properties">
-        <input type="hidden" name="csrf" value="{{$csrf}}">
-        <label for="crldays">{{T "ca.crldays"}}</label><input type="number" id="crldays" name="crldays" value="{{$a.CRLDays}}" min="1" max="36500">
-        <label for="template">{{T "ca.template"}}</label>
-        <select id="template" name="template"><option value="0">{{T "ca.notemplate"}}</option>
+        {{template "itemhidden" $}}
+        <label for="{{$p}}crldays">{{T "ca.crldays"}}</label><input type="number" id="{{$p}}crldays" name="crldays" value="{{$a.CRLDays}}" min="1" max="36500">
+        <label for="{{$p}}template">{{T "ca.template"}}</label>
+        <select id="{{$p}}template" name="template"><option value="0">{{T "ca.notemplate"}}</option>
           {{range $d.Templates}}<option value="{{.ID}}"{{if eq .ID $a.TemplateID}} selected{{end}}>{{.Name}}</option>{{end}}</select>
         <div class="dialog-actions"><button type="submit" class="secondary" formmethod="dialog" formnovalidate>{{T "dialog.cancel"}}</button><button type="submit">{{T "actions.save"}}</button></div>
       </form>
@@ -285,11 +297,11 @@
 {{if and $d.HasIssuer (not $d.Status.Revoked)}}
 {{template "dialoghead" (dict "ID" "revoke" "D" $d "Icon" "alert-circle" "Title" "actions.revoke" "Danger" true)}}
       <form method="post" action="/db/{{$db}}/item/{{$id}}/revoke">
-        <input type="hidden" name="csrf" value="{{$csrf}}">
-        <label for="rv-reason">{{T "crl.reason"}}</label>
-        <select id="rv-reason" name="reason">{{range $d.Reasons}}<option value="{{.Code}}">{{T (print "reason." .Name)}}</option>{{end}}</select>
-        <label for="rv-inval">{{T "rev.invaldate"}}</label>
-        <input type="datetime-local" id="rv-inval" name="invaldate" value="{{$d.Now}}">
+        {{template "itemhidden" $}}
+        <label for="{{$p}}rv-reason">{{T "crl.reason"}}</label>
+        <select id="{{$p}}rv-reason" name="reason">{{range $d.Reasons}}<option value="{{.Code}}">{{T (print "reason." .Name)}}</option>{{end}}</select>
+        <label for="{{$p}}rv-inval">{{T "rev.invaldate"}}</label>
+        <input type="datetime-local" id="{{$p}}rv-inval" name="invaldate" value="{{$d.Now}}">
         <div class="dialog-actions"><button type="submit" class="secondary" formmethod="dialog" formnovalidate>{{T "dialog.cancel"}}</button><button type="submit" class="danger">{{T "actions.revoke"}}</button></div>
       </form>
 {{template "dialogfoot"}}
@@ -297,7 +309,7 @@
 {{end}}
 {{template "dialoghead" (dict "ID" "delete" "D" $d "Icon" "trash" "Title" "actions.delete" "Danger" true)}}
       <form method="post" action="/db/{{$db}}/item/{{$id}}/delete">
-        <input type="hidden" name="csrf" value="{{$csrf}}">
+        {{template "itemhidden" $}}
         <input type="hidden" name="confirm" value="1">
         <p>{{T (print "actions.delete.warn." $d.Kind)}}</p>
         <div class="dialog-actions"><button type="submit" class="secondary" formmethod="dialog">{{T "dialog.cancel"}}</button><button type="submit" class="danger">{{T "actions.delete"}}</button></div>
@@ -306,13 +318,13 @@
 {{end}}
 
 {{/* dialoghead and dialogfoot wrap a dialog of an item: ID, D (the
-     detail), Icon, Title (a message key), Wide and Danger. */}}
-{{define "dialoghead"}}{{$d := .D}}{{$open := eq $d.Dialog .ID}}
-<dialog class="dialog{{if .Wide}} dialog-wide{{end}}" id="dlg-{{.ID}}" aria-labelledby="dlg-{{.ID}}-h"{{if $open}} open data-autoopen{{end}}>
+     detail; its P goes into the dialog's id), Icon, Title (a message key), Wide and Danger. */}}
+{{define "dialoghead"}}{{$d := .D}}{{$open := eq $d.Dialog .ID}}{{$id := .ID}}{{with $d.P}}{{$id = print . $id}}{{end}}
+<dialog class="dialog{{if .Wide}} dialog-wide{{end}}" id="dlg-{{$id}}" aria-labelledby="dlg-{{$id}}-h"{{if $open}} open data-autoopen{{end}}>
   <div class="dialog-box">
     <span class="dialog-icon{{if .Danger}} dialog-icon-danger{{end}}" aria-hidden="true">{{template "icon" .Icon}}</span>
     <div class="dialog-body">
-      <h2 id="dlg-{{.ID}}-h">{{T .Title}}</h2>
+      <h2 id="dlg-{{$id}}-h">{{T .Title}}</h2>
       {{with $d.Item.Name}}<p>{{.}}</p>{{end}}
     </div>
     <form method="dialog" class="dialog-close"><button type="submit" class="icon-button" aria-label="{{T "dialog.close"}}" title="{{T "dialog.close"}}">{{template "icon" "close"}}</button></form>
@@ -331,10 +343,11 @@
 <section class="card">
   <h2>{{T .Heading}}</h2>
   <div class="tablewrap"><table class="list usedby">
-    <thead><tr><th>{{T "col.name"}}</th><th>{{T "item.type"}}</th><th>{{T "usedby.subject"}}</th><th>{{T "usedby.issuer"}}</th><th>{{T "usedby.expires"}}</th></tr></thead>
+    <thead><tr><th>{{T "col.name"}}</th><th>{{T "item.type"}}</th><th>{{T "usedby.subject"}}</th><th>{{T "usedby.issuer"}}</th><th>{{T "usedby.expires"}}</th>{{template "rowmenuth"}}</tr></thead>
     <tbody>{{range .Rows}}
     <tr class="{{if .Status.Unusable}}unusable{{end}}"><td><a href="/db/{{$db}}/item/{{.ID}}">{{.Name}}</a></td><td>{{T (print "usedby.kind." .Kind)}}</td><td>{{.SubjectCN}}</td><td>{{.IssuerCN}}</td>
-      <td class="{{.Status.After}}">{{if ne .Kind "request"}}{{if .NoExpiry}}{{T "cert.noexpiry"}}{{else}}{{time .NotAfter}}{{end}}{{if .Status.Revoked}} · {{T "status.revoked"}}{{end}}{{end}}</td></tr>
+      <td class="{{.Status.After}}">{{if ne .Kind "request"}}{{if .NoExpiry}}{{T "cert.noexpiry"}}{{else}}{{time .NotAfter}}{{end}}{{if .Status.Revoked}} · {{T "status.revoked"}}{{end}}{{end}}</td>
+      {{template "rowmenu" (dict "ID" .ID "Name" .Name "Href" (print "/db/" $db "/item/" .ID) "Src" (print "/db/" $db "/item/" .ID "/menu"))}}</tr>
     {{end}}</tbody>
   </table></div>
 </section>

@@ -775,7 +775,8 @@ details.settings[open] > summary.icon-only { border-color: var(--accent); color:
 .colmenu label.menu-item { gap: .55rem; cursor: pointer; }
 table { border-collapse: collapse; width: 100%; }
 .tablewrap { overflow-x: auto; background: var(--card); border: 1px solid var(--line); border-radius: 8px; }
-table.list { background: var(--card); }
+/* Separate borders: collapsed ones would not move with the fixed column. */
+table.list { background: var(--card); border-collapse: separate; border-spacing: 0; }
 table.list tbody tr:last-child td { border-bottom: none; }
 table.list th, table.list td { padding: 6px 10px; border-bottom: 1px solid var(--line); text-align: left; white-space: nowrap; }
 table.list th { font-weight: 600; color: var(--muted); font-size: .85rem; }
@@ -912,6 +913,25 @@ label.format input { margin-top: 4px; }
 .showas-panel { position: fixed; inset: auto; margin: 0; width: max-content; min-width: 11rem; }
 .showas-panel:not(:popover-open) { display: none; }
 .files { margin: 0 0 12px; padding-left: 20px; }
+/* Row menus: the last column stays in place while the table scrolls
+   sideways, with an edge while columns lie below it. The panel is a popover
+   that app.js places at its three dots. */
+table.list .col-actions { position: sticky; right: 0; z-index: 1; width: 1%; padding: 2px 6px; background: var(--card); text-align: right; box-shadow: 4px 0 0 var(--card); /* no gap at the box's edge, where columns would show */ }
+table.list .col-actions::before {
+  content: ""; position: absolute; top: 0; bottom: -1px; right: 100%; width: 10px; pointer-events: none;
+  background: linear-gradient(to left, rgb(0 0 0 / .16), transparent); opacity: 0; transition: opacity var(--dur) var(--ease);
+}
+.tablewrap.more-right .col-actions::before { opacity: 1; }
+.rowmenu-button { width: 30px; height: 30px; color: var(--muted); border: 1px solid transparent; border-radius: 8px; cursor: pointer; }
+.rowmenu-button:hover, .rowmenu-button.active { color: var(--accent); background: var(--soft); border-color: var(--border); }
+.rowmenu {
+  position: fixed; inset: auto; margin: 0; width: max-content; min-width: 12rem; max-width: calc(100vw - 1rem);
+  max-height: calc(100vh - 1rem); overflow-y: auto; overscroll-behavior: contain; text-align: left;
+}
+.rowmenu:not(:popover-open) { display: none; }
+.rowmenu > * { flex: none; }
+.rowmenu[aria-busy] { min-height: 3rem; }
+.menu-panel .menu-item:disabled { opacity: .5; cursor: not-allowed; }
 table.list td.col-sel, table.list th.col-sel { width: 1%; padding-right: 0; }
 
 /* key picker */
@@ -1275,6 +1295,7 @@ details.methodmenu form { margin: 8px 0; }
 /* Settings and unlock methods: rows that open a dialog. */
 table.list tr.clickrow { cursor: pointer; }
 table.list tr.clickrow:hover td { background: color-mix(in srgb, var(--soft) 55%, transparent); }
+table.list tr.clickrow:hover td.col-actions { background: color-mix(in srgb, var(--soft) 55%, var(--card)); }
 table.list tr.clickrow:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 table.list tr.clickrow td.col-name a { color: var(--text); font-weight: 550; }
 table.list tr.clickrow:hover td.col-name a { color: var(--accent); }

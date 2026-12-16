@@ -296,7 +296,7 @@ func TestProfiles(t *testing.T) {
 	backTo("/db/p/new/cert?similar="+sub+"&back=/db/p/item/"+sub, sub)
 	backTo("/db/p/new/request?similar="+req+"&back=/db/p/item/"+req, req)
 	backTo("/db/p/new/request?template="+tpl+"&back=/db/p/item/"+tpl, tpl)
-	for id, want := range map[string]string{sub: "similar=" + sub + "&back=/db/p/item/" + sub, tpl: "template=" + tpl + "&back=/db/p/item/" + tpl} {
+	for id, want := range map[string]string{sub: "similar=" + sub + "&back=%2fdb%2fp%2fitem%2f" + sub, tpl: "template=" + tpl + "&back=%2fdb%2fp%2fitem%2f" + tpl} {
 		if !strings.Contains(get("/db/p/item/"+id), want) {
 			t.Errorf("item %s's menu does not pass itself as back", id)
 		}

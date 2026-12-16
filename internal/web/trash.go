@@ -68,7 +68,35 @@ func (s *Server) trashData(w http.ResponseWriter, r *http.Request, dialog string
 	return p, true
 }
 
+// trashMenu answers with what can be done with one item in the trash, for
+// the menu of its row (see itemMenu).
+func (s *Server) trashMenu(w http.ResponseWriter, r *http.Request) {
+	id, ok := itemID(r)
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	ds := dbSession(r)
+	items, err := ds.Handle.Trash(r.Context())
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	for _, it := range items {
+		if it.ID == id {
+			s.render(w, r, http.StatusOK, "trashrowmenu", &page{Tab: "trash", Data: map[string]any{
+				"Item": it, "P": rowPrefix, "ListBack": rowBack(r.URL.Query().Get("back"), ds.DBName)}})
+			return
+		}
+	}
+	http.NotFound(w, r)
+}
+
+// toTrash returns to the trash, with its search when a row menu sent it.
 func (s *Server) toTrash(w http.ResponseWriter, r *http.Request, query string) {
+	if s.afterRow(w, r, 0, query) {
+		return
+	}
 	target := dbPath(dbSession(r).DBName) + "trash?" + query
 	s.redirect(w, r, target)
 }

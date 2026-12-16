@@ -1,0 +1,60 @@
+{{/* Row menus: the last column of a table whose rows have actions, with
+     three dots that open them. The panel is a popover, so that neither the
+     table's scroll box nor the cells around it cover it; app.js places it
+     at its button.
+     rowmenuth is the column's heading. rowmenuhead and rowmenufoot wrap a
+     cell with its entries in place, rowmenu is a cell whose entries app.js
+     loads when the menu opens: ID (unique on the page), Name (the row's),
+     Src (where the entries come from), Href (the page that has them too,
+     the only entry without JavaScript; optional). */}}
+{{define "rowmenuth"}}<th class="col-actions"><span class="sr-only">{{T "rowmenu.heading"}}</span></th>{{end}}
+
+{{define "rowmenuhead"}}
+<td class="col-actions"><button type="button" class="icon-button rowmenu-button" popovertarget="rm-{{.ID}}" aria-label="{{T "rowmenu.label" .Name}}" title="{{T "rowmenu.label" .Name}}">{{template "icon" "more"}}</button>
+<div class="menu-panel rowmenu" id="rm-{{.ID}}" popover data-rowmenu{{with .Src}} data-src="{{.}}"{{end}}>{{end}}
+
+{{define "rowmenufoot"}}</div></td>{{end}}
+
+{{define "rowmenu"}}{{template "rowmenuhead" .}}{{with .Href}}<a class="menu-item" href="{{.}}">{{T "rowmenu.details"}}</a>{{end}}{{template "rowmenufoot"}}{{end}}
+
+{{/* itemrowmenu: the row menu of an item, the same entries and dialogs as
+     on its page. */}}
+{{define "itemrowmenu"}}
+<div data-rowmenu-items>{{template "itemactions" .}}</div>
+<div data-rowmenu-dialogs>{{template "itemdialogs" .}}</div>
+{{end}}
+
+{{/* connectorrowmenu: the row menu of a connector. */}}
+{{define "connectorrowmenu"}}
+<div data-rowmenu-items>{{template "connectoractions" .}}</div>
+<div data-rowmenu-dialogs>{{template "connectordialogs" .}}</div>
+{{end}}
+
+{{/* trashrowmenu: the row menu of an item in the trash. */}}
+{{define "trashrowmenu"}}{{$db := .DB.Name}}{{$p := .Data.P}}{{$i := .Data.Item}}
+{{$d := dict "P" $p "Dialog" "" "Item" $i}}
+<div data-rowmenu-items>
+  <a class="menu-item" href="/db/{{$db}}/trash" data-open-dialog="dlg-{{$p}}restore">{{template "icon" "refresh"}}{{T "trash.restore"}}</a>
+  <a class="menu-item danger" href="/db/{{$db}}/trash" data-open-dialog="dlg-{{$p}}purge">{{template "icon" "trash"}}{{T "trash.purge"}}</a>
+</div>
+<div data-rowmenu-dialogs>
+{{template "dialoghead" (dict "ID" "restore" "D" $d "Icon" "refresh" "Title" "trash.restore.one")}}
+      <form method="post" action="/db/{{$db}}/trash/restore">
+        {{template "backhidden" .}}<input type="hidden" name="id" value="{{$i.ID}}"><input type="hidden" name="confirm" value="1">
+        <p>{{T "trash.restore.one.text"}}</p>
+        <div class="dialog-actions"><button type="submit" class="secondary" formmethod="dialog">{{T "dialog.cancel"}}</button><button type="submit">{{T "trash.restore"}}</button></div>
+      </form>
+{{template "dialogfoot"}}
+{{template "dialoghead" (dict "ID" "purge" "D" $d "Icon" "trash" "Title" "trash.purge.one" "Danger" true)}}
+      <form method="post" action="/db/{{$db}}/trash/purge">
+        {{template "backhidden" .}}<input type="hidden" name="id" value="{{$i.ID}}"><input type="hidden" name="confirm" value="1">
+        <p>{{T "trash.purge.one.text"}}</p>
+        <div class="dialog-actions"><button type="submit" class="secondary" formmethod="dialog">{{T "dialog.cancel"}}</button><button type="submit" class="danger">{{T "trash.purge"}}</button></div>
+      </form>
+{{template "dialogfoot"}}
+</div>
+{{end}}
+
+{{/* backhidden: the hidden fields of a connector's or trashed item's
+     forms, as itemhidden. */}}
+{{define "backhidden"}}<input type="hidden" name="csrf" value="{{.CSRF}}">{{with .Data.ListBack}}<input type="hidden" name="back" value="{{.}}">{{end}}{{end}}

@@ -50,16 +50,16 @@ func (s *Server) revokeCert(w http.ResponseWriter, r *http.Request) {
 	}
 	rv, err := parseRevocation(r)
 	if err != nil {
-		s.toItem(w, r, id, "error=ca.error.revoke&dialog=revoke")
+		s.afterItem(w, r, id, "error=ca.error.revoke&dialog=revoke")
 		return
 	}
 	if err := dbSession(r).Handle.Revoke(r.Context(), id, rv); err != nil {
 		s.log.Warn("revoke failed", "id", id, "err", err)
-		s.toItem(w, r, id, "error=ca.error.revoke&dialog=revoke")
+		s.afterItem(w, r, id, "error=ca.error.revoke&dialog=revoke")
 		return
 	}
 	s.log.Info("certificate revoked", "db", dbSession(r).DBName, "id", id, "reason", rv.Reason)
-	s.toItem(w, r, id, "notice=revoked")
+	s.afterItem(w, r, id, "notice=revoked")
 }
 
 func (s *Server) unrevokeCert(w http.ResponseWriter, r *http.Request) {
@@ -72,7 +72,7 @@ func (s *Server) unrevokeCert(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
-	s.toItem(w, r, id, "notice=unrevoked")
+	s.afterItem(w, r, id, "notice=unrevoked")
 }
 
 func (s *Server) caProperties(w http.ResponseWriter, r *http.Request) {
@@ -84,14 +84,14 @@ func (s *Server) caProperties(w http.ResponseWriter, r *http.Request) {
 	days, err1 := strconv.Atoi(r.PostFormValue("crldays"))
 	tmpl, err2 := strconv.ParseInt(r.PostFormValue("template"), 10, 64)
 	if err1 != nil || err2 != nil {
-		s.toItem(w, r, id, "error=ca.error.properties&dialog=caprops")
+		s.afterItem(w, r, id, "error=ca.error.properties&dialog=caprops")
 		return
 	}
 	if err := dbSession(r).Handle.SetCAProperties(r.Context(), id, days, tmpl); err != nil {
-		s.toItem(w, r, id, "error=ca.error.properties&dialog=caprops")
+		s.afterItem(w, r, id, "error=ca.error.properties&dialog=caprops")
 		return
 	}
-	s.toItem(w, r, id, "notice=saved")
+	s.afterItem(w, r, id, "notice=saved")
 }
 
 // caFor loads a CA certificate for the CA pages.
@@ -237,22 +237,22 @@ func (s *Server) crlNow(w http.ResponseWriter, r *http.Request) {
 	}
 	ds := dbSession(r)
 	if s.keyLimit.Blocked(ds.ID) {
-		s.toItem(w, r, ca.ID, "error=item.error.ratelimit")
+		s.afterItem(w, r, ca.ID, "error=item.error.ratelimit")
 		return
 	}
 	_, err := ds.Handle.SignCRLNow(r.Context(), ca.ID, ds.Keyring(), keyPasswords(r, snap))
 	switch {
 	case errors.Is(err, store.ErrNeedKeyPassword), errors.Is(err, pki.ErrWrongPassword):
 		s.keyLimit.Fail(ds.ID)
-		s.toItem(w, r, ca.ID, "error=item.error.keypass&dialog=crlnow")
+		s.afterItem(w, r, ca.ID, "error=item.error.keypass&dialog=crlnow")
 		return
 	case err != nil:
 		s.log.Warn("CRL signing failed", "ca", ca.ID, "err", err)
-		s.toItem(w, r, ca.ID, "error=item.error.crl")
+		s.afterItem(w, r, ca.ID, "error=item.error.crl")
 		return
 	}
 	s.log.Info("CRL signed", "db", ds.DBName, "ca", ca.ID)
-	s.toItem(w, r, ca.ID, "notice=crlsigned")
+	s.afterItem(w, r, ca.ID, "notice=crlsigned")
 }
 
 func (s *Server) crlSubmit(w http.ResponseWriter, r *http.Request) {
