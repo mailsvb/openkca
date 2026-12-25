@@ -855,6 +855,13 @@ table.hide-kind .col-kind { display: none; }
 .grid-form > input, .grid-form > select { width: 100%; max-width: 560px; }
 /* hidden rows (expert fields): .checks and others set a display of their own */
 .grid-form > [hidden] { display: none; }
+.filterlinks { display: flex; flex-wrap: wrap; gap: 4px; margin: 0 0 12px; }
+.filterlinks a { padding: 4px 12px; border-radius: 999px; color: var(--muted); text-decoration: none; }
+.filterlinks a:hover { color: var(--text); background: var(--card); }
+.filterlinks a[aria-current] { color: var(--accent-text); background: var(--accent); }
+.acmetries { margin: 8px 0 0; }
+.acmetries ol { margin: 8px 0 0; padding-left: 24px; }
+.acmetries li { overflow-wrap: anywhere; }
 .checks { display: flex; flex-wrap: wrap; gap: 4px 16px; }
 .inline-fields { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .cols2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; }

@@ -5,12 +5,17 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/x509"
+	"encoding/base64"
+	"html"
 	"net/http"
 	"net/url"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	acmeclient "golang.org/x/crypto/acme"
 
@@ -221,5 +226,202 @@ func TestACMEConnectorForm(t *testing.T) {
 	fx.post(page+"/delete", url.Values{"confirm": {"web"}})
 	if snap, _ := h.Snapshot(ctx); len(snap.Connectors) != 0 {
 		t.Error("not deleted")
+	}
+}
+
+// account and order return the newest ones of the connector.
+func (fx *acmeFixture) account() *db.ACMEAccount {
+	fx.t.Helper()
+	c, _ := fx.connector()
+	l, err := fx.bg.Get("dev").Handle.DB.ACME().Accounts(context.Background(), c.ID)
+	if err != nil || len(l) == 0 {
+		fx.t.Fatalf("%d accounts, %v", len(l), err)
+	}
+	return l[0]
+}
+
+func (fx *acmeFixture) order() *db.ACMEOrder {
+	fx.t.Helper()
+	c, _ := fx.connector()
+	l, err := fx.bg.Get("dev").Handle.DB.ACME().Orders(context.Background(), db.ACMEOrderFilter{ConnectorID: c.ID, Limit: 1})
+	if err != nil || len(l) == 0 {
+		fx.t.Fatalf("%d orders, %v", len(l), err)
+	}
+	return l[0]
+}
+
+func (fx *acmeFixture) wants(what, page string, want ...string) {
+	fx.t.Helper()
+	for _, w := range want {
+		if !strings.Contains(page, w) {
+			fx.t.Errorf("%s lacks %q", what, w)
+		}
+	}
+}
+
+// follow posts a form and returns the page it leads to.
+func (fx *acmeFixture) follow(path string, v url.Values) string {
+	fx.t.Helper()
+	r, b := fx.post(path, v)
+	if r.StatusCode != http.StatusSeeOther {
+		fx.t.Fatalf("POST %s: %d %s", path, r.StatusCode, b)
+	}
+	return fx.get(r.Header.Get("Location"))
+}
+
+func TestACMEPages(t *testing.T) {
+	ctx := context.Background()
+	fx := newACMEFixture(t)
+	page := fx.create(url.Values{"a.eab": {"1"}})
+	fx.wants("accounts", fx.get(page+"/accounts"), "No client has registered")
+	fx.wants("orders", fx.get(page+"/orders"), "No orders.")
+
+	// A binding key, shown once.
+	if r, b := fx.post(page+"/eab", url.Values{"keyname": {" "}}); r.StatusCode != http.StatusBadRequest || !strings.Contains(b, "Enter a name") {
+		t.Errorf("key without a name: %d", r.StatusCode)
+	}
+	r, b := fx.post(page+"/eab", url.Values{"keyname": {"nas <1>"}})
+	m := passwordRE.FindStringSubmatch(strings.ReplaceAll(b, ` id="eab-secret"`, ""))
+	c, _ := fx.connector()
+	keys, _ := fx.bg.Get("dev").Handle.DB.ACME().EABKeys(ctx, c.ID)
+	if r.StatusCode != http.StatusOK || m == nil || len(keys) != 1 || keys[0].Name != "nas <1>" {
+		t.Fatalf("create key: %d, %d keys", r.StatusCode, len(keys))
+	}
+	fx.wants("new key", b, keys[0].UUID, "--eab-hmac-key "+m[1], "nas &lt;1&gt;", "Not used yet")
+	if strings.Contains(fx.get(page+"/eab"), m[1]) {
+		t.Error("the key is shown again")
+	}
+
+	// A client registers with it and starts an order.
+	secret, err := base64.RawURLEncoding.DecodeString(m[1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	cl := fx.client()
+	if _, err := cl.Register(ctx, &acmeclient.Account{Contact: []string{"mailto:nas@example.com"},
+		ExternalAccountBinding: &acmeclient.ExternalAccountBinding{KID: keys[0].UUID, Key: secret}}, acmeclient.AcceptTOS); err != nil {
+		t.Fatal(err)
+	}
+	a := fx.account()
+	o, err := cl.AuthorizeOrder(ctx, acmeclient.DomainIDs("nas.internal", "*.nas.internal"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	account, order := page+"/accounts/"+a.UUID, page+"/orders/"+fx.order().UUID
+	fx.wants("accounts", fx.get(page+"/accounts"), "nas@example.com", "nas &lt;1&gt;", account, page+"/orders?account="+a.UUID)
+	fx.wants("account", fx.get(account), a.Thumbprint, "nas.internal &#43;1", order)
+	fx.wants("orders", fx.get(page+"/orders"), "nas.internal &#43;1", order, "Pending")
+	fx.wants("connector", fx.get(page), page+"/accounts", page+"/orders", page+"/eab")
+	fx.wants("eab", fx.get(page+"/eab"), account)
+	z, err := cl.GetAuthorization(ctx, o.AuthzURLs[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	view := fx.get(order)
+	for _, ch := range z.Challenges {
+		fx.wants("order", view, ch.Token)
+		switch ch.Type {
+		case "http-01":
+			x, _ := cl.HTTP01ChallengeResponse(ch.Token)
+			fx.wants("order", view, x, "http://nas.internal"+cl.HTTP01ChallengePath(ch.Token))
+		case "dns-01":
+			x, _ := cl.DNS01ChallengeRecord(ch.Token)
+			fx.wants("order", view, x, "_acme-challenge.nas.internal TXT")
+		}
+	}
+	fx.wants("order", view, "*.nas.internal", "wildcard", "dlg-accept", "dlg-reject", "dlg-delete")
+
+	// Filters.
+	for q, want := range map[string]bool{"": true, "?status=pending": true, "?status=valid": false, "?account=" + a.UUID: true,
+		"?account=" + a.UUID + "&status=ready": false} {
+		if got := strings.Contains(fx.get(page+"/orders"+q), order); got != want {
+			t.Errorf("orders%s: listed %v, want %v", q, got, want)
+		}
+	}
+
+	// Accepted by hand, from the row's menu: back to the list.
+	fx.wants("row menu", fx.get(order+"/menu?back="+url.QueryEscape(page+"/orders?status=pending")), "data-rowmenu-items", "row-accept", `name="back"`)
+	r, _ = fx.post(order+"/accept", url.Values{"back": {page + "/orders?status=pending"}})
+	if l := r.Header.Get("Location"); l != page+"/orders?notice=accepted&status=pending" {
+		t.Errorf("accept leads to %q", l)
+	}
+	fx.wants("accepted order", fx.get(order), "Accepted by hand", "Ready")
+	fx.wants("accepted twice", fx.follow(order+"/accept", url.Values{}), "the state has changed")
+	key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	der, err := x509.CreateCertificateRequest(rand.Reader, &x509.CertificateRequest{DNSNames: []string{"nas.internal", "*.nas.internal"}}, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := cl.CreateOrderCert(ctx, o.FinalizeURL, der, true); err != nil {
+		t.Fatal(err)
+	}
+	stored := fx.order()
+	fx.wants("finished order", fx.get(order), "/db/dev/item/"+strconv.FormatInt(stored.CertID, 10), stored.Serial)
+	fx.wants("connector", fx.get(page), "/db/dev/item/"+strconv.FormatInt(stored.CertID, 10))
+	if strings.Contains(fx.get(order), "dlg-reject") {
+		t.Error("a finished order can be rejected")
+	}
+
+	// Rejected and deleted.
+	if _, err := cl.AuthorizeOrder(ctx, acmeclient.DomainIDs("b.internal")); err != nil {
+		t.Fatal(err)
+	}
+	second := page + "/orders/" + fx.order().UUID
+	fx.wants("rejected order", fx.follow(second+"/reject", url.Values{}), "rejected by the administrator", "Invalid")
+	fx.wants("orders after deleting", fx.follow(second+"/delete", url.Values{}), "Order deleted.")
+
+	// Disabled, enabled, deleted with its certificates revoked.
+	fx.wants("disabled account", fx.follow(account+"/disable", url.Values{}), "Account disabled.", "Enable account")
+	if _, err := cl.AuthorizeOrder(ctx, acmeclient.DomainIDs("c.internal")); err == nil {
+		t.Error("a disabled account starts an order")
+	}
+	fx.wants("enabled account", fx.follow(account+"/enable", url.Values{}), "Account enabled.", "Disable account")
+	fx.wants("delete dialog", fx.get(account+"?dialog=delete"), `id="dlg-delete" aria-labelledby="dlg-delete-h" open`)
+	fx.wants("accounts after deleting", fx.follow(account+"/delete", url.Values{"revoke": {"1"}}), "certificates revoked: 1.")
+	snap, _ := fx.bg.Get("dev").Handle.Snapshot(ctx)
+	if len(snap.Revocations) != 1 || certByID(snap, stored.CertID) == nil {
+		t.Errorf("%d revocations, or the certificate is gone", len(snap.Revocations))
+	}
+	fx.wants("audit log", fx.get("/db/dev/audit"), "ACME order accepted by hand", "ACME account deleted", "Certificate issued over ACME")
+	fx.wants("deleted key", fx.follow(page+"/eab/"+keys[0].UUID+"/delete", url.Values{}), "Binding key deleted.", "No binding keys yet")
+
+	// What does not exist, or belongs to something else.
+	for _, p := range []string{account, order, order + "/menu", page + "/orders?account=x", "/db/dev/connectors/999/accounts"} {
+		r, err := fx.c.Get(fx.ts.URL + p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r.Body.Close(); r.StatusCode != http.StatusNotFound {
+			t.Errorf("GET %s: %d", p, r.StatusCode)
+		}
+	}
+	if r, err := fx.c.PostForm(fx.ts.URL+page+"/eab", url.Values{"keyname": {"x"}}); err != nil || r.StatusCode != http.StatusForbidden {
+		t.Errorf("POST without a CSRF token: %v %v", r.StatusCode, err)
+	}
+}
+
+func TestACMEOrderPaging(t *testing.T) {
+	ctx := context.Background()
+	fx := newACMEFixture(t)
+	page := fx.create(url.Values{"a.maxorders": {"0"}})
+	if _, err := fx.client().Register(ctx, &acmeclient.Account{}, acmeclient.AcceptTOS); err != nil {
+		t.Fatal(err)
+	}
+	a := fx.account()
+	for i := range acmePageSize + 5 {
+		n := db.ACMEName{Type: "dns", Value: "h" + strconv.Itoa(i) + ".internal"}
+		if err := fx.bg.Get("dev").Handle.CreateACMEOrder(ctx, &db.ACMEOrder{ConnectorID: a.ConnectorID, AccountID: a.ID, Names: []db.ACMEName{n},
+			Expires: time.Now().Add(time.Hour), Authorizations: []*db.ACMEAuthorization{{Name: n}}}, 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	first := fx.get(page + "/orders?status=pending")
+	m := regexp.MustCompile(`href="(\?before=[^"]+)"`).FindStringSubmatch(first)
+	if m == nil || !strings.Contains(first, ">h104.internal<") || strings.Contains(first, ">h4.internal<") {
+		t.Fatal("first page")
+	}
+	second := fx.get(page + "/orders" + html.UnescapeString(m[1]))
+	if !strings.Contains(second, ">h4.internal<") || !strings.Contains(second, ">h0.internal<") || strings.Contains(second, ">h5.internal<") || strings.Contains(second, `href="?before=`) {
+		t.Error("second page")
 	}
 }

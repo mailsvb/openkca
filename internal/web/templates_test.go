@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/mailsvb/openkca/internal/acme"
 	"github.com/mailsvb/openkca/internal/codec"
 	"github.com/mailsvb/openkca/internal/db"
 	"github.com/mailsvb/openkca/internal/i18n"
@@ -65,7 +66,7 @@ func TestMessageKeys(t *testing.T) {
 			keys = append(keys, m[1])
 		}
 	}
-	goKeyRE := regexp.MustCompile(`"((?:login|dblogin|error|keycheck|status|private|options|databases|tab|editor|newkey|newsshkey|sshkey|newpgpkey|pgpkey|dbpw|item|keypw|create|import|ca|rev|crlgen|renew|oid|trash|audit|converted|converting|methods|connector|passkeys|home|stats|newdb|inspect|setup)\.[a-z_.]*[a-z])"`)
+	goKeyRE := regexp.MustCompile(`"((?:login|dblogin|error|keycheck|status|private|options|databases|tab|editor|newkey|newsshkey|sshkey|newpgpkey|pgpkey|dbpw|item|keypw|create|import|ca|rev|crlgen|renew|oid|trash|audit|converted|converting|methods|connector|passkeys|home|stats|newdb|inspect|setup|acme)\.[a-z_.]*[a-z])"`)
 	gofiles, _ := filepath.Glob("*.go")
 	for _, f := range gofiles {
 		if strings.HasSuffix(f, "_test.go") {
@@ -104,6 +105,22 @@ func TestMessageKeys(t *testing.T) {
 		keys = append(keys, "reason."+r)
 	}
 	keys = append(keys, "val.yes", "val.no")
+	for _, k := range []string{"accounts", "orders", "eab"} {
+		keys = append(keys, "acme."+k+".title.of")
+	}
+	for _, k := range []string{"valid", "disabled", "deactivated"} {
+		keys = append(keys, "acme.account.status."+k)
+	}
+	for _, k := range acmeOrderStates {
+		keys = append(keys, "acme.status."+k, "acme.order.help."+k)
+	}
+	keys = append(keys, "acme.status.processing", "acme.status.deactivated", "acme.status.expired", "acme.name.dns", "acme.name.ip")
+	for _, t := range acme.ChallengeTypes {
+		keys = append(keys, "connector.acme.challenge."+t)
+	}
+	for _, t := range connectorTypes {
+		keys = append(keys, "connector.type."+t, "connector.new."+t, "connector.heading.new."+t, "connector.heading.edit."+t)
+	}
 	for _, k := range statusOrder {
 		keys = append(keys, "stats.status."+k)
 	}

@@ -93,4 +93,305 @@
   <pre class="mono small">{{if $a.EAB}}{{T "connector.acme.example.eab" .Data.URL}}{{else}}{{T "connector.acme.example.cmd" .Data.URL}}{{end}}</pre>
   <p class="muted small">{{T "connector.acme.example.help"}}</p>
 </section>
+<section class="card">
+  <h2>{{T "acme.manage"}}</h2>
+  {{$u := print "/db/" $db "/connectors/" $c.ID}}
+  <dl class="props">
+    <dt><a href="{{$u}}/accounts">{{T "acme.accounts.title"}}</a></dt><dd>{{.Data.Accounts}}</dd>
+    <dt><a href="{{$u}}/orders">{{T "acme.orders.title"}}</a></dt><dd>{{.Data.Orders}}</dd>
+    <dt><a href="{{$u}}/eab">{{T "acme.eab.title"}}</a></dt><dd>{{T "acme.eab.short"}}</dd>
+  </dl>
+</section>
 {{end}}
+
+{{/* acmehead: the title row of a list of an ACME connector: Title (a
+     message key), with the connector's name. */}}
+{{define "acmehead"}}{{template "backhead" (dict "Back" .Data.Base "BackT" "nav.backto.connector" "Title" (T (print .Title ".of") .Data.C.Name))}}{{end}}
+
+{{define "acmeaccountstatus"}}<span class="badge{{if ne . "valid"}} badge-warn{{end}}">{{T (print "acme.account.status." .)}}</span>{{end}}
+{{define "acmestatus"}}<span class="badge{{if eq . "valid"}} badge-supported{{else if eq . "invalid"}} badge-invalid{{end}}">{{T (print "acme.status." .)}}</span>{{end}}
+
+{{define "acmeaccounts"}}{{template "head" .}}
+{{template "acmehead" .}}{{$base := .Data.Base}}
+<div class="tablewrap">
+<table class="list">
+  <thead><tr><th class="col-name">{{T "acme.col.account"}}</th><th>{{T "acme.col.status"}}</th><th>{{T "acme.col.eab"}}</th><th>{{T "acme.col.orders"}}</th><th>{{T "acme.col.created"}}</th><th>{{T "acme.col.lastused"}}</th>{{template "rowmenuth"}}</tr></thead>
+  <tbody>
+  {{range .Data.Rows}}
+  <tr>
+    <td class="col-name"><a href="{{$base}}/accounts/{{.UUID}}">{{.Name}}</a></td>
+    <td>{{template "acmeaccountstatus" .Status}}</td>
+    <td>{{.EABName}}</td>
+    <td>{{if .Orders}}<a href="{{$base}}/orders?account={{.UUID}}">{{.Orders}}</a>{{else}}0{{end}}</td>
+    <td>{{time .Created}}</td>
+    <td>{{time .LastUsed}}</td>
+    {{template "rowmenu" (dict "ID" .ID "Name" .Name "Href" (print $base "/accounts/" .UUID) "Src" (print $base "/accounts/" .UUID "/menu"))}}
+  </tr>
+  {{else}}
+  <tr><td colspan="6" class="muted">{{T "acme.accounts.none"}}</td><td></td></tr>
+  {{end}}
+  </tbody>
+</table>
+</div>
+{{template "foot" .}}{{end}}
+
+{{define "acmeaccount"}}{{template "head" .}}
+{{$db := .DB.Name}}{{$a := .Data.A}}{{$base := .Data.Base}}
+<div class="page-head page-head-back item-head">
+  <a class="back-button" href="{{$base}}/accounts" aria-label="{{T "nav.backto.accounts"}}" title="{{T "nav.backto.accounts"}}">{{template "icon" "back"}}</a>
+  <h1 title="{{$a.Name}}">{{$a.Name}} {{template "acmeaccountstatus" $a.Status}}</h1>
+  <details class="menu keymenu">
+    <summary class="button secondary" title="{{T "actions.options"}}" aria-label="{{T "actions.options"}}">{{template "icon" "options"}}<span class="btn-label">{{T "actions.options"}}</span></summary>
+    <div class="menu-panel">{{template "acmeaccountactions" .}}</div>
+  </details>
+</div>
+<section class="card">
+  <h2>{{T "acme.account.title"}}</h2>
+  <dl class="props">
+    <dt>{{T "acme.col.id"}}</dt><dd class="mono">{{$a.UUID}}</dd>
+    <dt>{{T "acme.account.contacts"}}</dt><dd>{{range $a.Contacts}}<div>{{.}}</div>{{else}}{{T "acme.none"}}{{end}}</dd>
+    <dt>{{T "acme.col.status"}}</dt><dd>{{T (print "acme.account.status." $a.Status)}}</dd>
+    <dt>{{T "acme.account.thumbprint"}}</dt><dd class="mono">{{$a.Thumbprint}}</dd>
+    <dt>{{T "acme.col.eab"}}</dt><dd>{{if $a.EABName}}{{$a.EABName}}{{else if $a.Binding}}{{T "acme.account.eab.deleted"}}{{else}}{{T "acme.none"}}{{end}}</dd>
+    <dt>{{T "acme.account.terms"}}</dt><dd>{{if $a.Terms}}{{T "val.yes"}}{{else}}{{T "val.no"}}{{end}}</dd>
+    <dt>{{T "acme.account.client"}}</dt><dd class="mono">{{$a.Client}}</dd>
+    <dt>{{T "acme.col.created"}}</dt><dd>{{time $a.Created}}</dd>
+    <dt>{{T "acme.col.lastused"}}</dt><dd>{{time $a.LastUsed}}</dd>
+  </dl>
+  <h3>{{T "acme.account.key"}}</h3>
+  <pre class="mono small">{{$a.JWK}}</pre>
+</section>
+<section class="card">
+  <h2>{{T "acme.orders.title"}}</h2>
+  {{if .Data.Orders}}{{template "acmeordertable" (dict "Rows" .Data.Orders "Base" $base "DB" $db "NoAccount" true)}}{{else}}<p class="muted">{{T "acme.orders.none"}}</p>{{end}}
+  {{if .Data.More}}<p><a href="{{$base}}/orders?account={{$a.UUID}}">{{T "acme.orders.all"}}</a></p>{{end}}
+</section>
+{{template "acmeaccountdialogs" .}}
+{{template "foot" .}}{{end}}
+
+{{define "acmeaccountrowmenu"}}
+<div data-rowmenu-items>{{template "acmeaccountactions" .}}</div>
+<div data-rowmenu-dialogs>{{template "acmeaccountdialogs" .}}</div>
+{{end}}
+
+{{define "acmeaccountactions"}}{{$a := .Data.A}}{{$url := print .Data.Base "/accounts/" $a.UUID}}
+{{if .Data.P}}<a class="menu-item" href="{{$url}}">{{template "icon" "account"}}{{T "rowmenu.details"}}</a>{{end}}
+<a class="menu-item" href="{{.Data.Base}}/orders?account={{$a.UUID}}">{{template "icon" "requests"}}{{T "acme.orders.title"}}</a>
+{{if eq $a.Status "valid"}}<a class="menu-item" href="{{$url}}?dialog=disable" data-open-dialog="dlg-{{.Data.P}}disable">{{template "icon" "alert-circle"}}{{T "acme.account.disable"}}</a>{{end}}
+{{if eq $a.Status "disabled"}}<form method="post" action="{{$url}}/enable">{{template "backhidden" .}}
+  <button type="submit" class="menu-item">{{template "icon" "check-circle"}}{{T "acme.account.enable"}}</button></form>{{end}}
+<hr class="menu-sep">
+<a class="menu-item danger" href="{{$url}}?dialog=delete" data-open-dialog="dlg-{{.Data.P}}delete">{{template "icon" "trash"}}{{T "acme.account.delete"}}</a>
+{{end}}
+
+{{define "acmeaccountdialogs"}}{{$a := .Data.A}}{{$url := print .Data.Base "/accounts/" $a.UUID}}
+{{$d := dict "P" .Data.P "Dialog" .Data.Dialog "Item" (dict "Name" $a.Name)}}
+{{if eq $a.Status "valid"}}
+{{template "dialoghead" (dict "ID" "disable" "D" $d "Icon" "alert-circle" "Title" "acme.account.disable")}}
+      <form method="post" action="{{$url}}/disable">
+        {{template "backhidden" .}}
+        <p>{{T "acme.account.disable.help"}}</p>
+        <div class="dialog-actions"><button type="submit" class="secondary" formmethod="dialog">{{T "dialog.cancel"}}</button><button type="submit">{{T "acme.account.disable"}}</button></div>
+      </form>
+{{template "dialogfoot"}}
+{{end}}
+{{template "dialoghead" (dict "ID" "delete" "D" $d "Icon" "trash" "Title" "acme.account.delete" "Danger" true)}}
+      <form method="post" action="{{$url}}/delete">
+        {{template "backhidden" .}}
+        <p>{{T "acme.account.delete.help" $a.Orders}}</p>
+        <p><label><input type="checkbox" name="revoke" value="1"> {{T "acme.account.delete.revoke"}}</label></p>
+        <div class="dialog-actions"><button type="submit" class="secondary" formmethod="dialog">{{T "dialog.cancel"}}</button><button type="submit" class="danger">{{T "acme.account.delete"}}</button></div>
+      </form>
+{{template "dialogfoot"}}
+{{end}}
+
+{{define "acmeorders"}}{{template "head" .}}
+{{template "acmehead" .}}
+{{with .Data.Account}}<p>{{T "acme.orders.ofaccount" .Name}} <a href="{{$.Data.Base}}/orders">{{T "acme.orders.everyaccount"}}</a></p>{{end}}
+<nav class="filterlinks" aria-label="{{T "acme.col.status"}}">
+  <a href="{{index .Data.Filters ""}}"{{if not .Data.Status}} aria-current="true"{{end}}>{{T "acme.orders.every"}}</a>
+  {{range .Data.States}}<a href="{{index $.Data.Filters .}}"{{if eq . $.Data.Status}} aria-current="true"{{end}}>{{T (print "acme.status." .)}}</a>{{end}}
+</nav>
+{{template "acmeordertable" (dict "Rows" .Data.Rows "Base" .Data.Base "DB" .DB.Name)}}
+{{with .Data.Next}}<p><a href="{{.}}">{{T "acme.orders.older"}}</a></p>{{end}}
+{{template "foot" .}}{{end}}
+
+{{/* acmeordertable: orders: Rows, Base (the connector's page), DB, and
+     NoAccount on an account's own page. */}}
+{{define "acmeordertable"}}{{$base := .Base}}{{$db := .DB}}{{$noacc := .NoAccount}}
+<div class="tablewrap">
+<table class="list">
+  <thead><tr><th class="col-name">{{T "acme.col.names"}}</th>{{if not $noacc}}<th>{{T "acme.col.account"}}</th>{{end}}<th>{{T "acme.col.status"}}</th><th>{{T "acme.col.created"}}</th><th>{{T "acme.col.expires"}}</th><th>{{T "acme.col.cert"}}</th>{{template "rowmenuth"}}</tr></thead>
+  <tbody>
+  {{range .Rows}}
+  <tr>
+    <td class="col-name"><a href="{{$base}}/orders/{{.UUID}}">{{.Name}}</a></td>
+    {{if not $noacc}}<td><a href="{{$base}}/accounts/{{.AccountUUID}}">{{.Account}}</a></td>{{end}}
+    <td>{{template "acmestatus" .Status}}</td>
+    <td>{{time .Created}}</td>
+    <td>{{time .Expires}}</td>
+    <td>{{template "acmecert" (dict "O" . "DB" $db)}}</td>
+    {{template "rowmenu" (dict "ID" .ID "Name" .Name "Href" (print $base "/orders/" .UUID) "Src" (print $base "/orders/" .UUID "/menu"))}}
+  </tr>
+  {{else}}
+  <tr><td colspan="6" class="muted">{{T "acme.orders.none"}}</td><td></td></tr>
+  {{end}}
+  </tbody>
+</table>
+</div>
+{{end}}
+
+{{define "acmecert"}}{{if .O.CertID}}{{if .O.CertTrashed}}{{.O.CertName}} <span class="muted small">{{T "acme.cert.trashed"}}</span>{{else}}<a href="/db/{{.DB}}/item/{{.O.CertID}}">{{.O.CertName}}</a>{{end}}{{else if .O.Serial}}<span class="muted">{{T "acme.cert.deleted"}}</span>{{end}}{{end}}
+
+{{define "acmeorder"}}{{template "head" .}}
+{{$db := .DB.Name}}{{$o := .Data.O}}{{$base := .Data.Base}}
+<div class="page-head page-head-back item-head">
+  <a class="back-button" href="{{$base}}/orders" aria-label="{{T "nav.backto.orders"}}" title="{{T "nav.backto.orders"}}">{{template "icon" "back"}}</a>
+  <h1 title="{{$o.Name}}">{{$o.Name}} {{template "acmestatus" $o.Status}}</h1>
+  <details class="menu keymenu">
+    <summary class="button secondary" title="{{T "actions.options"}}" aria-label="{{T "actions.options"}}">{{template "icon" "options"}}<span class="btn-label">{{T "actions.options"}}</span></summary>
+    <div class="menu-panel">{{template "acmeorderactions" .}}</div>
+  </details>
+</div>
+<section class="card">
+  <h2>{{T "acme.order.title"}}</h2>
+  <dl class="props">
+    <dt>{{T "acme.col.id"}}</dt><dd class="mono">{{$o.UUID}}</dd>
+    <dt>{{T "acme.col.names"}}</dt><dd>{{range $o.Names}}<div class="mono">{{.Value}}</div>{{end}}</dd>
+    <dt>{{T "acme.col.account"}}</dt><dd><a href="{{$base}}/accounts/{{$o.AccountUUID}}">{{$o.Account}}</a></dd>
+    <dt>{{T "acme.col.status"}}</dt><dd>{{T (print "acme.status." $o.Status)}} <span class="muted small">{{T (print "acme.order.help." $o.Status)}}</span></dd>
+    {{with $o.Error}}<dt>{{T "acme.col.error"}}</dt><dd>{{.Detail}} <span class="muted small mono">{{.Type}}</span></dd>{{end}}
+    <dt>{{T "acme.col.created"}}</dt><dd>{{time $o.Created}}</dd>
+    <dt>{{T "acme.col.expires"}}</dt><dd>{{time $o.Expires}}</dd>
+    {{if not $o.Finished.IsZero}}<dt>{{T "acme.col.finished"}}</dt><dd>{{time $o.Finished}}</dd>{{end}}
+    {{if $o.Serial}}<dt>{{T "acme.col.cert"}}</dt><dd>{{template "acmecert" (dict "O" $o "DB" $db)}}</dd>
+    <dt>{{T "cert.serial"}}</dt><dd class="mono">{{$o.Serial}}</dd>{{end}}
+  </dl>
+</section>
+{{range .Data.Authorizations}}
+<section class="card">
+  <h2>{{T "acme.authz.heading"}} <span class="mono">{{if .Wildcard}}*.{{end}}{{.Name.Value}}</span> {{template "acmestatus" .Status}}</h2>
+  <dl class="props">
+    <dt>{{T "acme.col.id"}}</dt><dd class="mono">{{.UUID}}</dd>
+    <dt>{{T "acme.authz.type"}}</dt><dd>{{T (print "acme.name." .Name.Type)}}{{if .Wildcard}}, {{T "acme.name.wildcard"}}{{end}}</dd>
+    <dt>{{T "acme.col.expires"}}</dt><dd>{{time .Expires}}</dd>
+    {{if .Method}}<dt>{{T "acme.authz.method"}}</dt><dd>{{if eq .Method "manual"}}{{T "acme.authz.manual"}}{{else}}{{.Method}}{{end}}</dd>
+    <dt>{{T "acme.authz.validated"}}</dt><dd>{{time .Validated}}</dd>{{end}}
+  </dl>
+  {{range .Challenges}}
+  <h3>{{.Type}} {{template "acmestatus" .Status}}</h3>
+  <dl class="props">
+    <dt>{{T "acme.chall.where"}}</dt><dd class="mono">{{.Where}}</dd>
+    {{with .Expected}}<dt>{{T "acme.chall.expected"}}</dt><dd class="mono">{{.}}</dd>{{end}}
+    <dt>{{T "acme.chall.token"}}</dt><dd class="mono">{{.Token}}</dd>
+    {{if not .Started.IsZero}}<dt>{{T "acme.chall.started"}}</dt><dd>{{time .Started}}</dd>{{end}}
+    {{if not .NextTry.IsZero}}<dt>{{T "acme.chall.next"}}</dt><dd>{{time .NextTry}}</dd>{{end}}
+    {{if not .Validated.IsZero}}<dt>{{T "acme.authz.validated"}}</dt><dd>{{time .Validated}}</dd>{{end}}
+    {{with .Error}}<dt>{{T "acme.col.error"}}</dt><dd>{{.Detail}} <span class="muted small mono">{{.Type}}</span></dd>{{end}}
+  </dl>
+  {{with .Tries}}
+  <details class="acmetries"{{if eq (len .) 1}} open{{end}}>
+    <summary>{{T "acme.chall.tries" (len .)}}</summary>
+    <ol>
+    {{range .}}<li>{{.At.UTC.Format "2006-01-02 15:04:05"}}: {{if eq .Result "ok"}}{{T "acme.chall.ok"}}{{else}}{{.Result}}{{end}}
+      {{with .Steps}}<ul class="mono small">{{range .}}<li>{{.}}</li>{{end}}</ul>{{end}}</li>{{end}}
+    </ol>
+  </details>
+  {{end}}
+  {{end}}
+</section>
+{{end}}
+{{template "acmeorderdialogs" .}}
+{{template "foot" .}}{{end}}
+
+{{define "acmeorderrowmenu"}}
+<div data-rowmenu-items>{{template "acmeorderactions" .}}</div>
+<div data-rowmenu-dialogs>{{template "acmeorderdialogs" .}}</div>
+{{end}}
+
+{{define "acmeorderactions"}}{{$o := .Data.O}}{{$url := print .Data.Base "/orders/" $o.UUID}}
+{{if .Data.P}}<a class="menu-item" href="{{$url}}">{{template "icon" "requests"}}{{T "rowmenu.details"}}</a>{{end}}
+{{if eq $o.Status "pending"}}<a class="menu-item" href="{{$url}}?dialog=accept" data-open-dialog="dlg-{{.Data.P}}accept">{{template "icon" "check-circle"}}{{T "acme.order.accept"}}</a>{{end}}
+{{if $o.Open}}<a class="menu-item" href="{{$url}}?dialog=reject" data-open-dialog="dlg-{{.Data.P}}reject">{{template "icon" "alert-circle"}}{{T "acme.order.reject"}}</a>
+{{end}}<hr class="menu-sep">
+<a class="menu-item danger" href="{{$url}}?dialog=delete" data-open-dialog="dlg-{{.Data.P}}delete">{{template "icon" "trash"}}{{T "acme.order.delete"}}</a>
+{{end}}
+
+{{define "acmeorderdialogs"}}{{$o := .Data.O}}{{$url := print .Data.Base "/orders/" $o.UUID}}
+{{$d := dict "P" .Data.P "Dialog" .Data.Dialog "Item" (dict "Name" $o.Name)}}
+{{if eq $o.Status "pending"}}
+{{template "dialoghead" (dict "ID" "accept" "D" $d "Icon" "check-circle" "Title" "acme.order.accept")}}
+      <form method="post" action="{{$url}}/accept">
+        {{template "backhidden" .}}
+        <p>{{T "acme.order.accept.help"}}</p>
+        <ul class="mono small">{{range $o.Names}}<li>{{.Value}}</li>{{end}}</ul>
+        <div class="dialog-actions"><button type="submit" class="secondary" formmethod="dialog">{{T "dialog.cancel"}}</button><button type="submit">{{T "acme.order.accept"}}</button></div>
+      </form>
+{{template "dialogfoot"}}
+{{end}}
+{{if $o.Open}}
+{{template "dialoghead" (dict "ID" "reject" "D" $d "Icon" "alert-circle" "Title" "acme.order.reject" "Danger" true)}}
+      <form method="post" action="{{$url}}/reject">
+        {{template "backhidden" .}}
+        <p>{{T "acme.order.reject.help"}}</p>
+        <div class="dialog-actions"><button type="submit" class="secondary" formmethod="dialog">{{T "dialog.cancel"}}</button><button type="submit" class="danger">{{T "acme.order.reject"}}</button></div>
+      </form>
+{{template "dialogfoot"}}
+{{end}}
+{{template "dialoghead" (dict "ID" "delete" "D" $d "Icon" "trash" "Title" "acme.order.delete" "Danger" true)}}
+      <form method="post" action="{{$url}}/delete">
+        {{template "backhidden" .}}
+        <p>{{T "acme.order.delete.help"}}</p>
+        <div class="dialog-actions"><button type="submit" class="secondary" formmethod="dialog">{{T "dialog.cancel"}}</button><button type="submit" class="danger">{{T "acme.order.delete"}}</button></div>
+      </form>
+{{template "dialogfoot"}}
+{{end}}
+
+{{define "acmeeab"}}{{template "head" .}}
+{{template "acmehead" .}}{{$base := .Data.Base}}{{$csrf := .CSRF}}
+{{with .Data.Created}}
+<section class="card notice" role="status">
+  <h2>{{T "acme.eab.created" .Name}}</h2>
+  <p>{{T "acme.eab.once"}}</p>
+  <dl class="props">
+    <dt>{{T "acme.eab.kid"}}</dt><dd><code class="mono" id="eab-kid">{{.UUID}}</code></dd>
+    <dt>{{T "acme.eab.secret"}}</dt><dd><code class="mono" id="eab-secret">{{$.Data.Secret}}</code></dd>
+  </dl>
+  <h3>{{T "connector.example"}}</h3>
+  <pre class="mono small" id="eab-cmd">{{T "acme.eab.example" $.Data.URL .UUID $.Data.Secret}}</pre>
+  <div class="actions"><button type="button" class="secondary" data-copy="eab-cmd" data-copied="{{T "export.copied"}}">{{T "export.copy"}}</button></div>
+</section>
+{{end}}
+<p class="muted">{{if .Data.Required}}{{T "acme.eab.help"}}{{else}}{{T "acme.eab.help.off"}}{{end}}</p>
+<section class="card">
+  <h2>{{T "acme.eab.new"}}</h2>
+  {{with .Data.FormError}}<p class="error" role="alert">{{T .}}</p>{{end}}
+  <form method="post" action="{{$base}}/eab" class="inline-fields">
+    <input type="hidden" name="csrf" value="{{$csrf}}">
+    <label for="keyname">{{T "acme.eab.name"}}</label>
+    <input type="text" id="keyname" name="keyname" maxlength="200" required placeholder="{{T "acme.eab.name.ph"}}" autocomplete="off">
+    <button type="submit">{{T "acme.eab.create"}}</button>
+  </form>
+</section>
+<div class="tablewrap">
+<table class="list">
+  <thead><tr><th class="col-name">{{T "acme.eab.name"}}</th><th>{{T "acme.eab.kid"}}</th><th>{{T "acme.col.status"}}</th><th>{{T "acme.col.created"}}</th>{{template "rowmenuth"}}</tr></thead>
+  <tbody>
+  {{range .Data.Rows}}
+  <tr>
+    <td class="col-name">{{.Name}}</td>
+    <td class="mono small">{{.UUID}}</td>
+    <td>{{if .Used.IsZero}}{{T "acme.eab.unused"}}{{else if .AccountUUID}}<a href="{{$base}}/accounts/{{.AccountUUID}}">{{T "acme.eab.used" (time .Used)}}</a>{{else}}{{T "acme.eab.used" (time .Used)}}{{end}}</td>
+    <td>{{time .Created}}</td>
+    {{template "rowmenuhead" (dict "ID" .ID "Name" .Name)}}
+      <form method="post" action="{{$base}}/eab/{{.UUID}}/delete"><input type="hidden" name="csrf" value="{{$csrf}}">
+        <button type="submit" class="menu-item danger">{{template "icon" "trash"}}{{T "acme.eab.delete"}}</button></form>
+    {{template "rowmenufoot"}}
+  </tr>
+  {{else}}
+  <tr><td colspan="4" class="muted">{{T "acme.eab.none"}}</td><td></td></tr>
+  {{end}}
+  </tbody>
+</table>
+</div>
+{{template "foot" .}}{{end}}

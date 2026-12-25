@@ -77,6 +77,11 @@
      row menu in the list; connectordialogs: their dialogs. */}}
 {{define "connectoractions"}}{{$db := .DB.Name}}{{$c := .Data.C}}
 {{if or (eq $c.Type "est") (eq $c.Type "acme")}}<a class="menu-item" href="/db/{{$db}}/connectors/{{$c.ID}}/edit">{{template "icon" "templates"}}{{T "connector.edit"}}</a>{{end}}
+{{if eq $c.Type "acme"}}{{$u := print "/db/" $db "/connectors/" $c.ID}}<hr class="menu-sep">
+<a class="menu-item" href="{{$u}}/accounts">{{template "icon" "account"}}{{T "acme.accounts.title"}}</a>
+<a class="menu-item" href="{{$u}}/orders">{{template "icon" "requests"}}{{T "acme.orders.title"}}</a>
+<a class="menu-item" href="{{$u}}/eab">{{template "icon" "keys"}}{{T "acme.eab.title"}}</a>
+<hr class="menu-sep">{{end}}
 <form method="post" action="/db/{{$db}}/connectors/{{$c.ID}}/toggle">{{template "backhidden" .}}
   <button type="submit" class="menu-item">{{if $c.Enabled}}{{template "icon" "alert-circle"}}{{T "connector.disable"}}{{else}}{{template "icon" "check-circle"}}{{T "connector.enable"}}{{end}}</button></form>
 {{if eq $c.Type "est"}}<form method="post" action="/db/{{$db}}/connectors/{{$c.ID}}/password">{{template "backhidden" .}}
