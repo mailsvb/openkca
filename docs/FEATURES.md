@@ -226,6 +226,18 @@
   without a key and linked to their connector; every issue and refusal is
   in the audit log. Connectors work for databases kept open in the
   background ([details](CONFIGURATION.md#est-connectors)).
+- ACME connectors (RFC 8555): each is an ACMEv2 server for one CA at
+  `/acme/<label>/directory`, for certbot, Caddy, Traefik and other clients.
+  Accounts with contact update, key change and deactivation; optional
+  external account binding (EAB) with one key per account; `http-01`,
+  `dns-01` and `tls-alpn-01` with configurable DNS servers and networks;
+  host names, wildcards and IP addresses; revocation. The rules for keys,
+  names, fixed subject attributes and certificate properties are those of
+  EST connectors. Accounts can be disabled or deleted, orders accepted,
+  rejected or deleted in the web UI, and an order's page shows every
+  authorization with its challenges and the log of each check. Old orders
+  and expired certificates are cleaned up
+  ([details](CONFIGURATION.md#acme-connectors)).
 
 **Templates**
 
@@ -307,8 +319,8 @@
 
 | Database                                | OpenKCA                                       |
 | --------------------------------------- | --------------------------------------------- |
-| OpenKCA `.okca` (schema 3)              | supported                                     |
-| older OpenKCA `.okca` schema (1, 2)     | upgraded in place when opened, after a backup |
+| OpenKCA `.okca` (schema 5)              | supported                                     |
+| older OpenKCA `.okca` schema (1 to 4)   | upgraded in place when opened, after a backup |
 | XCA schema 5 to 8 (XCA 2.x and later)   | imported into a new `.okca` on first login    |
 | XCA schema below 5, pre-2.0 format      | refused                                       |
 | newer XCA or OpenKCA schema             | refused until supported                       |
@@ -318,8 +330,9 @@ those development versions are not supported; import the databases again
 from XCA. From schema 1 on, every schema change comes with a migration step
 (`internal/db`, `steps`) that upgrades older databases when they are
 opened. Schema 2 added connectors (EST); schema 3 the `server_passkey`
-unlock method; schema 4 the `background` unlock method. An older OpenKCA refuses a database migrated to a newer
-schema; the backup taken before the migration still opens with it.
+unlock method; schema 4 the `background` unlock method; schema 5 ACME
+connectors with their accounts and orders. An older OpenKCA refuses a
+database migrated to a newer schema; the backup taken before the migration still opens with it.
 
 An OpenKCA database is an SQLite file with its own schema (`internal/db`)
 and SQLite's application ID `okc1`: every item with a UUID (version 7)

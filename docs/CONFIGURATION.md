@@ -181,8 +181,8 @@ The proxy must pass on these headers:
 
 | Header              | Value                  | Without it |
 | ------------------- | ---------------------- | ---------- |
-| `Host`              | the name the client used, with its port if it is not the default | the web UI shows connector URLs with the proxy's internal address |
-| `X-Forwarded-Proto` | `https`                | the request counts as unencrypted, and EST connectors refuse it |
+| `Host`              | the name the client used, with its port if it is not the default | the web UI shows connector URLs with the proxy's internal address, and ACME clients fail (or set [`acme.base_url`](#behind-a-proxy)) |
+| `X-Forwarded-Proto` | `https`                | the request counts as unencrypted, and connectors refuse it |
 | `X-Forwarded-For`   | the client's address   | every client has the proxy's address |
 
 Caddy and Traefik send all three on their own. nginx replaces `Host` with
@@ -209,8 +209,13 @@ these:
   [Cloudflare's address ranges](https://www.cloudflare.com/ips/).
 - For a tunnel, leave the origin setting `httpHostHeader` empty: it
   replaces `Host`.
-- Exclude `/.well-known/est/` from Cloudflare Access logins and bot
-  challenges. EST clients are not browsers and cannot pass them.
+- Exclude `/.well-known/est/` and `/acme/` from Cloudflare Access logins
+  and bot challenges, and `/acme/` from caching. EST and ACME clients are
+  not browsers and cannot pass them.
+- ACME checks go from OpenKCA straight to the host being checked, not
+  through Cloudflare. A name that Cloudflare proxies leads to Cloudflare,
+  which answers port 443 itself: use `dns-01` or `http-01` for it, not
+  `tls-alpn-01`.
 - Cloudflare ends the TLS connection, so a client certificate for EST
   re-enrollment does not reach OpenKCA. Let those clients connect to
   `est.listen` directly ([EST connectors](#est-connectors)).
@@ -422,6 +427,128 @@ openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout key.
 curl -u est:<password> -H 'Content-Type: application/pkcs10' --data-binary @csr.b64 \
   https://ca.example.org/.well-known/est/<label>/simpleenroll | base64 -d | openssl pkcs7 -inform DER -print_certs
 ```
+
+## ACME connectors
+
+An ACME connector (RFC 8555) is an ACMEv2 server for one CA of a database.
+certbot, Caddy, Traefik, acme.sh, cert-manager and other ACME clients get
+and renew certificates from it on their own, once they have proven that
+they control the names. Create one on the database's **Connectors** tab
+with **Create → New ACME connector**. Its directory, the address clients
+need, is
+
+```
+https://<this server>/acme/<label>/directory
+```
+
+on the web UI's address. A connector is active under the same conditions as
+an [EST connector](#est-connectors): a database with a `password` in the
+configuration, a valid CA whose key the database protects, a label no other
+database uses, and TLS. `est.listen` does not serve ACME.
+
+The preset rules suit a home or lab network: names under `.internal` and
+`.local`, wildcards, private IP addresses, certificates valid 90 days. For
+other names, change the DNS patterns of the connector.
+
+### How clients prove a name
+
+| Challenge     | What OpenKCA checks                                     | Wildcards | IP addresses |
+| ------------- | ------------------------------------------------------- | --------- | ------------ |
+| `http-01`     | a file on port 80 of the name                           | no        | yes          |
+| `dns-01`      | a TXT record at `_acme-challenge.<name>`                | yes       | no           |
+| `tls-alpn-01` | a special certificate on port 443 of the name           | no        | yes          |
+
+- **DNS servers.** The preset is `8.8.8.8, 9.9.9.9, 1.1.1.1`. Public servers
+  do not know internal names: enter your own DNS server, or `system` for the
+  one of the machine OpenKCA runs on. The form warns when only public
+  servers are set for internal names. They are asked in order until one
+  knows the name. In a container, `system` is what the container uses.
+- **Networks.** For `http-01` and `tls-alpn-01` OpenKCA connects to a host
+  the client names. It never connects to loopback, link-local or multicast
+  addresses unless they are listed under *Networks the checks may reach*;
+  with a list, it connects to nothing else.
+- A failing check is repeated for 60 seconds (changeable), then the order
+  fails and the client has to start a new one. The order's page shows every
+  check with its time, the DNS servers asked and the addresses tried.
+- Every order is checked afresh; earlier proofs are not reused.
+
+### Accounts, orders and binding keys
+
+The connector's page and its row menu lead to them:
+
+- **Accounts**: every client registers one. A disabled account can do
+  nothing until it is enabled again. Deleting one deletes its orders too;
+  its certificates stay, and are revoked only if you ask for it.
+- **Orders**: accept a pending order to issue without a proof (this is
+  logged), reject it, or delete it.
+- **Binding keys (EAB)**: with *Accounts need a binding key* on, a client
+  registers only with a key ID and key you created. The key is shown once
+  and is good for one account. Accounts registered before this was switched
+  on are refused until they register again with a key.
+
+Orders are deleted after 90 days, but not before their certificate has
+expired, and expired certificates go to the trash after 30 days. Both can be
+changed or switched off for each connector.
+
+### Trusting OpenKCA's own HTTPS certificate
+
+ACME clients refuse a server whose certificate they do not trust, and the
+certificate OpenKCA creates for itself names only `localhost`. Give OpenKCA
+one for its real host name first ([TLS certificate](#tls-certificate)), for
+instance issued by your own CA, and let the clients trust that CA. The CA to
+trust is the one of OpenKCA's web address, which need not be the one the
+connector issues from.
+
+### certbot
+
+```sh
+export REQUESTS_CA_BUNDLE=/etc/ssl/my-root-ca.pem   # only if the system does not trust it
+certbot certonly --standalone -d nas.internal \
+  --server https://ca.example.org/acme/<label>/directory \
+  --eab-kid <key ID> --eab-hmac-key <key>           # only with binding keys
+```
+
+### Caddy
+
+```
+{
+    acme_ca https://ca.example.org/acme/<label>/directory
+    acme_ca_root /etc/ssl/my-root-ca.pem
+    acme_eab {
+        key_id  <key ID>
+        mac_key <key>
+    }
+}
+
+nas.internal {
+    reverse_proxy 127.0.0.1:8080
+}
+```
+
+Leave out `acme_ca_root` if the system trusts the CA, and `acme_eab` if the
+connector does not ask for binding keys.
+
+### Behind a proxy
+
+ACME clients sign the address of every request, so OpenKCA must know the
+address they use. It takes it from `Host`, which the proxy has to pass on
+unchanged ([Behind a TLS proxy](#behind-a-tls-proxy)). If it cannot, set the
+address:
+
+```yaml
+acme:
+  base_url: https://ca.example.org
+```
+
+Then every connector is reached at this address only. A wrong address shows
+as `unauthorized` or connection errors right after the client has read the
+directory.
+
+### Not supported
+
+Pre-authorization (`newAuthz`), renewal information (ARI), certificate
+profiles, CAA records, and validity dates chosen by the client. An order
+with such dates is refused.
 
 ## rpm package
 

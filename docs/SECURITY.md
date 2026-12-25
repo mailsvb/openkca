@@ -84,6 +84,28 @@
   checks run at a time. Re-enrollment accepts only a certificate the same
   connector issued, still valid and not revoked; a client certificate
   passed in a header is believed only from `trusted_proxies`.
+- ACME connectors carry the same risk and answer only over TLS too. Every
+  request is signed by the account's key and bound to its address and a
+  one-time nonce. A certificate needs a proof for each name, unless an
+  administrator accepts the order by hand, which the audit log records. The
+  names in the request must be exactly those of the order, and an order
+  yields one certificate at most.
+  - The checks make OpenKCA connect to hosts that clients name. Loopback,
+    link-local and multicast addresses are refused unless a connector lists
+    them; the address that was checked is the one connected to, redirects
+    are checked again and lead to ports 80 and 443 only, and what a host
+    answers is never shown to the client. Everything else OpenKCA's machine
+    can reach can be probed for an open port 80 or 443: restrict
+    *Networks the checks may reach*, or require binding keys, where that
+    matters.
+  - Whoever controls the DNS answers or the network path between OpenKCA and
+    a host can prove its names. Use DNS servers you trust.
+  - Without binding keys, anyone who reaches OpenKCA can register an
+    account. New accounts (30 per hour) and refused signatures (20 per
+    minute) are limited per client address, and open orders per account.
+    Failures of unknown clients go to the server log, not to the audit log.
+  - Binding keys are sealed with the database's data key, shown once and
+    erased when used.
 - HTTPS (`https: true`, off by default for a TLS proxy in front), HSTS, strict Content Security Policy without inline
   scripts, `SameSite=Strict` cookies plus CSRF tokens.
 - With `https: false` OpenKCA serves plain HTTP for a TLS proxy in front of
