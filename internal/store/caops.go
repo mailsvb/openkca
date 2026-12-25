@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/x509"
 	"errors"
+	"fmt"
 	"math/big"
 	"strings"
 	"time"
@@ -17,6 +18,8 @@ import (
 type Revocation struct {
 	Reason    int
 	InvalDate time.Time // zero = none
+	Action    string    // audit action, "" = cert.revoke
+	Detail    string    // added to the audit detail
 }
 
 func (h *Handle) issuerOf(snap *db.Snapshot, certID int64) (*db.Cert, *db.Cert, error) {
@@ -44,7 +47,14 @@ func (h *Handle) Revoke(ctx context.Context, certID int64, r Revocation) error {
 		return tx.Revoke(ctx, ca.ID, db.RevocationRow{Serial: c.Serial, Date: time.Now(), InvalDate: r.InvalDate, Reason: r.Reason})
 	})
 	h.changed(ctx)
-	h.auditIf(ctx, err, "cert.revoke", certID, "serial %s, reason %d", c.Serial, r.Reason)
+	action, detail := r.Action, fmt.Sprintf("serial %s, reason %d", c.Serial, r.Reason)
+	if action == "" {
+		action = "cert.revoke"
+	}
+	if r.Detail != "" {
+		detail += ", " + r.Detail
+	}
+	h.auditIf(ctx, err, action, certID, "%s", detail)
 	return err
 }
 
