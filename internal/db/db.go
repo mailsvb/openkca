@@ -197,6 +197,10 @@ type Cert struct {
 	// ConnectorID is the connector that issued the certificate, 0 = none
 	// (or deleted).
 	ConnectorID int64
+	// Subject (DER) and validity are DER's, stored next to it so that
+	// listing many certificates needs no parsing.
+	Subject             []byte
+	NotBefore, NotAfter time.Time
 }
 
 // Request is a PKCS#10 certificate signing request.
@@ -390,7 +394,8 @@ func loadRequests(ctx context.Context, tx *sql.Tx, s *Snapshot) error {
 
 func loadCerts(ctx context.Context, tx *sql.Tx, s *Snapshot) error {
 	rows, err := tx.QueryContext(ctx, `SELECT `+itemCols+`, c.serial, li.id, c.ca, c.der, lk.id,
-		a.cert IS NOT NULL, a.uuid, lt.id, a.crl_next, a.crl_number, a.crl_days, a.dn_policy, c.connector
+		a.cert IS NOT NULL, a.uuid, lt.id, a.crl_next, a.crl_number, a.crl_days, a.dn_policy, c.connector,
+		c.subject, c.not_before, c.not_after
 		FROM certs c JOIN items i ON i.id = c.item
 		`+live("li", "c.issuer")+` `+live("lk", "c.key")+`
 		LEFT JOIN authorities a ON a.cert = c.item `+live("lt", "a.template")+`
@@ -401,16 +406,18 @@ func loadCerts(ctx context.Context, tx *sql.Tx, s *Snapshot) error {
 	defer rows.Close()
 	for rows.Next() {
 		c := &Cert{}
-		var typ, source, created, trashed, authUUID, crlNext, dnPolicy sql.NullString
+		var typ, source, created, trashed, authUUID, crlNext, dnPolicy, notBefore, notAfter sql.NullString
 		var issuer, key, tmplID, crlNo, crlDays, conn sql.NullInt64
 		var hasAuth bool
 		dest := append(itemDest(&c.Item, &typ, &source, &created, &trashed), &c.Serial, &issuer, &c.CA, &c.DER, &key,
-			&hasAuth, &authUUID, &tmplID, &crlNext, &crlNo, &crlDays, &dnPolicy, &conn)
+			&hasAuth, &authUUID, &tmplID, &crlNext, &crlNo, &crlDays, &dnPolicy, &conn,
+			&c.Subject, &notBefore, &notAfter)
 		if err := rows.Scan(dest...); err != nil {
 			return err
 		}
 		finishItem(&c.Item, typ, source, created, trashed)
 		c.IssuerID, c.KeyID, c.ConnectorID = issuer.Int64, key.Int64, conn.Int64
+		c.NotBefore, c.NotAfter = parseTime(notBefore), parseTime(notAfter)
 		if hasAuth {
 			c.Authority = &Authority{UUID: authUUID.String, TemplateID: tmplID.Int64, CRLExpire: parseTime(crlNext), CRLNo: crlNo.Int64,
 				CRLDays: int(crlDays.Int64), DNPolicy: dnPolicy.String}

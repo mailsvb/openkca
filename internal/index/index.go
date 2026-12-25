@@ -5,6 +5,7 @@
 package index
 
 import (
+	"bytes"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -54,7 +55,6 @@ func oneline(der []byte) string {
 
 // Entry renders one index line for a certificate.
 func Entry(c *db.Cert, rev *db.Revocation, now time.Time) string {
-	info := pki.DescribeCert(c.DER)
 	status, revField := "V", ""
 	switch {
 	case rev != nil:
@@ -63,18 +63,10 @@ func Entry(c *db.Cert, rev *db.Revocation, now time.Time) string {
 		if r, ok := opensslReasons[rev.ReasonBit]; ok && rev.ReasonBit != 0 {
 			revField += "," + r
 		}
-	case now.Before(info.NotBefore) || (!info.NoExpiry && now.After(info.NotAfter)):
+	case now.Before(c.NotBefore) || (!c.NotAfter.Equal(pki.NoExpiry) && now.After(c.NotAfter)):
 		status = "E"
 	}
-	subject := oneline(subjectOf(c))
-	return fmt.Sprintf("%s\t%s\t%s\t%s\tunknown\t%s\n", status, indexTime(info.NotAfter), revField, c.Serial, subject)
-}
-
-func subjectOf(c *db.Cert) []byte {
-	if raw, err := pki.RawSubject(c.DER); err == nil {
-		return raw
-	}
-	return nil
+	return fmt.Sprintf("%s\t%s\t%s\t%s\tunknown\t%s\n", status, indexTime(c.NotAfter), revField, c.Serial, oneline(c.Subject))
 }
 
 // Files are the files this package writes into a CA folder.
@@ -89,8 +81,9 @@ func isIndexFile(name string) bool {
 	return false
 }
 
-// Write rewrites the index files of every CA in the snapshot, each in its
-// CA folder (package cadir). Folders of CAs that are no longer live (in the
+// Write brings the index files of every CA in the snapshot up to date, each
+// in its CA folder (package cadir); a file whose content is the same is left
+// alone. Folders of CAs that are no longer live (in the
 // trash or purged) are removed if they hold nothing but index files;
 // other files there are left alone.
 func Write(dir, dbName string, snap *db.Snapshot) error {
@@ -143,10 +136,10 @@ func Write(dir, dbName string, snap *db.Snapshot) error {
 		if err := os.MkdirAll(folder, 0o700); err != nil {
 			return err
 		}
-		if err := writeAtomic(filepath.Join(folder, "index.txt"), []byte(strings.Join(lines, ""))); err != nil {
+		if err := writeIfChanged(filepath.Join(folder, "index.txt"), []byte(strings.Join(lines, ""))); err != nil {
 			return err
 		}
-		if err := writeAtomic(filepath.Join(folder, "index.txt.attr"), []byte("unique_subject = no\n")); err != nil {
+		if err := writeIfChanged(filepath.Join(folder, "index.txt.attr"), []byte("unique_subject = no\n")); err != nil {
 			return err
 		}
 	}
@@ -171,7 +164,10 @@ func Write(dir, dbName string, snap *db.Snapshot) error {
 	return nil
 }
 
-func writeAtomic(path string, data []byte) error {
+func writeIfChanged(path string, data []byte) error {
+	if old, err := os.ReadFile(path); err == nil && bytes.Equal(old, data) {
+		return nil
+	}
 	tmp, err := os.CreateTemp(filepath.Dir(path), ".tmp-*")
 	if err != nil {
 		return err
