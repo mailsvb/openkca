@@ -231,6 +231,40 @@ func TestCheckAfterRestart(t *testing.T) {
 	}
 }
 
+// TestWaitingCheckAfterRestart: a check that waits for its next try while
+// OpenKCA restarts is made when it is due, not at the next look around.
+func TestWaitingCheckAfterRestart(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	f, d, _ := checked(t, nil)
+	c := fast(f.registered())
+	o, err := c.AuthorizeOrder(ctx, client.DomainIDs("a.internal"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	z, _ := c.GetAuthorization(ctx, o.AuthzURLs[0])
+	ch := challenge(t, z, "dns-01")
+	if _, err := c.Accept(ctx, ch); err != nil {
+		t.Fatal(err)
+	}
+	s := f.stored(o.URI)
+	for _, x := range s.Authorizations[0].Challenges {
+		if x.Type == "dns-01" {
+			x.NextTry = time.Now().Add(2 * time.Second)
+			if err := f.d.Handle.RecordACMETry(ctx, s, s.Authorizations[0], x); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	v, _ := c.DNS01ChallengeRecord(ch.Token)
+	d.TXT("_acme-challenge.a.internal", v)
+	f.run()
+	if z, err := c.WaitAuthorization(ctx, o.AuthzURLs[0]); err != nil || z.Status != client.StatusValid {
+		t.Errorf("after the restart: %+v %v", z, err)
+	}
+}
+
 func TestRetryDelay(t *testing.T) {
 	t.Parallel()
 	for n, want := range map[int]time.Duration{1: 2 * time.Second, 2: 4 * time.Second, 4: 16 * time.Second, 5: maxRetryDelay, 1000: maxRetryDelay} {

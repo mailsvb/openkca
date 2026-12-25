@@ -855,6 +855,7 @@ table.hide-kind .col-kind { display: none; }
 .grid-form > input, .grid-form > select { width: 100%; max-width: 560px; }
 /* hidden rows (expert fields): .checks and others set a display of their own */
 .grid-form > [hidden] { display: none; }
+pre.cmd { white-space: pre-wrap; overflow-wrap: anywhere; }
 .filterlinks { display: flex; flex-wrap: wrap; gap: 4px; margin: 0 0 12px; }
 .filterlinks a { padding: 4px 12px; border-radius: 999px; color: var(--muted); text-decoration: none; }
 .filterlinks a:hover { color: var(--text); background: var(--card); }
@@ -862,6 +863,7 @@ table.hide-kind .col-kind { display: none; }
 .acmetries { margin: 8px 0 0; }
 .acmetries ol { margin: 8px 0 0; padding-left: 24px; }
 .acmetries li { overflow-wrap: anywhere; }
+.grid-form + .warn { margin: 16px 0 0; }
 .checks { display: flex; flex-wrap: wrap; gap: 4px 16px; }
 .inline-fields { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .cols2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; }
@@ -890,7 +892,8 @@ details.card > summary, .card details > summary { cursor: pointer; color: var(--
 }
 .listbar .newbuttons > :is(.button, button) { flex: none; white-space: nowrap; }
 .listbar .newbuttons svg.icon { width: 18px; height: 18px; flex: none; }
-.listbar > details.settings { flex: none; }
+.listbar > details { flex: none; }
+.listbar > details.createmenu svg.icon { width: 18px; height: 18px; flex: none; }
 /* An option in the settings menu narrows the list: mark the gear. */
 details.settings > summary.active { position: relative; border-color: var(--accent); color: var(--accent); }
 details.settings > summary.active::after {
@@ -899,7 +902,7 @@ details.settings > summary.active::after {
 }
 @container (max-width: 640px) {
   .listbar .btn-label { display: none; }
-  .listbar .newbuttons > :is(.button, button) { padding-left: 0; padding-right: 0; aspect-ratio: 1; }
+  .listbar :is(.newbuttons, .createmenu) > :is(.button, button) { padding-left: 0; padding-right: 0; aspect-ratio: 1; }
 }
 @media (max-width: 640px) { .grid-form { grid-template-columns: 1fr; } }
 .tablewrap + .card, .tablewrap + section { margin-top: 16px; }

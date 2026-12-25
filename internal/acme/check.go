@@ -159,6 +159,13 @@ func resolver(s netip.AddrPort) *net.Resolver {
 	}}
 }
 
+// notFound tells whether a DNS server answered that there is no such
+// record.
+func notFound(err error) bool {
+	var e *net.DNSError
+	return errors.As(err, &e) && e.IsNotFound
+}
+
 // dnsReason says in a few words why a lookup failed.
 func dnsReason(err error) string {
 	var e *net.DNSError
@@ -193,11 +200,12 @@ func (r *run) ask(ctx context.Context, fn func(ctx context.Context, s netip.Addr
 // follow CNAMEs. It is enough when one server knows the value.
 func (r *run) dns(ctx context.Context, host, want string) error {
 	name := "_acme-challenge." + host
-	found := false
+	found, answered := false, false
 	ok := r.ask(ctx, func(ctx context.Context, s netip.AddrPort, res *net.Resolver) bool {
 		txt, err := res.LookupTXT(ctx, name+".")
 		if err != nil {
 			r.step("%s: TXT %s: %s", serverName(s), name, dnsReason(err))
+			answered = answered || notFound(err)
 			return false
 		}
 		found = true
@@ -215,6 +223,8 @@ func (r *run) dns(ctx context.Context, host, want string) error {
 		return nil
 	case found:
 		return checkErr("unauthorized", "the TXT record at %s does not have the expected value", name)
+	case !answered:
+		return checkErr("dns", "no DNS server answered for %s", name)
 	}
 	return checkErr("dns", "there is no TXT record at %s", name)
 }
@@ -226,15 +236,20 @@ func (r *run) addresses(ctx context.Context, host string) ([]netip.Addr, error) 
 	if a, err := netip.ParseAddr(host); err == nil {
 		all = []netip.Addr{a}
 	} else {
+		answered := false
 		r.ask(ctx, func(ctx context.Context, s netip.AddrPort, res *net.Resolver) bool {
 			l, err := res.LookupNetIP(ctx, "ip", strings.TrimSuffix(host, ".")+".")
 			if err != nil {
 				r.step("%s: %s: %s", serverName(s), host, dnsReason(err))
+				answered = answered || notFound(err)
 				return false
 			}
 			all = l
 			return len(l) > 0
 		})
+		if len(all) == 0 && !answered {
+			return nil, checkErr("dns", "no DNS server answered for %s", host)
+		}
 		if len(all) == 0 {
 			return nil, checkErr("dns", "the name %s has no address", host)
 		}

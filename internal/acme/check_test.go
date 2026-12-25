@@ -72,6 +72,21 @@ func TestCheckDNS(t *testing.T) {
 	if q := empty.Queries(); len(q) == 0 || q[0] != "_acme-challenge.a.internal" {
 		t.Errorf("the first server was asked for %q", q)
 	}
+
+	// No server at all is something else than no record.
+	l, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	k.Servers = []netip.AddrPort{netip.MustParseAddrPort(l.LocalAddr().String())}
+	l.Close()
+	for _, typ := range []string{DNS01, HTTP01} {
+		steps, err := k.Check(ctx, typ, dnsName("a.internal"), tok, thumb)
+		want(t, "no server", "dns", steps, err)
+		if err == nil || !strings.Contains(err.Error(), "no DNS server answered") {
+			t.Errorf("%s without a server: %v", typ, err)
+		}
+	}
 }
 
 func TestCheckHTTP(t *testing.T) {

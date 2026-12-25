@@ -792,6 +792,13 @@ func (a ACME) DueChallenges(ctx context.Context, now time.Time, limit int) ([]AC
 	return out, rows.Err()
 }
 
+// NextChallenge is when the next challenge is due, zero for none.
+func (a ACME) NextChallenge(ctx context.Context) (time.Time, error) {
+	var next sql.NullString
+	err := a.q.QueryRowContext(ctx, "SELECT min(next_try) FROM acme_challenges WHERE status='processing'").Scan(&next)
+	return parseTime(next), err
+}
+
 // RecordTry stores the outcome of a check: the challenge's tries, its new
 // status, the reason for a failure and, while it is processing, the next
 // try. False when the challenge is not being checked any more.

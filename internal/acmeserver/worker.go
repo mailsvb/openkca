@@ -51,6 +51,7 @@ func (h *Handler) Run(ctx context.Context) {
 	defer t.Stop()
 	var cleaned time.Time
 	h.expire(ctx)
+	h.resume(ctx)
 	for {
 		if now := time.Now(); now.Sub(cleaned) >= cleanInterval {
 			cleaned = now
@@ -87,6 +88,18 @@ func (h *Handler) each(ctx context.Context, fn func(d *background.Database, l []
 			h.opt.Log.Error("ACME background work failed", "db", d.Name, "err", err)
 		}
 	}
+}
+
+// resume sets the timers for checks that waited for their next try when
+// OpenKCA stopped.
+func (h *Handler) resume(ctx context.Context) {
+	h.each(ctx, func(d *background.Database, _ []*db.Connector) error {
+		next, err := d.Handle.DB.ACME().NextChallenge(ctx)
+		if wait := time.Until(next); wait > 0 {
+			time.AfterFunc(wait, h.wakeUp)
+		}
+		return err
+	})
 }
 
 func (h *Handler) expire(ctx context.Context) {

@@ -90,7 +90,7 @@
     <dt>{{T "connector.acme.names"}}</dt><dd class="mono">{{if $a.SAN.DNS.Enabled}}{{join $a.SAN.DNS.Patterns ", "}}{{end}}{{if and $a.SAN.DNS.Enabled $a.SAN.IP.Enabled}}, {{end}}{{if $a.SAN.IP.Enabled}}{{join $a.SAN.IP.CIDRs ", "}}{{end}}</dd>
   </dl>
   <h3>{{T "connector.example"}}</h3>
-  <pre class="mono small">{{if $a.EAB}}{{T "connector.acme.example.eab" .Data.URL}}{{else}}{{T "connector.acme.example.cmd" .Data.URL}}{{end}}</pre>
+  <pre class="mono small cmd">{{if $a.EAB}}{{T "connector.acme.example.eab" .Data.URL}}{{else}}{{T "connector.acme.example.cmd" .Data.URL}}{{end}}</pre>
   <p class="muted small">{{T "connector.acme.example.help"}}</p>
 </section>
 <section class="card">
@@ -159,7 +159,7 @@
     <dt>{{T "acme.col.lastused"}}</dt><dd>{{time $a.LastUsed}}</dd>
   </dl>
   <h3>{{T "acme.account.key"}}</h3>
-  <pre class="mono small">{{$a.JWK}}</pre>
+  <pre class="mono small cmd">{{$a.JWK}}</pre>
 </section>
 <section class="card">
   <h2>{{T "acme.orders.title"}}</h2>
@@ -350,7 +350,7 @@
 {{define "acmeeab"}}{{template "head" .}}
 {{template "acmehead" .}}{{$base := .Data.Base}}{{$csrf := .CSRF}}
 {{with .Data.Created}}
-<section class="card notice" role="status">
+<section class="card" role="status">
   <h2>{{T "acme.eab.created" .Name}}</h2>
   <p>{{T "acme.eab.once"}}</p>
   <dl class="props">
@@ -358,7 +358,7 @@
     <dt>{{T "acme.eab.secret"}}</dt><dd><code class="mono" id="eab-secret">{{$.Data.Secret}}</code></dd>
   </dl>
   <h3>{{T "connector.example"}}</h3>
-  <pre class="mono small" id="eab-cmd">{{T "acme.eab.example" $.Data.URL .UUID $.Data.Secret}}</pre>
+  <pre class="mono small cmd" id="eab-cmd">{{T "acme.eab.example" $.Data.URL .UUID $.Data.Secret}}</pre>
   <div class="actions"><button type="button" class="secondary" data-copy="eab-cmd" data-copied="{{T "export.copied"}}">{{T "export.copy"}}</button></div>
 </section>
 {{end}}
@@ -369,7 +369,7 @@
   <form method="post" action="{{$base}}/eab" class="inline-fields">
     <input type="hidden" name="csrf" value="{{$csrf}}">
     <label for="keyname">{{T "acme.eab.name"}}</label>
-    <input type="text" id="keyname" name="keyname" maxlength="200" required placeholder="{{T "acme.eab.name.ph"}}" autocomplete="off">
+    <input type="text" id="keyname" name="keyname" size="40" maxlength="200" required placeholder="{{T "acme.eab.name.ph"}}" autocomplete="off">
     <button type="submit">{{T "acme.eab.create"}}</button>
   </form>
 </section>
