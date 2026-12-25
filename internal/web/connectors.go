@@ -20,6 +20,7 @@ import (
 	"github.com/mailsvb/openkca/internal/db"
 	"github.com/mailsvb/openkca/internal/est"
 	"github.com/mailsvb/openkca/internal/estserver"
+	"github.com/mailsvb/openkca/internal/issuance"
 	"github.com/mailsvb/openkca/internal/pki"
 	"github.com/mailsvb/openkca/internal/store"
 )
@@ -36,7 +37,7 @@ type connectorRow struct {
 }
 
 // Subject rule modes in the form.
-var ruleModes = []string{est.ModeRequired, est.ModeOptional, est.ModeFixed, est.ModeForbidden}
+var ruleModes = []string{issuance.ModeRequired, issuance.ModeOptional, issuance.ModeFixed, issuance.ModeForbidden}
 
 // connectorForm is the state of the connector form.
 type connectorForm struct {
@@ -49,7 +50,7 @@ type connectorForm struct {
 	// current one (without one, OpenKCA offers to generate it).
 	Password string
 	Cfg      est.Config
-	Rules    []est.DNRule // subject rules plus Blank empty rows, as the form shows them
+	Rules    []issuance.DNRule // subject rules plus Blank empty rows, as the form shows them
 	// Blank is how many empty subject rule rows the form shows switched on
 	// (the + button adds one); they are not stored.
 	Blank int
@@ -311,18 +312,18 @@ func parseConnectorForm(r *http.Request, snap *db.Snapshot, base *connectorForm)
 			}
 			continue
 		}
-		c.Subject.Rules = append(c.Subject.Rules, est.DNRule{Attr: attr, Mode: g("c.rmode." + n),
+		c.Subject.Rules = append(c.Subject.Rules, issuance.DNRule{Attr: attr, Mode: g("c.rmode." + n),
 			Value: g("c.rvalue." + n), Pattern: strings.TrimSpace(g("c.rpattern." + n))})
 	}
-	c.Subject.Unlisted = est.UnlistedDrop
-	if g("c.unlisted") == est.UnlistedReject {
-		c.Subject.Unlisted = est.UnlistedReject
+	c.Subject.Unlisted = issuance.UnlistedDrop
+	if g("c.unlisted") == issuance.UnlistedReject {
+		c.Subject.Unlisted = issuance.UnlistedReject
 	}
 	san := &c.SAN
-	san.DNS = est.DNSRule{Enabled: on("c.dns"), Patterns: splitList(g("c.dnspat"))}
-	san.IP = est.IPRule{Enabled: on("c.ip"), CIDRs: splitList(g("c.ipcidr"))}
-	san.Email = est.EmailRule{Enabled: on("c.email"), Domains: splitList(g("c.emaildom"))}
-	san.URI = est.URIRule{Enabled: on("c.uri"), Prefixes: splitList(g("c.uripre"))}
+	san.DNS = issuance.DNSRule{Enabled: on("c.dns"), Patterns: splitList(g("c.dnspat"))}
+	san.IP = issuance.IPRule{Enabled: on("c.ip"), CIDRs: splitList(g("c.ipcidr"))}
+	san.Email = issuance.EmailRule{Enabled: on("c.email"), Domains: splitList(g("c.emaildom"))}
+	san.URI = issuance.URIRule{Enabled: on("c.uri"), Prefixes: splitList(g("c.uripre"))}
 	san.Wildcards, san.CopyCN, san.CopyEmail = on("c.wild"), on("sancopycn"), on("sancopyemail")
 	san.CopySANToCN = on("c.sancn")
 	san.Max, _ = strconv.Atoi(g("c.max"))
@@ -402,9 +403,9 @@ func randomPassword() string {
 
 func (s *Server) renderConnectorForm(w http.ResponseWriter, r *http.Request, status int, f *connectorForm, snap *db.Snapshot,
 	errKey string, problems []string) {
-	rules := append([]est.DNRule{}, f.Cfg.Subject.Rules...)
+	rules := append([]issuance.DNRule{}, f.Cfg.Subject.Rules...)
 	for range f.Blank {
-		rules = append(rules, est.DNRule{Mode: est.ModeOptional})
+		rules = append(rules, issuance.DNRule{Mode: issuance.ModeOptional})
 	}
 	f.Rules = rules
 	sanRows := newSANRows(f.Cfg.Profile.Ext.SubAltName)
@@ -449,7 +450,7 @@ func (s *Server) renderConnectorForm(w http.ResponseWriter, r *http.Request, sta
 		"Published": s.published(), "BaseURLs": s.store.BaseURLs, "KU": pki.KeyUsageNames, "EKU": pki.EKUNames,
 		"NS": pki.NSCertTypeNames, "NoNetscape": snap.Settings["disable_netscape"] == "yes", "Expert": expert,
 		"Sum": ef.summaries(pr.T, snap), "ExpertUsed": ef.expertUsed(pr.T, snap), "Folds": foldState(r, expert),
-		"SANRows": sanRows, "NewRule": est.DNRule{Mode: est.ModeOptional}, "Keys": subjectKeys,
+		"SANRows": sanRows, "NewRule": issuance.DNRule{Mode: issuance.ModeOptional}, "Keys": subjectKeys,
 		"PresetSig": presetSigV, "HideProfile": !expert,
 		"Help": append(connectorHelp(pr.T), editorHelp(pr.T, helpOptions{Kind: "template", Published: s.published(), BaseURLs: s.store.BaseURLs,
 			NoNetscape: snap.Settings["disable_netscape"] == "yes", Connector: true})...),
@@ -838,7 +839,7 @@ func (s *Server) connectorTest(w http.ResponseWriter, r *http.Request) {
 		s.renderConnectorTest(w, r, c, nil, nil, "connector.err.csr")
 		return
 	}
-	d, violations := est.Evaluate(cfg, cc, der, time.Now())
+	d, violations := issuance.Evaluate(cfg.Rules, cc, der, time.Now())
 	s.renderConnectorTest(w, r, c, &d, violations, "")
 }
 
@@ -862,8 +863,8 @@ func decodeCSR(v string) []byte {
 	return b
 }
 
-func (s *Server) renderConnectorTest(w http.ResponseWriter, r *http.Request, c *db.Connector, d *est.Decision,
-	violations []est.Violation, errKey string) {
+func (s *Server) renderConnectorTest(w http.ResponseWriter, r *http.Request, c *db.Connector, d *issuance.Decision,
+	violations []issuance.Violation, errKey string) {
 	data := map[string]any{"C": c, "D": d, "Violations": violations, "fragment": "connectortest"}
 	if d != nil && len(violations) == 0 {
 		var parts []string

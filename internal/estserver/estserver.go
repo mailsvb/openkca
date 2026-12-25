@@ -28,8 +28,10 @@ import (
 	"github.com/mailsvb/openkca/internal/auth"
 	"github.com/mailsvb/openkca/internal/background"
 	"github.com/mailsvb/openkca/internal/codec"
+	"github.com/mailsvb/openkca/internal/connector"
 	"github.com/mailsvb/openkca/internal/db"
 	"github.com/mailsvb/openkca/internal/est"
+	"github.com/mailsvb/openkca/internal/issuance"
 	"github.com/mailsvb/openkca/internal/pki"
 	"github.com/mailsvb/openkca/internal/store"
 )
@@ -53,6 +55,7 @@ type Options struct {
 // Handler serves the EST connectors.
 type Handler struct {
 	opt   Options
+	find  *connector.Finder
 	limit *auth.Limiter // failed authentications per client IP
 	slots chan struct{} // concurrent password checks (Argon2id)
 	now   func() time.Time
@@ -63,13 +66,16 @@ func New(o Options) *Handler {
 	if o.Log == nil {
 		o.Log = slog.Default()
 	}
-	return &Handler{opt: o, limit: auth.NewLimiter(5, time.Minute), slots: make(chan struct{}, 2), now: time.Now}
+	h := &Handler{opt: o, limit: auth.NewLimiter(5, time.Minute), slots: make(chan struct{}, 2), now: time.Now}
+	h.find = &connector.Finder{Background: o.Background, Type: db.ConnectorEST, Valid: validConfig,
+		Now: func() time.Time { return h.now() }, Log: o.Log}
+	return h
 }
 
 // Sweep forgets failed authentications older than the limiter's window.
 func (h *Handler) Sweep() { h.limit.Sweep() }
 
-// target is a connector together with the background database it is in.
+// target is a connector, the background database it is in and its settings.
 type target struct {
 	bg   *background.Database
 	snap *db.Snapshot
@@ -80,43 +86,23 @@ type target struct {
 // Owners returns the background databases (store names) with an EST
 // connector labelled label.
 func (h *Handler) Owners(ctx context.Context, label string) []string {
-	var out []string
-	for _, d := range h.opt.Background.Databases() {
-		snap, err := d.Handle.Snapshot(ctx)
-		if err == nil && snap.ConnectorByLabel(db.ConnectorEST, label) != nil {
-			out = append(out, d.Name)
-		}
-	}
-	return out
+	return h.find.Owners(ctx, label)
 }
 
 // Served reports whether the database is open in the background, so that
 // its connectors can be served.
-func (h *Handler) Served(name string) bool { return h.opt.Background.Get(name) != nil }
+func (h *Handler) Served(name string) bool { return h.find.Served(name) }
 
 // Problem reports why an EST connector of a background database cannot
-// serve requests: "" when it can, else a reason code (store.ConnCA*, or
-// "unsupported" for a connector of another type, "disabled",
-// "not_background", "label_conflict", "config").
+// serve requests: "" when it can, else a reason code (see
+// connector.Finder.Problem).
 func (h *Handler) Problem(ctx context.Context, dbName string, snap *db.Snapshot, c *db.Connector) string {
-	switch {
-	case c.Type != db.ConnectorEST:
-		return "unsupported"
-	case !c.Enabled:
-		return "disabled"
-	case !h.Served(dbName):
-		return "not_background"
-	case len(h.Owners(ctx, c.Label)) > 1:
-		return "label_conflict"
-	}
-	if p := store.ConnectorCAProblem(snap, c, h.now()); p != "" {
-		return p
-	}
-	cfg, err := est.Parse([]byte(c.Config))
-	if err != nil || len(cfg.Validate()) > 0 {
-		return "config"
-	}
-	return ""
+	return h.find.Problem(ctx, dbName, snap, c)
+}
+
+func validConfig(config string) bool {
+	cfg, err := est.Parse([]byte(config))
+	return err == nil && len(cfg.Validate()) == 0
 }
 
 // estError is an error answered with a status code and a text body.
@@ -133,30 +119,15 @@ func fail(status int, format string, a ...any) error {
 
 // lookup finds the connector for label and checks that it can serve.
 func (h *Handler) lookup(ctx context.Context, label string) (*target, error) {
-	var found []*target
-	for _, d := range h.opt.Background.Databases() {
-		snap, err := d.Handle.Snapshot(ctx)
-		if err != nil {
-			continue
-		}
-		if c := snap.ConnectorByLabel(db.ConnectorEST, label); c != nil {
-			found = append(found, &target{bg: d, snap: snap, c: c})
-		}
-	}
+	t, err := h.find.Lookup(ctx, label)
 	switch {
-	case len(found) == 0:
+	case errors.Is(err, connector.ErrNotFound):
 		return nil, fail(http.StatusNotFound, "no EST connector %q", label)
-	case len(found) > 1:
-		h.opt.Log.Warn("EST label used by more than one database, not served", "label", label)
+	case err != nil:
 		return nil, fail(http.StatusServiceUnavailable, "the connector is not available")
 	}
-	t := found[0]
-	if p := h.Problem(ctx, t.bg.Name, t.snap, t.c); p != "" {
-		h.opt.Log.Warn("EST connector not available", "db", t.bg.Name, "label", label, "reason", p)
-		return nil, fail(http.StatusServiceUnavailable, "the connector is not available")
-	}
-	t.cfg, _ = est.Parse([]byte(t.c.Config))
-	return t, nil
+	cfg, _ := est.Parse([]byte(t.C.Config))
+	return &target{bg: t.DB, snap: t.Snap, c: t.C, cfg: cfg}, nil
 }
 
 // ServeHTTP answers /.well-known/est/<label>/<operation>.
@@ -242,25 +213,6 @@ func writeBase64(w http.ResponseWriter, contentType string, der []byte) error {
 	return err
 }
 
-// chain returns the CA certificate followed by its issuers in the database.
-func chain(snap *db.Snapshot, caID int64) [][]byte {
-	byID := map[int64]*db.Cert{}
-	for _, c := range snap.Certs {
-		byID[c.ID] = c
-	}
-	var out [][]byte
-	for id, seen := caID, map[int64]bool{}; id != 0 && !seen[id]; {
-		c := byID[id]
-		if c == nil {
-			break
-		}
-		seen[id] = true
-		out = append(out, c.DER)
-		id = c.IssuerID
-	}
-	return out
-}
-
 func (h *Handler) caCert(t *target) (*db.Cert, *x509.Certificate, error) {
 	for _, c := range t.snap.Certs {
 		if c.ID == t.c.CAID {
@@ -272,7 +224,7 @@ func (h *Handler) caCert(t *target) (*db.Cert, *x509.Certificate, error) {
 }
 
 func (h *Handler) cacerts(w http.ResponseWriter, t *target) error {
-	p7, err := codec.PKCS7(chain(t.snap, t.c.CAID))
+	p7, err := codec.PKCS7(store.CAChain(t.snap, t.c.CAID))
 	if err != nil {
 		return err
 	}
@@ -385,7 +337,7 @@ func (h *Handler) enroll(w http.ResponseWriter, r *http.Request, t *target, old 
 		return err
 	}
 	now := h.now()
-	d, violations := est.Evaluate(t.cfg, cc, csr, now)
+	d, violations := issuance.Evaluate(t.cfg.Rules, cc, csr, now)
 	if len(violations) == 0 && old != nil {
 		violations = sameIdentity(old, d)
 	}
@@ -397,7 +349,7 @@ func (h *Handler) enroll(w http.ResponseWriter, r *http.Request, t *target, old 
 		msg := strings.Join(reasons, "\n")
 		h.reject(r, t, strings.Join(reasons, "; "))
 		status := http.StatusForbidden
-		if slices.ContainsFunc(violations, func(v est.Violation) bool { return v.Field == "csr" || v.Field == "signature" }) {
+		if slices.ContainsFunc(violations, func(v issuance.Violation) bool { return v.Field == "csr" || v.Field == "signature" }) {
 			status = http.StatusBadRequest
 		}
 		return fail(status, "%s", msg)
@@ -446,13 +398,13 @@ func cnOf(attrs []pki.DNAttr) string {
 
 // sameIdentity checks RFC 7030 4.2.2: a re-enrollment keeps the subject
 // and the alternative names of the certificate it renews.
-func sameIdentity(old *x509.Certificate, d est.Decision) []est.Violation {
-	var out []est.Violation
+func sameIdentity(old *x509.Certificate, d issuance.Decision) []issuance.Violation {
+	var out []issuance.Violation
 	if !slices.Equal(pki.NameAttrs(old.RawSubject), d.Subject) {
-		out = append(out, est.Violation{Field: "subject", Reason: "a re-enrollment must keep the subject of the current certificate"})
+		out = append(out, issuance.Violation{Field: "subject", Reason: "a re-enrollment must keep the subject of the current certificate"})
 	}
 	if !slices.Equal(sanSet(old), specSANs(d.Ext.SubAltName)) {
-		out = append(out, est.Violation{Field: "san", Reason: "a re-enrollment must keep the alternative names of the current certificate"})
+		out = append(out, issuance.Violation{Field: "san", Reason: "a re-enrollment must keep the alternative names of the current certificate"})
 	}
 	return out
 }

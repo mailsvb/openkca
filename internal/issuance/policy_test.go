@@ -1,4 +1,4 @@
-package est
+package issuance
 
 import (
 	"crypto"
@@ -148,12 +148,11 @@ func testCA(t *testing.T, notBefore, notAfter time.Time) *x509.Certificate {
 	return c
 }
 
-// testConfig is the default with credentials, the CN required, DNS names
+// testConfig is the default with the CN required, DNS names
 // below example.com and nothing else: no wildcards, IP addresses or copied
 // names.
-func testConfig() Config {
+func testConfig() Rules {
 	c := Default()
-	c.Auth = Auth{User: "device", PassHash: "$argon2id$placeholder"}
 	c.Subject.Rules = []DNRule{{Attr: "CN", Mode: ModeRequired}}
 	c.SAN = SANRules{DNS: DNSRule{Enabled: true, Patterns: []string{"*.example.com"}}, Max: 10}
 	return c
@@ -171,7 +170,7 @@ func TestEvaluate(t *testing.T) {
 		subject []pki.DNAttr
 		sans    string
 		csr     func(t *testing.T) []byte // overrides key/subject/sans
-		cfg     func(c *Config)
+		cfg     func(c *Rules)
 		ca      *x509.Certificate
 		noCA    bool
 		want    []string // "field: reason substring"; none means accepted
@@ -223,13 +222,13 @@ func TestEvaluate(t *testing.T) {
 					t.Errorf("ext = %+v", d.Ext)
 				}
 			}},
-		{name: "RSA below minimum", key: rsa2048, subject: cn("dev1"), cfg: func(c *Config) { c.Keys.RSAMinBits = 3072 },
+		{name: "RSA below minimum", key: rsa2048, subject: cn("dev1"), cfg: func(c *Rules) { c.Keys.RSAMinBits = 3072 },
 			want: []string{"key: at least 3072"}},
-		{name: "RSA 3072 accepted", key: rsa3072, subject: cn("dev1"), cfg: func(c *Config) { c.Keys.RSAMinBits = 3072 },
+		{name: "RSA 3072 accepted", key: rsa3072, subject: cn("dev1"), cfg: func(c *Rules) { c.Keys.RSAMinBits = 3072 },
 			check: keyAlgIs("RSA:3072")},
-		{name: "RSA above maximum", key: rsa3072, subject: cn("dev1"), cfg: func(c *Config) { c.Keys.RSAMaxBits = 2048 },
+		{name: "RSA above maximum", key: rsa3072, subject: cn("dev1"), cfg: func(c *Rules) { c.Keys.RSAMaxBits = 2048 },
 			want: []string{"key: at most 2048"}},
-		{name: "RSA not allowed", key: rsa2048, subject: cn("dev1"), cfg: func(c *Config) { c.Keys.RSAMinBits = 0 },
+		{name: "RSA not allowed", key: rsa2048, subject: cn("dev1"), cfg: func(c *Rules) { c.Keys.RSAMinBits = 0 },
 			want: []string{"key: RSA keys are not allowed"}},
 		{name: "EC P-256 accepted", key: ecP256, subject: cn("dev1"),
 			check: func(t *testing.T, d Decision) {
@@ -237,22 +236,22 @@ func TestEvaluate(t *testing.T) {
 				kuIs(kuDigitalSignature|kuKeyAgreement)(t, d)
 			}},
 		{name: "EC P-521 refused", key: ecP521, subject: cn("dev1"), want: []string{"key: EC keys on P-521"}},
-		{name: "EC P-521 allowed", key: ecP521, subject: cn("dev1"), cfg: func(c *Config) { c.Keys.ECCurves = []string{"P-521"} },
+		{name: "EC P-521 allowed", key: ecP521, subject: cn("dev1"), cfg: func(c *Rules) { c.Keys.ECCurves = []string{"P-521"} },
 			check: keyAlgIs("EC:P-521")},
 		{name: "Ed25519 refused", key: ed25519, subject: cn("dev1"), want: []string{"key: Ed25519 keys are not allowed"}},
-		{name: "Ed25519 allowed", key: ed25519, subject: cn("dev1"), cfg: func(c *Config) { c.Keys.EdDSA = []string{"Ed25519"} },
+		{name: "Ed25519 allowed", key: ed25519, subject: cn("dev1"), cfg: func(c *Rules) { c.Keys.EdDSA = []string{"Ed25519"} },
 			check: func(t *testing.T, d Decision) {
 				keyAlgIs("Ed25519")(t, d)
 				kuIs(kuDigitalSignature)(t, d)
 			}},
 		{name: "ML-DSA-65 refused", key: mldsa65, subject: cn("dev1"), want: []string{"key: ML-DSA-65 keys are not allowed"}},
-		{name: "ML-DSA-65 allowed", key: mldsa65, subject: cn("dev1"), cfg: func(c *Config) { c.Keys.MLDSA = []string{"ML-DSA-65"} },
+		{name: "ML-DSA-65 allowed", key: mldsa65, subject: cn("dev1"), cfg: func(c *Rules) { c.Keys.MLDSA = []string{"ML-DSA-65"} },
 			check: func(t *testing.T, d Decision) {
 				keyAlgIs("ML-DSA:ML-DSA-65")(t, d)
 				kuIs(kuDigitalSignature)(t, d)
 			}},
 		{name: "KU emptied by key falls back to digitalSignature", key: ed25519, subject: cn("dev1"),
-			cfg:   func(c *Config) { c.Keys.EdDSA = []string{"Ed25519"}; c.Profile.Ext.KeyUse = kuKeyEncipherment },
+			cfg:   func(c *Rules) { c.Keys.EdDSA = []string{"Ed25519"}; c.Profile.Ext.KeyUse = kuKeyEncipherment },
 			check: kuIs(kuDigitalSignature)},
 
 		// Signatures.
@@ -264,7 +263,7 @@ func TestEvaluate(t *testing.T) {
 		}, want: []string{"signature: invalid"}},
 		{name: "SHA-1 CSR", csr: func(t *testing.T) []byte { return sha1CSR(t, cn("dev1")) },
 			want: []string{"signature: signed with SHA-1"}},
-		{name: "hash below minimum", key: ecP256, subject: cn("dev1"), cfg: func(c *Config) { c.Keys.MinCSRHash = "SHA-384" },
+		{name: "hash below minimum", key: ecP256, subject: cn("dev1"), cfg: func(c *Rules) { c.Keys.MinCSRHash = "SHA-384" },
 			want: []string{"signature: at least SHA-384"}},
 		{name: "garbage", csr: func(*testing.T) []byte { return []byte("not a csr") }, want: []string{"csr: cannot parse"}},
 
@@ -272,73 +271,73 @@ func TestEvaluate(t *testing.T) {
 		{name: "CN required", key: ecP256, subject: []pki.DNAttr{{Name: "O", Value: "Acme"}},
 			want: []string{"subject.CN: CN is required", "subject: the subject is empty and the request has no subject alternative names"}},
 		{name: "CN optional, no subject, SAN", key: ecP256, sans: "DNS:dev1.example.com",
-			cfg: func(c *Config) { c.Subject.Rules[0].Mode = ModeOptional },
+			cfg: func(c *Rules) { c.Subject.Rules[0].Mode = ModeOptional },
 			check: func(t *testing.T, d Decision) {
 				subjectIs()(t, d)
 				sansAre("DNS:dev1.example.com")(t, d)
 			}},
 		{name: "CN optional, dropped attribute, SAN", key: ecP256, subject: []pki.DNAttr{{Name: "O", Value: "Acme"}},
 			sans: "DNS:dev1.example.com",
-			cfg:  func(c *Config) { c.Subject.Rules[0].Mode = ModeOptional },
+			cfg:  func(c *Rules) { c.Subject.Rules[0].Mode = ModeOptional },
 			check: func(t *testing.T, d Decision) {
 				subjectIs()(t, d)
 				sansAre("DNS:dev1.example.com")(t, d)
 			}},
 		{name: "CN optional, no subject, no SAN", key: ecP256,
-			cfg:  func(c *Config) { c.Subject.Rules[0].Mode = ModeOptional },
+			cfg:  func(c *Rules) { c.Subject.Rules[0].Mode = ModeOptional },
 			want: []string{"subject: the subject is empty and the request has no subject alternative names"}},
 		{name: "CN optional, no subject, profile SAN", key: ecP256,
-			cfg: func(c *Config) {
+			cfg: func(c *Rules) {
 				c.Subject.Rules[0].Mode = ModeOptional
 				c.Profile.Ext.SubAltName = "URI:urn:example:device"
 			},
 			check: sansAre("URI:urn:example:device")},
 		{name: "CN pattern", key: ecP256, subject: cn("printer-7"),
-			cfg:  func(c *Config) { c.Subject.Rules[0].Pattern = `dev[0-9]+` },
+			cfg:  func(c *Rules) { c.Subject.Rules[0].Pattern = `dev[0-9]+` },
 			want: []string{`subject.CN: "printer-7" does not match`}},
 		{name: "CN pattern is anchored", key: ecP256, subject: cn("xdev1x"),
-			cfg:  func(c *Config) { c.Subject.Rules[0].Pattern = `dev[0-9]+` },
+			cfg:  func(c *Rules) { c.Subject.Rules[0].Pattern = `dev[0-9]+` },
 			want: []string{`subject.CN: "xdev1x" does not match`}},
 		{name: "CN pattern matches", key: ecP256, subject: cn("dev12"),
-			cfg:   func(c *Config) { c.Subject.Rules[0].Pattern = `dev[0-9]+` },
+			cfg:   func(c *Rules) { c.Subject.Rules[0].Pattern = `dev[0-9]+` },
 			check: subjectIs(pki.DNAttr{Name: "CN", Value: "dev12"})},
 		{name: "unlisted dropped", key: ecP256,
 			subject: []pki.DNAttr{{Name: "C", Value: "DE"}, {Name: "O", Value: "Acme"}, {Name: "CN", Value: "dev1"}},
 			check:   subjectIs(pki.DNAttr{Name: "CN", Value: "dev1"})},
 		{name: "unlisted rejected", key: ecP256,
 			subject: []pki.DNAttr{{Name: "C", Value: "DE"}, {Name: "CN", Value: "dev1"}},
-			cfg:     func(c *Config) { c.Subject.Unlisted = UnlistedReject },
+			cfg:     func(c *Rules) { c.Subject.Unlisted = UnlistedReject },
 			want:    []string{"subject.C: not allowed"}},
 		{name: "optional present and absent", key: ecP256,
 			subject: []pki.DNAttr{{Name: "OU", Value: "Lab"}, {Name: "CN", Value: "dev1"}},
-			cfg: func(c *Config) {
+			cfg: func(c *Rules) {
 				c.Subject.Rules = append(c.Subject.Rules, DNRule{Attr: "O", Mode: ModeOptional}, DNRule{Attr: "OU", Mode: ModeOptional, Pattern: "Lab|Ops"})
 			},
 			check: subjectIs(pki.DNAttr{Name: "CN", Value: "dev1"}, pki.DNAttr{Name: "OU", Value: "Lab"})},
 		{name: "optional pattern", key: ecP256,
 			subject: []pki.DNAttr{{Name: "OU", Value: "Sales"}, {Name: "CN", Value: "dev1"}},
-			cfg: func(c *Config) {
+			cfg: func(c *Rules) {
 				c.Subject.Rules = append(c.Subject.Rules, DNRule{Attr: "OU", Mode: ModeOptional, Pattern: "Lab|Ops"})
 			},
 			want: []string{`subject.OU: "Sales" does not match`}},
 		{name: "fixed overrides CSR", key: ecP256,
 			subject: []pki.DNAttr{{Name: "O", Value: "Evil"}, {Name: "CN", Value: "dev1"}},
-			cfg: func(c *Config) {
+			cfg: func(c *Rules) {
 				c.Subject.Rules = append([]DNRule{{Attr: "O", Mode: ModeFixed, Value: "Acme"}}, c.Subject.Rules...)
 			},
 			check: subjectIs(pki.DNAttr{Name: "O", Value: "Acme"}, pki.DNAttr{Name: "CN", Value: "dev1"})},
 		{name: "fixed from profile subject", key: ecP256,
 			subject: []pki.DNAttr{{Name: "C", Value: "US"}, {Name: "CN", Value: "dev1"}},
-			cfg:     func(c *Config) { c.Profile.Subject = []pki.DNAttr{{Name: "countryName", Value: "DE"}} },
+			cfg:     func(c *Rules) { c.Profile.Subject = []pki.DNAttr{{Name: "countryName", Value: "DE"}} },
 			check:   subjectIs(pki.DNAttr{Name: "CN", Value: "dev1"}, pki.DNAttr{Name: "C", Value: "DE"})},
 		{name: "forbidden", key: ecP256,
 			subject: []pki.DNAttr{{Name: "emailAddress", Value: "a@example.com"}, {Name: "CN", Value: "dev1"}},
-			cfg: func(c *Config) {
+			cfg: func(c *Rules) {
 				c.Subject.Rules = append(c.Subject.Rules, DNRule{Attr: "emailAddress", Mode: ModeForbidden})
 			},
 			want: []string{"subject.emailAddress: emailAddress is not allowed"}},
 		{name: "long attribute names match", key: ecP256, subject: cn("dev1"),
-			cfg:   func(c *Config) { c.Subject.Rules = []DNRule{{Attr: "commonName", Mode: ModeRequired}} },
+			cfg:   func(c *Rules) { c.Subject.Rules = []DNRule{{Attr: "commonName", Mode: ModeRequired}} },
 			check: subjectIs(pki.DNAttr{Name: "CN", Value: "dev1"})},
 
 		// SANs.
@@ -349,63 +348,63 @@ func TestEvaluate(t *testing.T) {
 		{name: "DNS lookalike", key: ecP256, subject: cn("dev1"), sans: "DNS:evilexample.com",
 			want: []string{`san.DNS: "evilexample.com" is not an allowed`}},
 		{name: "DNS exact", key: ecP256, subject: cn("dev1"), sans: "DNS:example.com",
-			cfg:   func(c *Config) { c.SAN.DNS.Patterns = []string{"example.com"} },
+			cfg:   func(c *Rules) { c.SAN.DNS.Patterns = []string{"example.com"} },
 			check: sansAre("DNS:example.com")},
 		{name: "DNS disabled", key: ecP256, subject: cn("dev1"), sans: "DNS:a.example.com",
-			cfg:  func(c *Config) { c.SAN.DNS.Enabled = false },
+			cfg:  func(c *Rules) { c.SAN.DNS.Enabled = false },
 			want: []string{"san.DNS: DNS names are not allowed"}},
 		{name: "DNS invalid host name", key: ecP256, subject: cn("dev1"), sans: "DNS:a_b.example.com",
 			want: []string{"san.DNS: \"a_b.example.com\" is not a valid host name"}},
 		{name: "wildcard refused", key: ecP256, subject: cn("dev1"), sans: "DNS:*.a.example.com",
 			want: []string{"san.DNS: the wildcard name"}},
 		{name: "wildcard allowed", key: ecP256, subject: cn("dev1"), sans: "DNS:*.a.example.com",
-			cfg:   func(c *Config) { c.SAN.Wildcards = true },
+			cfg:   func(c *Rules) { c.SAN.Wildcards = true },
 			check: sansAre("DNS:*.a.example.com")},
 		{name: "wildcard of the suffix itself", key: ecP256, subject: cn("dev1"), sans: "DNS:*.example.com",
-			cfg:   func(c *Config) { c.SAN.Wildcards = true },
+			cfg:   func(c *Rules) { c.SAN.Wildcards = true },
 			check: sansAre("DNS:*.example.com")},
 		{name: "wildcard outside the suffix", key: ecP256, subject: cn("dev1"), sans: "DNS:*.com",
-			cfg:  func(c *Config) { c.SAN.Wildcards = true },
+			cfg:  func(c *Rules) { c.SAN.Wildcards = true },
 			want: []string{`san.DNS: "*.com" is not an allowed`}},
 		{name: "IP in CIDR", key: ecP256, subject: cn("dev1"), sans: "IP:10.1.2.3, IP:2001:db8::1",
-			cfg:   func(c *Config) { c.SAN.IP = IPRule{Enabled: true, CIDRs: []string{"10.0.0.0/8", "2001:db8::/32"}} },
+			cfg:   func(c *Rules) { c.SAN.IP = IPRule{Enabled: true, CIDRs: []string{"10.0.0.0/8", "2001:db8::/32"}} },
 			check: sansAre("IP:10.1.2.3, IP:2001:db8::1")},
 		{name: "IP outside CIDR", key: ecP256, subject: cn("dev1"), sans: "IP:192.168.1.1",
-			cfg:  func(c *Config) { c.SAN.IP = IPRule{Enabled: true, CIDRs: []string{"10.0.0.0/8"}} },
+			cfg:  func(c *Rules) { c.SAN.IP = IPRule{Enabled: true, CIDRs: []string{"10.0.0.0/8"}} },
 			want: []string{"san.IP: 192.168.1.1 is not in an allowed network"}},
 		{name: "IP disabled", key: ecP256, subject: cn("dev1"), sans: "IP:10.1.2.3",
 			want: []string{"san.IP: IP addresses are not allowed"}},
 		{name: "email domain", key: ecP256, subject: cn("dev1"), sans: "email:alice@Example.COM",
-			cfg:   func(c *Config) { c.SAN.Email = EmailRule{Enabled: true, Domains: []string{"example.com"}} },
+			cfg:   func(c *Rules) { c.SAN.Email = EmailRule{Enabled: true, Domains: []string{"example.com"}} },
 			check: sansAre("email:alice@example.com")},
 		{name: "email wrong domain", key: ecP256, subject: cn("dev1"), sans: "email:alice@example.org",
-			cfg:  func(c *Config) { c.SAN.Email = EmailRule{Enabled: true, Domains: []string{"example.com"}} },
+			cfg:  func(c *Rules) { c.SAN.Email = EmailRule{Enabled: true, Domains: []string{"example.com"}} },
 			want: []string{"san.email: the domain of"}},
 		{name: "URI prefix", key: ecP256, subject: cn("dev1"), sans: "URI:spiffe://example.com/dev1",
-			cfg:   func(c *Config) { c.SAN.URI = URIRule{Enabled: true, Prefixes: []string{"spiffe://example.com/"}} },
+			cfg:   func(c *Rules) { c.SAN.URI = URIRule{Enabled: true, Prefixes: []string{"spiffe://example.com/"}} },
 			check: sansAre("URI:spiffe://example.com/dev1")},
 		{name: "URI wrong prefix", key: ecP256, subject: cn("dev1"), sans: "URI:spiffe://evil.com/dev1",
-			cfg:  func(c *Config) { c.SAN.URI = URIRule{Enabled: true, Prefixes: []string{"spiffe://example.com/"}} },
+			cfg:  func(c *Rules) { c.SAN.URI = URIRule{Enabled: true, Prefixes: []string{"spiffe://example.com/"}} },
 			want: []string{"san.URI: \"spiffe://evil.com/dev1\" does not start"}},
 		{name: "unsupported SAN type", key: ecP256, subject: cn("dev1"), sans: "RID:1.2.3.4",
 			want: []string{"san: RID names are not supported"}},
 		{name: "too many SANs", key: ecP256, subject: cn("dev1"), sans: "DNS:a.example.com, DNS:b.example.com, DNS:c.example.com",
-			cfg:  func(c *Config) { c.SAN.Max = 2 },
+			cfg:  func(c *Rules) { c.SAN.Max = 2 },
 			want: []string{"san: the request has 3 SANs, at most 2"}},
 		{name: "CopyCN", key: ecP256, subject: cn("dev1.example.com"), sans: "DNS:a.example.com",
-			cfg:   func(c *Config) { c.SAN.CopyCN = true },
+			cfg:   func(c *Rules) { c.SAN.CopyCN = true },
 			check: sansAre("DNS:a.example.com, DNS:dev1.example.com")},
 		{name: "CopyCN does not duplicate", key: ecP256, subject: cn("Dev1.example.com"), sans: "DNS:dev1.example.com",
-			cfg:   func(c *Config) { c.SAN.CopyCN = true },
+			cfg:   func(c *Rules) { c.SAN.CopyCN = true },
 			check: sansAre("DNS:dev1.example.com")},
 		{name: "CopyCN skips names failing the DNS rules", key: ecP256, subject: cn("dev1.example.org"),
-			cfg:   func(c *Config) { c.SAN.CopyCN = true },
+			cfg:   func(c *Rules) { c.SAN.CopyCN = true },
 			check: sansAre("")},
 		{name: "CopyCN skips non host names", key: ecP256, subject: cn("Device 1"),
-			cfg:   func(c *Config) { c.SAN.CopyCN = true },
+			cfg:   func(c *Rules) { c.SAN.CopyCN = true },
 			check: sansAre("")},
 		{name: "CopyEmail", key: ecP256, subject: []pki.DNAttr{{Name: "CN", Value: "dev1"}, {Name: "emailAddress", Value: "alice@Example.com"}},
-			cfg: func(c *Config) {
+			cfg: func(c *Rules) {
 				c.Subject.Rules = append(c.Subject.Rules, DNRule{Attr: "emailAddress", Mode: ModeOptional})
 				c.SAN.Email = EmailRule{Enabled: true, Domains: []string{"example.com"}}
 				c.SAN.CopyEmail = true
@@ -413,7 +412,7 @@ func TestEvaluate(t *testing.T) {
 			check: sansAre("email:alice@example.com")},
 		{name: "CopyEmail skips addresses failing the e-mail rules", key: ecP256,
 			subject: []pki.DNAttr{{Name: "CN", Value: "dev1"}, {Name: "emailAddress", Value: "alice@example.org"}},
-			cfg: func(c *Config) {
+			cfg: func(c *Rules) {
 				c.Subject.Rules = append(c.Subject.Rules, DNRule{Attr: "emailAddress", Mode: ModeOptional})
 				c.SAN.Email = EmailRule{Enabled: true, Domains: []string{"example.com"}}
 				c.SAN.CopyEmail = true
@@ -421,13 +420,13 @@ func TestEvaluate(t *testing.T) {
 			check: sansAre("")},
 		{name: "CopyEmail needs e-mail names allowed", key: ecP256,
 			subject: []pki.DNAttr{{Name: "CN", Value: "dev1"}, {Name: "emailAddress", Value: "alice@example.com"}},
-			cfg: func(c *Config) {
+			cfg: func(c *Rules) {
 				c.Subject.Rules = append(c.Subject.Rules, DNRule{Attr: "emailAddress", Mode: ModeOptional})
 				c.SAN.CopyEmail = true
 			},
 			check: sansAre("")},
 		{name: "fixed SANs appended", key: ecP256, subject: cn("dev1"), sans: "DNS:a.example.com",
-			cfg:   func(c *Config) { c.Profile.Ext.SubAltName = "DNS:static.example.net, DNS:a.example.com, DNS:copycn" },
+			cfg:   func(c *Rules) { c.Profile.Ext.SubAltName = "DNS:static.example.net, DNS:a.example.com, DNS:copycn" },
 			check: sansAre("DNS:a.example.com, DNS:static.example.net")},
 
 		// Validity.
@@ -438,7 +437,7 @@ func TestEvaluate(t *testing.T) {
 				}
 			}},
 		{name: "validity in days at midnight", key: ecP256, subject: cn("dev1"),
-			cfg: func(c *Config) { c.Profile.Validity = tmpl.Validity{N: 30, Unit: 0, Midnight: true} },
+			cfg: func(c *Rules) { c.Profile.Validity = tmpl.Validity{N: 30, Unit: 0, Midnight: true} },
 			check: func(t *testing.T, d Decision) {
 				na := now.AddDate(0, 0, 30)
 				if d.NotBefore.Hour() != 0 || d.NotBefore.Minute() != 0 ||
@@ -453,7 +452,7 @@ func TestEvaluate(t *testing.T) {
 				}
 			}},
 		{name: "no expiry capped at CA", key: ecP256, subject: cn("dev1"),
-			cfg: func(c *Config) { c.Profile.Validity = tmpl.Validity{NoExpiry: true} },
+			cfg: func(c *Rules) { c.Profile.Validity = tmpl.Validity{NoExpiry: true} },
 			check: func(t *testing.T, d Decision) {
 				if !d.NotAfter.Equal(ca.NotAfter) {
 					t.Errorf("not after = %s, want %s", d.NotAfter, ca.NotAfter)
@@ -462,43 +461,43 @@ func TestEvaluate(t *testing.T) {
 		{name: "CA expired", key: ecP256, subject: cn("dev1"), ca: testCA(t, now.AddDate(-2, 0, 0), now.AddDate(0, 0, -1)),
 			want: []string{"validity: the CA expired"}},
 		{name: "SAN copied to an empty CN", key: ecP256, sans: "IP:10.0.0.7, DNS:dev1.example.com",
-			cfg: func(c *Config) {
+			cfg: func(c *Rules) {
 				c.Subject.Rules[0].Mode = ModeOptional
 				c.SAN.CopySANToCN = true
 				c.SAN.IP = IPRule{Enabled: true, CIDRs: []string{"10.0.0.0/8"}}
 			},
 			check: subjectIs(pki.DNAttr{Name: "CN", Value: "dev1.example.com"})},
 		{name: "IP SAN copied to an empty CN", key: ecP256, sans: "IP:10.0.0.7",
-			cfg: func(c *Config) {
+			cfg: func(c *Rules) {
 				c.Subject.Rules[0].Mode = ModeOptional
 				c.SAN.CopySANToCN = true
 				c.SAN.IP = IPRule{Enabled: true, CIDRs: []string{"10.0.0.0/8"}}
 			},
 			check: subjectIs(pki.DNAttr{Name: "CN", Value: "10.0.0.7"})},
 		{name: "SAN not copied over a CN", key: ecP256, subject: cn("dev1"), sans: "DNS:dev2.example.com",
-			cfg:   func(c *Config) { c.SAN.CopySANToCN = true },
+			cfg:   func(c *Rules) { c.SAN.CopySANToCN = true },
 			check: subjectIs(cn("dev1")...)},
 		{name: "SAN not copied when off", key: ecP256, sans: "DNS:dev2.example.com",
-			cfg:   func(c *Config) { c.Subject.Rules[0].Mode = ModeOptional },
+			cfg:   func(c *Rules) { c.Subject.Rules[0].Mode = ModeOptional },
 			check: subjectIs()},
 		{name: "SAN not copied to a forbidden CN", key: ecP256, sans: "DNS:dev2.example.com",
-			cfg:   func(c *Config) { c.Subject.Rules[0].Mode = ModeForbidden; c.SAN.CopySANToCN = true },
+			cfg:   func(c *Rules) { c.Subject.Rules[0].Mode = ModeForbidden; c.SAN.CopySANToCN = true },
 			check: subjectIs()},
 		{name: "SAN copied in the CN rule's place", key: ecP256, subject: []pki.DNAttr{{Name: "O", Value: "Acme"}, {Name: "C", Value: "DE"}}, sans: "DNS:dev2.example.com",
-			cfg: func(c *Config) {
+			cfg: func(c *Rules) {
 				c.Subject.Rules = []DNRule{{Attr: "C", Mode: ModeOptional}, {Attr: "CN", Mode: ModeOptional}, {Attr: "O", Mode: ModeOptional}}
 				c.SAN.CopySANToCN = true
 			},
 			check: subjectIs(pki.DNAttr{Name: "C", Value: "DE"}, pki.DNAttr{Name: "CN", Value: "dev2.example.com"}, pki.DNAttr{Name: "O", Value: "Acme"})},
 		{name: "SAN copy skips names the CN pattern refuses", key: ecP256, sans: "DNS:dev2.example.com, IP:10.0.0.7",
-			cfg: func(c *Config) {
+			cfg: func(c *Rules) {
 				c.Subject.Rules[0] = DNRule{Attr: "CN", Mode: ModeOptional, Pattern: `[0-9.]+`}
 				c.SAN.CopySANToCN = true
 				c.SAN.IP = IPRule{Enabled: true, CIDRs: []string{"10.0.0.0/8"}}
 			},
 			check: subjectIs(pki.DNAttr{Name: "CN", Value: "10.0.0.7"})},
 		{name: "SAN copy skips wildcards", key: ecP256, sans: "DNS:*.example.com",
-			cfg: func(c *Config) {
+			cfg: func(c *Rules) {
 				c.Subject.Rules[0].Mode = ModeOptional
 				c.SAN.CopySANToCN = true
 				c.SAN.Wildcards = true
@@ -596,49 +595,46 @@ func TestValidate(t *testing.T) {
 	if r := testConfig().Validate(); len(r) > 0 {
 		t.Fatalf("test config: %v", r)
 	}
-	if r := Default().Validate(); len(r) != 2 {
-		t.Errorf("default without credentials: %v", r)
+	if r := Default().Validate(); len(r) > 0 {
+		t.Errorf("default: %v", r)
 	}
 	d := Default()
-	if !d.Auth.Reenroll || d.Subject.Rules[0] != (DNRule{Attr: "CN", Mode: ModeOptional}) || !d.SAN.DNS.Enabled || !d.SAN.Wildcards ||
+	if d.Subject.Rules[0] != (DNRule{Attr: "CN", Mode: ModeOptional}) || !d.SAN.DNS.Enabled || !d.SAN.Wildcards ||
 		!d.SAN.IP.Enabled || len(d.SAN.IP.CIDRs) != 3 || !d.SAN.CopyCN || !d.SAN.CopySANToCN {
 		t.Errorf("default = %+v", d)
 	}
 	for _, tt := range []struct {
 		name string
-		mod  func(c *Config)
+		mod  func(c *Rules)
 		want string
 	}{
-		{"version", func(c *Config) { c.Version = 7 }, "version 7"},
-		{"user", func(c *Config) { c.Auth.User = " " }, "no user name"},
-		{"password", func(c *Config) { c.Auth.PassHash = "" }, "no password"},
-		{"no key type", func(c *Config) { c.Keys = KeyRules{} }, "no key type"},
-		{"RSA min above max", func(c *Config) { c.Keys.RSAMinBits, c.Keys.RSAMaxBits = 4096, 2048 }, "above the maximum"},
-		{"RSA too small", func(c *Config) { c.Keys.RSAMinBits = 1024 }, "below 2048"},
-		{"unknown curve", func(c *Config) { c.Keys.ECCurves = []string{"P-192"} }, `unknown EC curve "P-192"`},
-		{"unknown EdDSA", func(c *Config) { c.Keys.EdDSA = []string{"X25519"} }, `unknown EdDSA algorithm "X25519"`},
-		{"unknown ML-DSA", func(c *Config) { c.Keys.MLDSA = []string{"ML-KEM-768"} }, "unknown ML-DSA parameter set"},
-		{"unknown SLH-DSA", func(c *Config) { c.Keys.SLHDSA = []string{"SHA2-128s"} }, "unknown SLH-DSA parameter set"},
-		{"unknown composite", func(c *Config) { c.Keys.Composite = []string{"MLKEM768-X25519-SHA3-256"} }, "unknown composite"},
-		{"weak hash", func(c *Config) { c.Keys.MinCSRHash = "SHA-1" }, "minimum CSR hash"},
-		{"unlisted", func(c *Config) { c.Subject.Unlisted = "keep" }, "unlisted"},
-		{"bad regex", func(c *Config) { c.Subject.Rules[0].Pattern = "(" }, "bad pattern"},
-		{"bad mode", func(c *Config) { c.Subject.Rules[0].Mode = "maybe" }, "unknown mode"},
-		{"unknown attr", func(c *Config) { c.Subject.Rules[0].Attr = "favouriteColour" }, "unknown subject attribute"},
-		{"duplicate rule", func(c *Config) {
+		{"no key type", func(c *Rules) { c.Keys = KeyRules{} }, "no key type"},
+		{"RSA min above max", func(c *Rules) { c.Keys.RSAMinBits, c.Keys.RSAMaxBits = 4096, 2048 }, "above the maximum"},
+		{"RSA too small", func(c *Rules) { c.Keys.RSAMinBits = 1024 }, "below 2048"},
+		{"unknown curve", func(c *Rules) { c.Keys.ECCurves = []string{"P-192"} }, `unknown EC curve "P-192"`},
+		{"unknown EdDSA", func(c *Rules) { c.Keys.EdDSA = []string{"X25519"} }, `unknown EdDSA algorithm "X25519"`},
+		{"unknown ML-DSA", func(c *Rules) { c.Keys.MLDSA = []string{"ML-KEM-768"} }, "unknown ML-DSA parameter set"},
+		{"unknown SLH-DSA", func(c *Rules) { c.Keys.SLHDSA = []string{"SHA2-128s"} }, "unknown SLH-DSA parameter set"},
+		{"unknown composite", func(c *Rules) { c.Keys.Composite = []string{"MLKEM768-X25519-SHA3-256"} }, "unknown composite"},
+		{"weak hash", func(c *Rules) { c.Keys.MinCSRHash = "SHA-1" }, "minimum CSR hash"},
+		{"unlisted", func(c *Rules) { c.Subject.Unlisted = "keep" }, "unlisted"},
+		{"bad regex", func(c *Rules) { c.Subject.Rules[0].Pattern = "(" }, "bad pattern"},
+		{"bad mode", func(c *Rules) { c.Subject.Rules[0].Mode = "maybe" }, "unknown mode"},
+		{"unknown attr", func(c *Rules) { c.Subject.Rules[0].Attr = "favouriteColour" }, "unknown subject attribute"},
+		{"duplicate rule", func(c *Rules) {
 			c.Subject.Rules = append(c.Subject.Rules, DNRule{Attr: "commonName", Mode: ModeOptional})
 		}, "more than one rule"},
-		{"fixed without value", func(c *Config) { c.Subject.Rules[0].Mode = ModeFixed }, "no value"},
-		{"bad DNS pattern", func(c *Config) { c.SAN.DNS.Patterns = []string{"*.exa mple.com"} }, "bad DNS pattern"},
-		{"DNS without patterns", func(c *Config) { c.SAN.DNS.Patterns = nil }, "without patterns"},
-		{"bad CIDR", func(c *Config) { c.SAN.IP = IPRule{Enabled: true, CIDRs: []string{"10.0.0.0/33"}} }, "bad CIDR"},
-		{"bad email domain", func(c *Config) { c.SAN.Email = EmailRule{Enabled: true, Domains: []string{"@example.com"}} }, "bad e-mail domain"},
-		{"bad URI prefix", func(c *Config) { c.SAN.URI = URIRule{Enabled: true, Prefixes: []string{"example.com"}} }, "bad URI prefix"},
-		{"negative max", func(c *Config) { c.SAN.Max = -1 }, "must not be negative"},
-		{"CA profile", func(c *Config) { c.Profile.Ext.CA = 1 }, "CA certificates"},
-		{"cert signing", func(c *Config) { c.Profile.Ext.KeyUse |= kuKeyCertSign }, "signing certificates"},
-		{"copycn in profile", func(c *Config) { c.Profile.Ext.SubAltName = "DNS:copycn" }, "copy the CN"},
-		{"no validity", func(c *Config) { c.Profile.Validity = tmpl.Validity{} }, "no validity"},
+		{"fixed without value", func(c *Rules) { c.Subject.Rules[0].Mode = ModeFixed }, "no value"},
+		{"bad DNS pattern", func(c *Rules) { c.SAN.DNS.Patterns = []string{"*.exa mple.com"} }, "bad DNS pattern"},
+		{"DNS without patterns", func(c *Rules) { c.SAN.DNS.Patterns = nil }, "without patterns"},
+		{"bad CIDR", func(c *Rules) { c.SAN.IP = IPRule{Enabled: true, CIDRs: []string{"10.0.0.0/33"}} }, "bad CIDR"},
+		{"bad email domain", func(c *Rules) { c.SAN.Email = EmailRule{Enabled: true, Domains: []string{"@example.com"}} }, "bad e-mail domain"},
+		{"bad URI prefix", func(c *Rules) { c.SAN.URI = URIRule{Enabled: true, Prefixes: []string{"example.com"}} }, "bad URI prefix"},
+		{"negative max", func(c *Rules) { c.SAN.Max = -1 }, "must not be negative"},
+		{"CA profile", func(c *Rules) { c.Profile.Ext.CA = 1 }, "CA certificates"},
+		{"cert signing", func(c *Rules) { c.Profile.Ext.KeyUse |= kuKeyCertSign }, "signing certificates"},
+		{"copycn in profile", func(c *Rules) { c.Profile.Ext.SubAltName = "DNS:copycn" }, "copy the CN"},
+		{"no validity", func(c *Rules) { c.Profile.Validity = tmpl.Validity{} }, "no validity"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			c := testConfig()
@@ -654,31 +650,5 @@ func TestValidate(t *testing.T) {
 	c.Keys.ECCurves, c.Keys.EdDSA, c.Keys.MLDSA, c.Keys.SLHDSA, c.Keys.Composite = validCurves, validEdDSA, validMLDSA, validSLHDSA, validComposite
 	if r := c.Validate(); len(r) > 0 {
 		t.Errorf("all key names: %v", r)
-	}
-}
-
-func TestConfigJSON(t *testing.T) {
-	c := testConfig()
-	c.Version = 0
-	c.SAN.IP = IPRule{Enabled: true, CIDRs: []string{"10.0.0.0/8"}}
-	c.Subject.Rules = append(c.Subject.Rules, DNRule{Attr: "O", Mode: ModeFixed, Value: "Acme"})
-	c.SAN.CopySANToCN, c.Preset = true, "p:tls-client"
-	b, err := c.Marshal()
-	if err != nil {
-		t.Fatal(err)
-	}
-	got, err := Parse(b)
-	if err != nil {
-		t.Fatal(err)
-	}
-	c.Version = Version
-	if !reflect.DeepEqual(got, c) {
-		t.Errorf("round trip:\n got %+v\nwant %+v", got, c)
-	}
-	if _, err := Parse([]byte(`{"version":2}`)); err == nil {
-		t.Error("version 2 accepted")
-	}
-	if _, err := Parse([]byte(`{`)); err == nil {
-		t.Error("bad JSON accepted")
 	}
 }

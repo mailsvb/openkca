@@ -62,6 +62,18 @@ func ConnectorCAs(snap *db.Snapshot, now time.Time) []*db.Cert {
 	return out
 }
 
+// CAChain returns the DER certificate of a CA followed by its issuers in
+// the database.
+func CAChain(snap *db.Snapshot, caID int64) [][]byte {
+	var out [][]byte
+	if ca := findCert(snap, caID); ca != nil {
+		for _, c := range chain(snap, ca) {
+			out = append(out, c.DER)
+		}
+	}
+	return out
+}
+
 // IssuedBy returns the live certificates a connector issued.
 func IssuedBy(snap *db.Snapshot, connectorID int64) []*db.Cert {
 	var out []*db.Cert

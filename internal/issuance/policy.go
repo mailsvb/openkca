@@ -1,4 +1,4 @@
-package est
+package issuance
 
 import (
 	"crypto/x509"
@@ -36,10 +36,29 @@ func (v Violation) String() string { return v.Field + ": " + v.Reason }
 
 var oidSAN = asn1.ObjectIdentifier{2, 5, 29, 17}
 
-// Evaluate checks a DER CSR against the config and, when it passes,
-// returns what to issue with the CA ca. The decision is only set when there
-// are no violations.
-func Evaluate(cfg Config, ca *x509.Certificate, csrDER []byte, now time.Time) (Decision, []Violation) {
+// Evaluate checks a DER CSR against the rules and, when it passes, returns
+// what to issue with the CA ca. The decision is only set when there are no
+// violations.
+func Evaluate(cfg Rules, ca *x509.Certificate, csrDER []byte, now time.Time) (Decision, []Violation) {
+	return evaluate(cfg, ca, csrDER, nil, now)
+}
+
+// EvaluateNames is Evaluate for a CSR whose names were agreed on before (an
+// ACME order): the certificate gets exactly names, in the one-line SAN
+// syntax ("DNS:a", "IP:192.0.2.1"), each of which must still pass the
+// rules. The CSR's own names, copied names, the profile's fixed names and
+// the limit on names do not count.
+func EvaluateNames(cfg Rules, ca *x509.Certificate, csrDER []byte, names []string, now time.Time) (Decision, []Violation) {
+	if len(names) == 0 {
+		return Decision{}, []Violation{{"san", "there are no names to certify"}}
+	}
+	cfg.SAN.Max, cfg.SAN.CopyCN, cfg.SAN.CopyEmail = 0, false, false
+	return evaluate(cfg, ca, csrDER, names, now)
+}
+
+// evaluate applies the rules; names replaces the SANs of the CSR and of the
+// profile unless it is nil.
+func evaluate(cfg Rules, ca *x509.Certificate, csrDER []byte, names []string, now time.Time) (Decision, []Violation) {
 	var vs []Violation
 	bad := func(field, format string, a ...any) {
 		vs = append(vs, Violation{field, fmt.Sprintf(format, a...)})
@@ -82,14 +101,18 @@ func Evaluate(cfg Config, ca *x509.Certificate, csrDER []byte, now time.Time) (D
 
 	// 4. The SANs: the CSR's, filtered; the CN; the profile's fixed ones.
 	// 5. Every other requested extension is ignored.
-	spec, rest := pki.SpecFromExtensions(r.Extensions)
-	for _, e := range rest {
-		if e.Id.Equal(oidSAN) {
-			bad("san", "the requested SANs contain names that are not supported")
+	requested, fixed := names, []string(nil)
+	if names == nil {
+		spec, rest := pki.SpecFromExtensions(r.Extensions)
+		for _, e := range rest {
+			if e.Id.Equal(oidSAN) {
+				bad("san", "the requested SANs contain names that are not supported")
+			}
 		}
+		requested, fixed = splitSANs(spec.SubAltName), splitSANs(cfg.Profile.Ext.SubAltName)
 	}
-	sans := evalSANs(cfg.SAN, splitSANs(spec.SubAltName), attrOf(subject, "CN"), attrOf(subject, "emailAddress"), bad)
-	for _, n := range splitSANs(cfg.Profile.Ext.SubAltName) {
+	sans := evalSANs(cfg.SAN, requested, attrOf(subject, "CN"), attrOf(subject, "emailAddress"), bad)
+	for _, n := range fixed {
 		if !isCopyToken(n) && !containsSAN(sans, n) {
 			sans = append(sans, n)
 		}
@@ -303,7 +326,7 @@ func curveOf(spkiDER []byte) string {
 // result is in rule order; the profile's fixed attributes no rule names
 // follow. cnAt is where a CN belongs in it: after the attributes of the
 // rules before the CN rule, or at the end without a CN rule.
-func evalSubject(cfg Config, csr []pki.DNAttr, bad func(field, format string, a ...any)) (out []pki.DNAttr, cnAt int) {
+func evalSubject(cfg Rules, csr []pki.DNAttr, bad func(field, format string, a ...any)) (out []pki.DNAttr, cnAt int) {
 	cnAt = -1
 	ruled := map[string]bool{}
 	values := func(attr string) []string {
@@ -468,6 +491,14 @@ func evalSANs(s SANRules, csr []string, cn, email string, bad func(field, format
 	}
 	return out
 }
+
+// CheckDNS reports the normalized form of a DNS name, which may be a
+// wildcard, or why the rules refuse it.
+func (s SANRules) CheckDNS(name string) (norm, reason string) { return checkDNS(s, name) }
+
+// CheckIP reports the normalized form of an IP address, or why the rules
+// refuse it.
+func (s SANRules) CheckIP(addr string) (norm, reason string) { return checkIP(s.IP, addr) }
 
 func containsSAN(l []string, n string) bool {
 	return slices.ContainsFunc(l, func(x string) bool { return strings.EqualFold(x, n) })
