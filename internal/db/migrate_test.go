@@ -12,9 +12,17 @@ import (
 	_ "modernc.org/sqlite"
 )
 
+// testDSN opens a new file with foreign keys on, as package store does:
+// a migration that drops a table others refer to behaves differently
+// without them.
+func testDSN(t *testing.T, name string) string {
+	t.Helper()
+	return "file:" + filepath.Join(t.TempDir(), name) + "?_pragma=foreign_keys(1)"
+}
+
 func newDB(t *testing.T) *sql.DB {
 	t.Helper()
-	db, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "t.okca"))
+	db, err := sql.Open("sqlite", testDSN(t, "t.okca"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -91,14 +99,14 @@ func TestMigrateSteps(t *testing.T) {
 // connectors table and the certificates' connector column.
 func schema1DB(t *testing.T) *sql.DB {
 	t.Helper()
-	db, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "v1.okca"))
+	db, err := sql.Open("sqlite", testDSN(t, "v1.okca"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	db.SetMaxOpenConns(1)
 	t.Cleanup(func() { db.Close() })
 	for _, stmt := range ddl {
-		if stmt == connectorsDDL {
+		if stmt == connectorsDDL("connectors") {
 			continue
 		}
 		stmt = strings.Replace(stmt, ",\n\t\tconnector       INTEGER REFERENCES connectors (id) ON DELETE SET NULL", "", 1)
@@ -152,7 +160,7 @@ func TestMigrateConnectors(t *testing.T) {
 // the server_passkey type. It holds a password, a passkey and a backup code.
 func schema2DB(t *testing.T) *sql.DB {
 	t.Helper()
-	db, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "v2.okca"))
+	db, err := sql.Open("sqlite", testDSN(t, "v2.okca"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -266,5 +274,69 @@ func TestMigrateServerPasskey(t *testing.T) {
 	}
 	if _, err := sdb.Exec(fmt.Sprintf(bg, "b")); err == nil {
 		t.Fatal("second background method accepted")
+	}
+}
+
+// TestRebuildConnectors checks that recreating the connectors table keeps
+// every row and the certificates' links to them.
+func TestRebuildConnectors(t *testing.T) {
+	ctx := context.Background()
+	sdb := newDB(t)
+	for _, stmt := range []string{
+		`INSERT INTO connectors (id, uuid, type, name, label, enabled, config, created, modified, last_used) VALUES
+			(3, '00000000-0000-7000-8000-000000000003', 'est', 'A', 'a', 1, '{"version":1}', '2026-01-01T00:00:00Z', '2026-01-02T00:00:00Z', '2026-01-03T00:00:00Z'),
+			(7, '00000000-0000-7000-8000-000000000007', 'est', 'B', 'b', 0, '{}', '2026-02-01T00:00:00Z', '2026-02-02T00:00:00Z', NULL)`,
+		`INSERT INTO items (id, uuid, type, name, created) VALUES
+			(1, '00000000-0000-7000-8000-000000000011', 'cert', 'one', '2026-01-01T00:00:00Z'),
+			(2, '00000000-0000-7000-8000-000000000012', 'cert', 'two', '2026-01-01T00:00:00Z'),
+			(3, '00000000-0000-7000-8000-000000000013', 'cert', 'none', '2026-01-01T00:00:00Z')`,
+		`INSERT INTO certs (item, der, fingerprint, subject, issuer_name, key_fingerprint, serial, not_before, not_after, connector) VALUES
+			(1, x'01', x'01', x'01', x'01', x'01', '1', 'x', 'x', 7),
+			(2, x'02', x'02', x'02', x'02', x'02', '2', 'x', 'x', 3),
+			(3, x'03', x'03', x'03', x'03', x'03', '3', 'x', 'x', NULL)`,
+	} {
+		if _, err := sdb.Exec(stmt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	dump := func(query string) string {
+		t.Helper()
+		var out string
+		if err := sdb.QueryRow(query).Scan(&out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	const rows = `SELECT group_concat(concat_ws('|', id, uuid, type, name, label, ifnull(ca, '-'), enabled, config, created, modified,
+		ifnull(last_used, '-')), char(10)) FROM (SELECT * FROM connectors ORDER BY id)`
+	const links = `SELECT group_concat(item || '=' || ifnull(connector, '-'), ' ') FROM (SELECT * FROM certs ORDER BY item)`
+	const tables = `SELECT group_concat(name, ' ') FROM (SELECT name FROM sqlite_master WHERE type='table' ORDER BY name)`
+	before, tablesBefore := dump(rows), dump(tables)
+	d := &DB{SQL: sdb}
+	if err := d.Write(ctx, func(tx *Tx) error { return rebuildConnectors(ctx, tx) }); err != nil {
+		t.Fatal(err)
+	}
+	if after := dump(rows); after != before {
+		t.Errorf("connectors changed:\n%s\n%s", before, after)
+	}
+	if got := dump(links); got != "1=7 2=3 3=-" {
+		t.Errorf("certificate links after the rebuild: %s", got)
+	}
+	if got := dump(tables); got != tablesBefore {
+		t.Errorf("tables after the rebuild: %s", got)
+	}
+	if n := dump("SELECT COUNT(*) FROM pragma_foreign_key_check"); n != "0" {
+		t.Errorf("%s foreign key violations", n)
+	}
+	c := &Connector{Type: ConnectorEST, Name: "C", Label: "c", Config: "{}"}
+	if err := d.Write(ctx, func(tx *Tx) error { return tx.InsertConnector(ctx, c) }); err != nil || c.ID != 8 {
+		t.Errorf("next connector: ID %d, %v", c.ID, err)
+	}
+	// The link still follows the table: deleting a connector clears it.
+	if err := d.Write(ctx, func(tx *Tx) error { return tx.DeleteConnector(ctx, 7) }); err != nil {
+		t.Fatal(err)
+	}
+	if got := dump(links); got != "1=- 2=3 3=-" {
+		t.Errorf("certificate links after a delete: %s", got)
 	}
 }

@@ -160,7 +160,7 @@ var ddl = []string{
 	unlockMethodsOneBackground,
 	// A method's UUID is bound into its wrapped data key.
 	unlockMethodsUUIDFixed,
-	connectorsDDL,
+	connectorsDDL("connectors"),
 	`CREATE INDEX audit_item ON audit (item)`,
 	`CREATE INDEX audit_item_uuid ON audit (item_uuid)`,
 	// An item's UUID never changes.
@@ -228,11 +228,12 @@ func (t *Tx) fillRevocationExpiry(ctx context.Context) error {
 	return err
 }
 
-// connectorsDDL creates the connectors table: endpoints such as EST that
-// issue certificates from a CA of the database without anyone logged in.
-// config holds the type's settings as JSON; label names the connector's
-// URL path and is unique.
-const connectorsDDL = `CREATE TABLE connectors (
+// connectorsDDL creates the connectors table under name: endpoints such as
+// EST that issue certificates from a CA of the database without anyone
+// logged in. config holds the type's settings as JSON; label names the
+// connector's URL path and is unique.
+func connectorsDDL(name string) string {
+	return `CREATE TABLE ` + name + ` (
 		id        INTEGER PRIMARY KEY AUTOINCREMENT,
 		uuid      TEXT NOT NULL UNIQUE CHECK (length(uuid) = 36 AND uuid = lower(uuid)),
 		type      TEXT NOT NULL CHECK (type IN ('est')),
@@ -245,13 +246,39 @@ const connectorsDDL = `CREATE TABLE connectors (
 		modified  TEXT NOT NULL,
 		last_used TEXT
 	)`
+}
 
 // migrateConnectors upgrades schema 1 to 2: the connectors table and the
 // issuing connector of a certificate.
 func migrateConnectors(ctx context.Context, t *Tx) error {
 	for _, stmt := range []string{
-		connectorsDDL,
+		connectorsDDL("connectors"),
 		`ALTER TABLE certs ADD COLUMN connector INTEGER REFERENCES connectors (id) ON DELETE SET NULL`,
+	} {
+		if _, err := t.ExecContext(ctx, stmt); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// rebuildConnectors recreates the connectors table with the current CHECK
+// constraints, which SQLite cannot change in place; the rows keep their
+// IDs and UUIDs. A schema step that adds a connector type runs it.
+//
+// Dropping the old table deletes its rows, so with foreign keys on, ON
+// DELETE SET NULL clears certs.connector. Turning foreign keys off has no
+// effect inside a transaction, so the links are saved and restored.
+func rebuildConnectors(ctx context.Context, t *Tx) error {
+	const cols = "id, uuid, type, name, label, ca, enabled, config, created, modified, last_used"
+	for _, stmt := range []string{
+		`CREATE TABLE connector_links AS SELECT item, connector FROM certs WHERE connector IS NOT NULL`,
+		connectorsDDL("connectors_new"),
+		`INSERT INTO connectors_new (` + cols + `) SELECT ` + cols + ` FROM connectors`,
+		`DROP TABLE connectors`,
+		`ALTER TABLE connectors_new RENAME TO connectors`,
+		`UPDATE certs SET connector = l.connector FROM connector_links l WHERE l.item = certs.item`,
+		`DROP TABLE connector_links`,
 	} {
 		if _, err := t.ExecContext(ctx, stmt); err != nil {
 			return err
