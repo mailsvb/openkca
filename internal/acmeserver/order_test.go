@@ -60,6 +60,7 @@ func csr(t *testing.T, key crypto.Signer, tpl x509.CertificateRequest) []byte {
 }
 
 func TestOrder(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	f := newFixture(t, nil)
 	c := f.registered()
@@ -123,6 +124,7 @@ func TestOrder(t *testing.T) {
 }
 
 func TestNewOrderRefused(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	f := newFixture(t, func(c *acme.Config) { c.SAN.Max = 3; c.MaxOrders = 1 })
 	c := f.registered()
@@ -162,6 +164,7 @@ func TestNewOrderRefused(t *testing.T) {
 }
 
 func TestFinalizeRefused(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	f := newFixture(t, func(c *acme.Config) { c.Subject.Rules = c.Subject.Rules[:1] })
 	c := f.registered()
@@ -209,6 +212,7 @@ func TestFinalizeRefused(t *testing.T) {
 // TestFinalizeRace finalizes one order many times at once, each time with
 // another key: there must be one certificate.
 func TestFinalizeRace(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	f := newFixture(t, nil)
 	c := f.registered()
@@ -235,6 +239,7 @@ func TestFinalizeRace(t *testing.T) {
 }
 
 func TestRevoke(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	f := newFixture(t, nil)
 	owner, other := f.registered(), f.registered()
@@ -294,6 +299,7 @@ func TestRevoke(t *testing.T) {
 // TestRootIssuer: a root that issues itself is part of the chain, which
 // certbot requires.
 func TestRootIssuer(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	f := newFixture(t, nil)
 	f.c.CAID = f.root
@@ -307,6 +313,7 @@ func TestRootIssuer(t *testing.T) {
 }
 
 func TestDeactivateAuthorization(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	f := newFixture(t, nil)
 	c := f.registered()

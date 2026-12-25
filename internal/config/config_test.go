@@ -26,6 +26,8 @@ crl:
 est:
   listen: ":9443"
   client_cert_header: X-SSL-Client-Cert
+acme:
+  base_url: https://ca.example.org:9443/
 databases:
   - name: Home Lab CA
     type: file
@@ -63,6 +65,9 @@ databases:
 	}
 	if c.EST.Listen != ":9443" || c.EST.ClientCertHeader != "X-SSL-Client-Cert" {
 		t.Fatalf("est = %+v", c.EST)
+	}
+	if c.ACME.BaseURL != "https://ca.example.org:9443" {
+		t.Fatalf("acme = %+v", c.ACME)
 	}
 }
 
@@ -144,6 +149,9 @@ func TestParseErrors(t *testing.T) {
 		{gen + "crl:\n  lisen: x\n", "field lisen not found"},
 		{gen + "est:\n  listen: \"9443\"\n", "est.listen"},
 		{gen + "est:\n  client_cert_header: \"X: y\"\n", "est.client_cert_header"},
+		{gen + "acme:\n  base_url: http://ca.example.org\n", "acme.base_url"},
+		{gen + "acme:\n  base_url: ca.example.org\n", "acme.base_url"},
+		{gen + "acme:\n  base_url: https://ca.example.org/acme\n", "acme.base_url"},
 		{gen + "  https: no-thanks\n", "into bool"},
 		{gen + "  trusted_proxies: [proxy.lan]\n", "trusted_proxies[0]"},
 		{gen + "  trusted_proxies: [10.0.0.0/33]\n", "trusted_proxies[0]"},

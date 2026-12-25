@@ -23,6 +23,8 @@
 //	est:
 //	  listen: ""                    # optional, e.g. ":9443": HTTPS for EST only, asks for client certificates
 //	  client_cert_header: ""        # e.g. X-SSL-Client-Cert: client certificate from a trusted proxy
+//	acme:
+//	  base_url: ""                  # e.g. https://ca.example.org: the address ACME clients use; "" = the request's host
 //	databases:
 //	  - name: Home Lab CA           # shown in the web UI
 //	    type: file
@@ -131,6 +133,28 @@ func (e *EST) check() error {
 	return nil
 }
 
+// ACME configures how ACME connectors (RFC 8555) are reached. Connectors
+// themselves are set up per database in the web UI and are served at
+// /acme/<label>/directory on the web UI's address.
+type ACME struct {
+	// BaseURL is the address clients reach OpenKCA at, without a path. It
+	// begins every URL of the ACME servers; "" = https:// and the host of
+	// the request.
+	BaseURL string `yaml:"base_url"`
+}
+
+func (a *ACME) check() error {
+	a.BaseURL = strings.TrimSuffix(strings.TrimSpace(a.BaseURL), "/")
+	if a.BaseURL == "" {
+		return nil
+	}
+	u, err := url.Parse(a.BaseURL)
+	if err != nil || u.Scheme != "https" || u.Hostname() == "" || a.BaseURL != "https://"+u.Host {
+		return fmt.Errorf("acme.base_url: %q is not an address like https://ca.example.org", a.BaseURL)
+	}
+	return nil
+}
+
 // General holds the server settings.
 type General struct {
 	// DataDir is the data folder, DataDirName next to the configuration
@@ -191,6 +215,7 @@ type Config struct {
 	Warnings  []string
 	CRL       CRL
 	EST       EST
+	ACME      ACME
 	Databases []Database
 }
 
@@ -246,6 +271,7 @@ func Parse(b []byte, base string) (*Config, error) {
 		General   General    `yaml:"general"`
 		CRL       CRL        `yaml:"crl"`
 		EST       EST        `yaml:"est"`
+		ACME      ACME       `yaml:"acme"`
 		Databases []Database `yaml:"databases"`
 	}
 	dec := yaml.NewDecoder(bytes.NewReader(b))
@@ -253,7 +279,7 @@ func Parse(b []byte, base string) (*Config, error) {
 	if err := dec.Decode(&raw); err != nil && !errors.Is(err, io.EOF) {
 		return nil, err
 	}
-	c := &Config{General: raw.General, CRL: raw.CRL, EST: raw.EST, Databases: raw.Databases}
+	c := &Config{General: raw.General, CRL: raw.CRL, EST: raw.EST, ACME: raw.ACME, Databases: raw.Databases}
 	if err := c.check(base); err != nil {
 		return nil, err
 	}
@@ -307,6 +333,9 @@ func (c *Config) check(base string) error {
 		return err
 	}
 	if err := c.EST.check(); err != nil {
+		return err
+	}
+	if err := c.ACME.check(); err != nil {
 		return err
 	}
 

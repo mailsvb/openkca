@@ -24,6 +24,7 @@ import (
 
 	"github.com/go-webauthn/webauthn/webauthn"
 
+	"github.com/mailsvb/openkca/internal/acmeserver"
 	"github.com/mailsvb/openkca/internal/auth"
 	"github.com/mailsvb/openkca/internal/background"
 	"github.com/mailsvb/openkca/internal/db"
@@ -68,6 +69,9 @@ type Config struct {
 	// ClientCertHeader is the header a trusted proxy passes the client's
 	// TLS certificate in (URL-encoded PEM); "" = none.
 	ClientCertHeader string
+	// ACMEBaseURL begins the URLs of the ACME connectors; "" = the host of
+	// each request.
+	ACMEBaseURL string
 	// ConfigFile is the configuration file, which the Background unlock
 	// method writes to; "" = that method is not offered.
 	ConfigFile string
@@ -91,9 +95,10 @@ type Server struct {
 	templates  map[string]*template.Template // by language tag
 	log        *slog.Logger
 	mux        *http.ServeMux
-	est        *estserver.Handler // EST connectors, served without a session
-	stats      statsCache         // the dashboard's certificate statistics
-	bgMu       sync.Mutex         // turning the background on or off (config file)
+	est        *estserver.Handler  // EST connectors, served without a session
+	acme       *acmeserver.Handler // ACME connectors, likewise
+	stats      statsCache          // the dashboard's certificate statistics
+	bgMu       sync.Mutex          // turning the background on or off (config file)
 }
 
 // New builds the server.
@@ -150,6 +155,8 @@ func New(cfg Config) (*Server, error) {
 	}
 	s.est = estserver.New(estserver.Options{Background: cfg.Background, Log: cfg.Logger, ClientIP: clientIP,
 		Secure: isSecure, ClientCert: s.clientCert})
+	s.acme = acmeserver.New(acmeserver.Options{Background: cfg.Background, Log: cfg.Logger, ClientIP: clientIP,
+		Secure: isSecure, BaseURL: cfg.ACMEBaseURL})
 	s.auth.OnEnd = func(id string) {
 		s.dbs.EndServer(id)
 		s.inspect.end(id)
@@ -162,10 +169,14 @@ func New(cfg Config) (*Server, error) {
 	return s, nil
 }
 
-// Run sweeps idle sessions until ctx ends, then closes all databases. It
-// returns once every database is closed.
+// Run sweeps idle sessions and does the ACME connectors' background work
+// until ctx ends, then closes all databases. It returns once every database
+// is closed and the background work has stopped.
 func (s *Server) Run(ctx context.Context) {
 	go s.runStats(ctx)
+	var acme sync.WaitGroup
+	acme.Go(func() { s.acme.Run(ctx) })
+	defer acme.Wait()
 	t := time.NewTicker(time.Minute)
 	defer t.Stop()
 	for {
@@ -180,6 +191,7 @@ func (s *Server) Run(ctx context.Context) {
 			s.dbLimit.Sweep()
 			s.keyLimit.Sweep()
 			s.est.Sweep()
+			s.acme.Sweep()
 			s.ceremonies.sweep()
 		}
 	}
@@ -191,6 +203,7 @@ func (s *Server) routes() {
 	m.Handle("GET /static/", http.StripPrefix("/static/", staticHandler(http.FileServerFS(static))))
 	m.HandleFunc("GET "+HealthPath, healthz)
 	m.Handle(estserver.PathPrefix, s.est) // machines: no session, no CSRF
+	m.Handle(acmeserver.PathPrefix, s.acme)
 	m.HandleFunc("GET /login", s.loginPage)
 	m.HandleFunc("POST /login", s.login)
 	m.HandleFunc("POST /login/passkey/begin", s.passkeyLoginBegin)

@@ -393,6 +393,10 @@ func FinishACMEOrder(o *db.ACMEOrder) func(context.Context, *db.Tx, int64, strin
 
 // ExpireACMEOrders ends the open orders whose time is up.
 func (h *Handle) ExpireACMEOrders(ctx context.Context) (n int, err error) {
+	// Mostly there are none: do not start a write transaction for that.
+	if n, err = h.DB.ACME().ExpiredOrders(ctx, time.Now()); err != nil || n == 0 {
+		return 0, err
+	}
 	err = h.DB.Write(ctx, func(tx *db.Tx) error {
 		n, err = tx.ACME().ExpireOrders(ctx, &db.ACMEProblem{Type: acmeErrUnauthorized, Status: 403,
 			Detail: "the order expired before it was completed"}, time.Now())

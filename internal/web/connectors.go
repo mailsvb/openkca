@@ -68,6 +68,8 @@ func (s *Server) problemOf(ctx context.Context, dbName string, snap *db.Snapshot
 	switch c.Type {
 	case db.ConnectorEST:
 		return s.est.Problem(ctx, dbName, snap, c)
+	case db.ConnectorACME:
+		return s.acme.Problem(ctx, dbName, snap, c)
 	}
 	return "unsupported"
 }

@@ -632,6 +632,12 @@ func (a ACME) CloseAccountOrders(ctx context.Context, accountID int64, p *ACMEPr
 	return a.closeOrders(ctx, p, ACMEDeactivated, now, "account=?", accountID)
 }
 
+// ExpiredOrders counts the open orders whose time is up.
+func (a ACME) ExpiredOrders(ctx context.Context, now time.Time) (n int, err error) {
+	err = a.q.QueryRowContext(ctx, "SELECT COUNT(*) FROM acme_orders WHERE status IN ('pending', 'ready') AND expires<=?", fmtTime(now)).Scan(&n)
+	return n, err
+}
+
 // ExpireOrders makes the open orders of every connector invalid whose time
 // is up.
 func (a ACME) ExpireOrders(ctx context.Context, p *ACMEProblem, now time.Time) (int, error) {

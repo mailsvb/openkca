@@ -71,6 +71,14 @@ est:
   # "" = none.
   client_cert_header: ""
 
+# ACME servers (RFC 8555) are connectors, set up per database in the web UI,
+# and reached at https://<this server>/acme/<label>/directory.
+acme:
+  # The address clients reach OpenKCA at, such as https://ca.example.org.
+  # "" = the host name of each request, which is right unless a reverse proxy
+  # changes it.
+  base_url: ""
+
 # Databases OpenKCA knows by name. Other .okca and .xdb files directly in
 # the data folder are still listed and can be opened in the web UI.
 databases:

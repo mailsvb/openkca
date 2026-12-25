@@ -191,6 +191,7 @@ func (f *fixture) post(url string, body []byte) answer {
 }
 
 func TestDirectory(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t, func(c *acme.Config) { c.Terms = "https://ca.example.org/terms" })
 	d, err := f.client(ecKey(t)).Discover(context.Background())
 	if err != nil {
@@ -242,6 +243,7 @@ func TestDirectory(t *testing.T) {
 }
 
 func TestAccounts(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	f := newFixture(t, func(c *acme.Config) { c.Terms = "https://ca.example.org/terms" })
 	c := f.client(ecKey(t))
@@ -313,6 +315,7 @@ func TestAccounts(t *testing.T) {
 }
 
 func TestExternalAccountBinding(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	f := newFixture(t, nil)
 	early := f.registered()
@@ -362,6 +365,7 @@ func TestExternalAccountBinding(t *testing.T) {
 
 // TestRequests sends requests a proper client never makes.
 func TestRequests(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t, nil)
 	c := f.registered()
 	key := c.Key.(*ecdsa.PrivateKey)
@@ -450,6 +454,7 @@ func TestRequests(t *testing.T) {
 }
 
 func TestNonces(t *testing.T) {
+	t.Parallel()
 	var n nonces
 	now := time.Now()
 	a, b := n.make(now), n.make(now)
