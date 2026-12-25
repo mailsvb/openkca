@@ -19,6 +19,7 @@
 {{end}}
 {{if .Data.Problem}}<p class="warn" role="note">{{T (print "connector.problem." .Data.Problem)}}</p>{{end}}
 
+{{if eq $c.Type "acme"}}{{template "acmeendpoint" .}}{{else}}
 <section class="card">
   <h2>{{T "connector.endpoint"}}</h2>
   <dl class="props">
@@ -44,6 +45,7 @@
   </form>
   <div id="testresult" aria-live="polite">{{if or .Data.D .Data.Violations}}{{template "connectortest" .}}{{end}}</div>
 </section>
+{{end}}
 
 <section class="card">
   <h2>{{T "connector.issued"}}</h2>
@@ -74,7 +76,7 @@
 {{/* connectoractions: the entries of a connector's Options menu and of its
      row menu in the list; connectordialogs: their dialogs. */}}
 {{define "connectoractions"}}{{$db := .DB.Name}}{{$c := .Data.C}}
-{{if eq $c.Type "est"}}<a class="menu-item" href="/db/{{$db}}/connectors/{{$c.ID}}/edit">{{template "icon" "templates"}}{{T "connector.edit"}}</a>{{end}}
+{{if or (eq $c.Type "est") (eq $c.Type "acme")}}<a class="menu-item" href="/db/{{$db}}/connectors/{{$c.ID}}/edit">{{template "icon" "templates"}}{{T "connector.edit"}}</a>{{end}}
 <form method="post" action="/db/{{$db}}/connectors/{{$c.ID}}/toggle">{{template "backhidden" .}}
   <button type="submit" class="menu-item">{{if $c.Enabled}}{{template "icon" "alert-circle"}}{{T "connector.disable"}}{{else}}{{template "icon" "check-circle"}}{{T "connector.enable"}}{{end}}</button></form>
 {{if eq $c.Type "est"}}<form method="post" action="/db/{{$db}}/connectors/{{$c.ID}}/password">{{template "backhidden" .}}
@@ -88,6 +90,7 @@
       <form method="post" action="/db/{{$db}}/connectors/{{$c.ID}}/delete">
         {{template "backhidden" .}}
         <p>{{T "connector.delete.help" $c.Label}}</p>
+        {{if eq $c.Type "acme"}}<p>{{T "connector.acme.delete.help" .Data.Accounts .Data.Orders}}</p>{{end}}
         <label for="{{.Data.P}}cd-confirm">{{T "connector.delete.confirm"}}</label>
         <input type="text" id="{{.Data.P}}cd-confirm" name="confirm" autocomplete="off" required>
         <div class="dialog-actions"><button type="submit" class="danger">{{T "connector.delete"}}</button><button type="submit" class="secondary dialog-cancel" formmethod="dialog" formnovalidate>{{T "dialog.cancel"}}</button></div>

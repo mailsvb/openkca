@@ -4,6 +4,8 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/mailsvb/openkca/internal/db"
 )
 
 // helpSection is the info overlay of an editor section: the "infobtn"
@@ -132,32 +134,73 @@ func editorHelp(t func(string, ...any) string, o helpOptions) []helpSection {
 }
 
 // connectorHelp lists the info overlays of the connector form's own
-// sections; the certificate properties follow from editorHelp.
-func connectorHelp(t func(string, ...any) string) []helpSection {
+// sections for a connector type; the certificate properties follow from
+// editorHelp.
+func connectorHelp(t func(string, ...any) string, typ string) []helpSection {
 	item := func(label, text string) helpItem {
 		return helpItem{Label: upperFirst(t(label)), Text: t(text)}
 	}
 	section := func(id, title string, items ...helpItem) helpSection {
 		return helpSection{ID: "c-" + id, Title: t(title), Intro: []string{t("connector.info." + id)}, Items: items}
 	}
-	return []helpSection{
-		section("general", "connector.general",
-			item("connector.name", "connector.info.general.name"),
-			item("connector.label", "connector.info.general.label"),
-			item("connector.enabled", "connector.info.general.enabled"),
-			item("connector.col.ca", "connector.info.general.ca")),
+	isACME := typ == db.ConnectorACME
+	labelInfo := "connector.info.general.label"
+	if isACME {
+		labelInfo = "connector.info.general.label.acme"
+	}
+	general := section("general", "connector.general",
+		item("connector.name", "connector.info.general.name"),
+		item("connector.label", labelInfo),
+		item("connector.enabled", "connector.info.general.enabled"),
+		item("connector.col.ca", "connector.info.general.ca"))
+	profile := section("profile", "connector.profile",
+		item("editor.profiles", "editor.info.start.profiles"),
+		item("editor.templates", "connector.info.profile.templates"),
+		item("editor.apply.ext", "connector.info.profile.apply"))
+	keys := section("keys", "connector.keys",
+		item("newkey.group.rsa", "connector.info.keys.rsa"),
+		item("newkey.group.ec", "connector.info.keys.ec"),
+		item("newkey.group.edwards", "connector.info.keys.eddsa"),
+		item("connector.keys.mldsa", "connector.info.keys.mldsa"),
+		item("connector.keys.slhdsa", "connector.info.keys.slhdsa"),
+		item("connector.keys.composite", "connector.info.keys.composite"),
+		item("connector.keys.minhash", "connector.info.keys.minhash"))
+	if isACME {
+		return []helpSection{general,
+			section("acme_accounts", "connector.acme.accounts",
+				item("connector.acme.eab", "connector.info.acme_accounts.eab"),
+				item("connector.acme.terms", "connector.info.acme_accounts.terms")),
+			section("acme_orders", "connector.acme.orders",
+				item("connector.acme.hours", "connector.info.acme_orders.hours"),
+				item("connector.acme.maxorders", "connector.info.acme_orders.max"),
+				item("connector.acme.cleanorders", "connector.info.acme_orders.cleanorders"),
+				item("connector.acme.cleancerts", "connector.info.acme_orders.cleancerts")),
+			section("acme_checks", "connector.acme.checks",
+				item("connector.acme.challenge.http-01", "connector.info.acme_checks.http"),
+				item("connector.acme.challenge.dns-01", "connector.info.acme_checks.dns"),
+				item("connector.acme.challenge.tls-alpn-01", "connector.info.acme_checks.alpn"),
+				item("connector.acme.dns", "connector.info.acme_checks.servers"),
+				item("connector.acme.networks", "connector.info.acme_checks.networks"),
+				item("connector.acme.retry", "connector.info.acme_checks.retry")),
+			keys,
+			section("acme_names", "connector.san",
+				item("connector.san.dns", "connector.info.san.dns"),
+				item("connector.san.dnspat", "connector.info.san.dnspat"),
+				item("connector.san.wildcards", "connector.info.acme_names.wildcards"),
+				item("connector.san.ip", "connector.info.san.ip"),
+				item("connector.acme.max", "connector.info.acme_names.max")),
+			section("acme_subject", "connector.acme.subject",
+				item("connector.san.tocn", "connector.info.acme_subject.tocn"),
+				item("connector.rule.value", "connector.info.acme_subject.value"),
+				item("connector.rule.add", "connector.info.subject.add")),
+			profile}
+	}
+	return []helpSection{general,
 		section("auth", "connector.auth",
 			item("connector.user", "connector.info.auth.user"),
 			item("connector.password", "connector.info.auth.password"),
 			item("connector.reenroll", "connector.info.auth.reenroll")),
-		section("keys", "connector.keys",
-			item("newkey.group.rsa", "connector.info.keys.rsa"),
-			item("newkey.group.ec", "connector.info.keys.ec"),
-			item("newkey.group.edwards", "connector.info.keys.eddsa"),
-			item("connector.keys.mldsa", "connector.info.keys.mldsa"),
-			item("connector.keys.slhdsa", "connector.info.keys.slhdsa"),
-			item("connector.keys.composite", "connector.info.keys.composite"),
-			item("connector.keys.minhash", "connector.info.keys.minhash")),
+		keys,
 		section("subject", "connector.subject",
 			item("editor.attr", "connector.info.subject.attr"),
 			item("connector.mode.required", "connector.info.subject.required"),
@@ -179,10 +222,7 @@ func connectorHelp(t func(string, ...any) string) []helpSection {
 			item("editor.sancopycn", "connector.info.san.copycn"),
 			item("editor.sancopyemail", "connector.info.san.copyemail"),
 			item("connector.san.tocn", "connector.info.san.tocn")),
-		section("profile", "connector.profile",
-			item("editor.profiles", "editor.info.start.profiles"),
-			item("editor.templates", "connector.info.profile.templates"),
-			item("editor.apply.ext", "connector.info.profile.apply")),
+		profile,
 	}
 }
 

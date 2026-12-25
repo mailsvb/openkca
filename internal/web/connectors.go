@@ -16,6 +16,8 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/mailsvb/openkca/internal/acme"
+	"github.com/mailsvb/openkca/internal/acmeserver"
 	"github.com/mailsvb/openkca/internal/auth"
 	"github.com/mailsvb/openkca/internal/db"
 	"github.com/mailsvb/openkca/internal/est"
@@ -42,6 +44,7 @@ var ruleModes = []string{issuance.ModeRequired, issuance.ModeOptional, issuance.
 // connectorForm is the state of the connector form.
 type connectorForm struct {
 	ID      int64
+	Type    string // db.ConnectorEST or db.ConnectorACME
 	Name    string
 	Label   string
 	Enabled bool
@@ -49,13 +52,63 @@ type connectorForm struct {
 	// Password is typed by hand and shown again with the form; "" keeps the
 	// current one (without one, OpenKCA offers to generate it).
 	Password string
-	Cfg      est.Config
+	Auth     est.Auth          // EST only
+	ACME     acme.Config       // ACME only, without its rules
+	Cfg      issuance.Rules    // the rules of either type
 	Rules    []issuance.DNRule // subject rules plus Blank empty rows, as the form shows them
 	// Blank is how many empty subject rule rows the form shows switched on
 	// (the + button adds one); they are not stored.
 	Blank int
 	// AskGenerate opens the dialog that asks whether to generate a password.
 	AskGenerate bool
+}
+
+// est and acme are the form's settings as the connector's configuration.
+func (f *connectorForm) est() est.Config {
+	return est.Config{Version: est.Version, Auth: f.Auth, Rules: f.Cfg}
+}
+
+func (f *connectorForm) acme() acme.Config {
+	c := f.ACME
+	c.Version, c.Rules = acme.Version, f.Cfg
+	return c
+}
+
+func (f *connectorForm) validate() []string {
+	if f.Type == db.ConnectorACME {
+		return f.acme().Validate()
+	}
+	return f.est().Validate()
+}
+
+func (f *connectorForm) marshal() ([]byte, error) {
+	if f.Type == db.ConnectorACME {
+		return f.acme().Marshal()
+	}
+	return f.est().Marshal()
+}
+
+// PublicDNS: internal names are allowed, but only public DNS servers are
+// asked.
+func (f *connectorForm) PublicDNS() bool { return f.acme().InternalNamesPublicDNS() }
+
+// unmetSubject lists the subject entries the database requires that no
+// certificate of an ACME connector could have. Only the CN depends on the
+// request.
+func unmetSubject(snap *db.Snapshot, rules []issuance.DNRule) []string {
+	have := map[string]bool{"2.5.4.3": true}
+	for _, d := range rules {
+		if oid, err := pki.AttrOID(d.Attr); err == nil && d.Value != "" {
+			have[oid.String()] = true
+		}
+	}
+	var out []string
+	for _, m := range splitList(snap.Settings["mandatory_dn"]) {
+		if oid, err := pki.AttrOID(m); err == nil && !have[oid.String()] {
+			out = append(out, pki.AttrShortName(oid))
+		}
+	}
+	return out
 }
 
 func (s *Server) connectorPath(r *http.Request, rest string) string {
@@ -81,7 +134,9 @@ func (s *Server) connectorProblem(r *http.Request, snap *db.Snapshot, c *db.Conn
 
 // connectorTypes are the kinds of connector, in the order the list's
 // filter offers them.
-var connectorTypes = []string{db.ConnectorEST}
+var connectorTypes = []string{db.ConnectorEST, db.ConnectorACME}
+
+func knownConnector(c *db.Connector) bool { return slices.Contains(connectorTypes, c.Type) }
 
 // connectorType is a connector type in the list's filter.
 type connectorType struct {
@@ -134,11 +189,11 @@ func (s *Server) connectorListData(w http.ResponseWriter, r *http.Request, dialo
 			continue
 		}
 		// Only connectors of a type this version knows have a URL and a page.
-		url, detail := "", ""
-		if c.Type == db.ConnectorEST {
-			url, detail = estserver.PathPrefix+c.Label+"/", s.connectorPage(r, c)
+		detail := ""
+		if knownConnector(c) {
+			detail = s.connectorPage(r, c)
 		}
-		row := connectorRow{C: c, URL: url, Page: detail, Problem: s.connectorProblem(r, snap, c),
+		row := connectorRow{C: c, URL: connectorURLPath(c), Page: detail, Problem: s.connectorProblem(r, snap, c),
 			Issued: len(store.IssuedBy(snap, c.ID)), Selected: slices.Contains(selected, c.ID)}
 		if ca := certByID(snap, c.CAID); ca != nil {
 			row.CA = ca.Name
@@ -157,6 +212,18 @@ func (s *Server) connectorListData(w http.ResponseWriter, r *http.Request, dialo
 		delete(p.Data, "fragment")
 	}
 	return p, true
+}
+
+// connectorURLPath is the path clients reach a connector at, "" for an
+// unknown type.
+func connectorURLPath(c *db.Connector) string {
+	switch c.Type {
+	case db.ConnectorEST:
+		return estserver.PathPrefix + c.Label + "/"
+	case db.ConnectorACME:
+		return acmeserver.PathPrefix + c.Label + "/directory"
+	}
+	return ""
 }
 
 // connectorsDelete deletes the connectors selected in the list. Sent
@@ -219,10 +286,18 @@ func estConnectorID(r *http.Request, snap *db.Snapshot) *db.Connector {
 	return nil
 }
 
+// knownConnectorID is connectorID for the pages every known type has.
+func knownConnectorID(r *http.Request, snap *db.Snapshot) *db.Connector {
+	if c := connectorID(r, snap); c != nil && knownConnector(c) {
+		return c
+	}
+	return nil
+}
+
 // connectorPage is the path of a connector's page, of the list for a type
 // that has none.
 func (s *Server) connectorPage(r *http.Request, c *db.Connector) string {
-	if c.Type != db.ConnectorEST {
+	if !knownConnector(c) {
 		return s.connectorPath(r, "")
 	}
 	return s.connectorPath(r, "/"+strconv.FormatInt(c.ID, 10))
@@ -230,23 +305,34 @@ func (s *Server) connectorPage(r *http.Request, c *db.Connector) string {
 
 // newConnectorForm starts a connector: the defaults, the newest usable CA
 // and its default template's extensions and validity, if it has one.
-func newConnectorForm(snap *db.Snapshot) *connectorForm {
-	f := &connectorForm{Enabled: true, Cfg: est.Default()}
+func newConnectorForm(snap *db.Snapshot, typ string) *connectorForm {
+	f := &connectorForm{Type: typ, Enabled: true}
+	if typ == db.ConnectorACME {
+		f.ACME = acme.Default()
+		f.Cfg = f.ACME.Rules
+	} else {
+		c := est.Default()
+		c.Auth.User = "est"
+		f.Auth, f.Cfg = c.Auth, c.Rules
+	}
 	cas := store.ConnectorCAs(snap, time.Now())
 	if len(cas) > 0 {
 		ca := cas[len(cas)-1]
 		f.CAID = ca.ID
 	}
-	f.Cfg.Auth.User = "est"
 	return f
 }
 
 func formFromConnector(c *db.Connector) (*connectorForm, error) {
-	cfg, err := est.Parse([]byte(c.Config))
-	if err != nil {
-		return nil, err
+	f := &connectorForm{ID: c.ID, Type: c.Type, Name: c.Name, Label: c.Label, Enabled: c.Enabled, CAID: c.CAID}
+	if c.Type == db.ConnectorACME {
+		cfg, err := acme.Parse([]byte(c.Config))
+		f.ACME, f.Cfg = cfg, cfg.Rules
+		return f, err
 	}
-	return &connectorForm{ID: c.ID, Name: c.Name, Label: c.Label, Enabled: c.Enabled, CAID: c.CAID, Cfg: cfg}, nil
+	cfg, err := est.Parse([]byte(c.Config))
+	f.Auth, f.Cfg = cfg.Auth, cfg.Rules
+	return f, err
 }
 
 // editor returns the certificate properties as the editor's form, which
@@ -279,8 +365,12 @@ func parseConnectorForm(r *http.Request, snap *db.Snapshot, base *connectorForm)
 	f.CAID, _ = strconv.ParseInt(g("c.ca"), 10, 64)
 	f.Password = g("c.password")
 	c := &f.Cfg
-	c.Version = est.Version
-	c.Auth.User, c.Auth.Reenroll = strings.TrimSpace(g("c.user")), on("c.reenroll")
+	isACME := f.Type == db.ConnectorACME
+	if isACME {
+		parseACMEFields(r, &f.ACME)
+	} else {
+		f.Auth.User, f.Auth.Reenroll = strings.TrimSpace(g("c.user")), on("c.reenroll")
+	}
 	k := &c.Keys
 	k.RSAMinBits, _ = strconv.Atoi(g("c.rsamin"))
 	k.RSAMaxBits, _ = strconv.Atoi(g("c.rsamax"))
@@ -305,6 +395,11 @@ func parseConnectorForm(r *http.Request, snap *db.Snapshot, base *connectorForm)
 	// Subject rules: rows without an attribute are left out; rows the form
 	// shows switched off are not sent at all.
 	c.Subject.Rules, f.Blank = nil, 0
+	if isACME {
+		// The CN is one of the order's names; everything else is fixed, as
+		// clients prove names only.
+		c.Subject.Rules = []issuance.DNRule{{Attr: "CN", Mode: issuance.ModeOptional}}
+	}
 	for i := 0; i < maxSubjectRows; i++ {
 		n := strconv.Itoa(i)
 		attr := strings.TrimSpace(g("c.rattr." + n))
@@ -312,6 +407,10 @@ func parseConnectorForm(r *http.Request, snap *db.Snapshot, base *connectorForm)
 			if _, sent := r.PostForm["c.rattr."+n]; sent {
 				f.Blank++
 			}
+			continue
+		}
+		if isACME {
+			c.Subject.Rules = append(c.Subject.Rules, issuance.DNRule{Attr: attr, Mode: issuance.ModeFixed, Value: strings.TrimSpace(g("c.rvalue." + n))})
 			continue
 		}
 		c.Subject.Rules = append(c.Subject.Rules, issuance.DNRule{Attr: attr, Mode: g("c.rmode." + n),
@@ -343,6 +442,25 @@ func parseConnectorForm(r *http.Request, snap *db.Snapshot, base *connectorForm)
 		c.Preset = p
 	}
 	return &f
+}
+
+// parseACMEFields reads the fields only ACME connectors have. A number
+// that is none becomes 0, which the settings' check refuses where it has no
+// meaning.
+func parseACMEFields(r *http.Request, c *acme.Config) {
+	g := r.PostFormValue
+	c.EAB, c.Terms = g("a.eab") != "", strings.TrimSpace(g("a.terms"))
+	c.Challenges = nil
+	for _, t := range acme.ChallengeTypes {
+		if g("a.ch."+t) != "" {
+			c.Challenges = append(c.Challenges, t)
+		}
+	}
+	c.DNS, c.Networks = splitList(g("a.dns")), splitList(g("a.networks"))
+	for name, v := range map[string]*int{"a.hours": &c.OrderHours, "a.retry": &c.RetrySeconds, "a.maxorders": &c.MaxOrders,
+		"a.cleanorders": &c.CleanOrders, "a.cleancerts": &c.CleanCerts} {
+		*v, _ = strconv.Atoi(strings.TrimSpace(g(name)))
+	}
 }
 
 // presetSig fingerprints the certificate properties a purpose or template
@@ -405,9 +523,17 @@ func randomPassword() string {
 
 func (s *Server) renderConnectorForm(w http.ResponseWriter, r *http.Request, status int, f *connectorForm, snap *db.Snapshot,
 	errKey string, problems []string) {
+	isACME := f.Type == db.ConnectorACME
+	blank, keys := issuance.DNRule{Mode: issuance.ModeOptional}, subjectKeys
 	rules := append([]issuance.DNRule{}, f.Cfg.Subject.Rules...)
+	if isACME {
+		blank.Mode = issuance.ModeFixed
+		isCN := func(a string) bool { return a == "CN" }
+		keys = slices.DeleteFunc(slices.Clone(keys), isCN)
+		rules = slices.DeleteFunc(rules, func(d issuance.DNRule) bool { return isCN(d.Attr) })
+	}
 	for range f.Blank {
-		rules = append(rules, issuance.DNRule{Mode: issuance.ModeOptional})
+		rules = append(rules, blank)
 	}
 	f.Rules = rules
 	sanRows := newSANRows(f.Cfg.Profile.Ext.SubAltName)
@@ -436,7 +562,7 @@ func (s *Server) renderConnectorForm(w http.ResponseWriter, r *http.Request, sta
 	pr := s.printer(r)
 	ef := f.editor(snap)
 	expert := store.Expert(snap)
-	action := s.connectorPath(r, "/new/est")
+	action := s.connectorPath(r, "/new/"+f.Type)
 	if f.ID != 0 {
 		action = s.connectorPath(r, "/"+strconv.FormatInt(f.ID, 10)+"/edit")
 	}
@@ -449,23 +575,29 @@ func (s *Server) renderConnectorForm(w http.ResponseWriter, r *http.Request, sta
 		"CF": f, "F": ef, "Action": action, "CAs": cas, "Modes": ruleModes, "Templates": templates, "Profiles": profileIDs,
 		"Curves": curveNames(), "EdDSA": []string{"Ed25519", "Ed448"}, "MLDSA": mldsaNames(), "SLHDSA": slhdsaNames(), "Composite": compositeNames(),
 		"Hashes": []string{"SHA-256", "SHA-384", "SHA-512"}, "Problems": problems, "Served": s.est.Served(dbSession(r).DBName),
-		"Published": s.published(), "BaseURLs": s.store.BaseURLs, "KU": pki.KeyUsageNames, "EKU": pki.EKUNames,
+		"Challenges": acme.ChallengeTypes, "Published": s.published(), "BaseURLs": s.store.BaseURLs, "KU": pki.KeyUsageNames, "EKU": pki.EKUNames,
 		"NS": pki.NSCertTypeNames, "NoNetscape": snap.Settings["disable_netscape"] == "yes", "Expert": expert,
 		"Sum": ef.summaries(pr.T, snap), "ExpertUsed": ef.expertUsed(pr.T, snap), "Folds": foldState(r, expert),
-		"SANRows": sanRows, "NewRule": issuance.DNRule{Mode: issuance.ModeOptional}, "Keys": subjectKeys,
+		"SANRows": sanRows, "NewRule": blank, "Keys": keys,
 		"PresetSig": presetSigV, "HideProfile": !expert,
-		"Help": append(connectorHelp(pr.T), editorHelp(pr.T, helpOptions{Kind: "template", Published: s.published(), BaseURLs: s.store.BaseURLs,
+		"Help": append(connectorHelp(pr.T, f.Type), editorHelp(pr.T, helpOptions{Kind: "template", Published: s.published(), BaseURLs: s.store.BaseURLs,
 			NoNetscape: snap.Settings["disable_netscape"] == "yes", Connector: true})...),
 	}})
 }
 
-func (s *Server) connectorNew(w http.ResponseWriter, r *http.Request) {
-	snap, err := dbSession(r).Handle.Snapshot(r.Context())
-	if err != nil {
-		s.fail(w, r, err)
-		return
+func (s *Server) connectorNew(typ string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		snap, err := dbSession(r).Handle.Snapshot(r.Context())
+		if err != nil {
+			s.fail(w, r, err)
+			return
+		}
+		s.renderConnectorForm(w, r, http.StatusOK, newConnectorForm(snap, typ), snap, "", nil)
 	}
-	s.renderConnectorForm(w, r, http.StatusOK, newConnectorForm(snap), snap, "", nil)
+}
+
+func (s *Server) connectorCreate(typ string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) { s.saveConnector(w, r, typ) }
 }
 
 func (s *Server) connectorEdit(w http.ResponseWriter, r *http.Request) {
@@ -474,7 +606,7 @@ func (s *Server) connectorEdit(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
-	c := estConnectorID(r, snap)
+	c := knownConnectorID(r, snap)
 	if c == nil {
 		http.NotFound(w, r)
 		return
@@ -487,11 +619,14 @@ func (s *Server) connectorEdit(w http.ResponseWriter, r *http.Request) {
 	s.renderConnectorForm(w, r, http.StatusOK, f, snap, "", nil)
 }
 
-// connectorSave creates or updates a connector; action=apply fills the
+func (s *Server) connectorSave(w http.ResponseWriter, r *http.Request) { s.saveConnector(w, r, "") }
+
+// saveConnector creates a connector of the type typ, or updates the one the
+// address names when typ is empty; action=apply fills the
 // certificate properties from a purpose or template instead. A connector
 // left without a password is not saved but asks whether to generate one;
 // action=save-generate is the answer yes.
-func (s *Server) connectorSave(w http.ResponseWriter, r *http.Request) {
+func (s *Server) saveConnector(w http.ResponseWriter, r *http.Request, typ string) {
 	ds := dbSession(r)
 	ctx := r.Context()
 	snap, err := ds.Handle.Snapshot(ctx)
@@ -499,10 +634,10 @@ func (s *Server) connectorSave(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
-	base := newConnectorForm(snap)
+	base := newConnectorForm(snap, typ)
 	var existing *db.Connector
-	if r.PathValue("id") != "" {
-		if existing = estConnectorID(r, snap); existing == nil {
+	if typ == "" {
+		if existing = knownConnectorID(r, snap); existing == nil {
 			http.NotFound(w, r)
 			return
 		}
@@ -574,17 +709,17 @@ func (s *Server) connectorSave(w http.ResponseWriter, r *http.Request) {
 		f.Label = uuid.NewString()
 	}
 	generated := ""
-	if f.Password == "" && f.Cfg.Auth.PassHash == "" {
+	if f.Type == db.ConnectorEST && f.Password == "" && f.Auth.PassHash == "" {
 		// Kept out of f.Password, which the form shows again.
 		generated = randomPassword()
-		f.Cfg.Auth.PassHash = auth.HashPassword([]byte(generated))
+		f.Auth.PassHash = auth.HashPassword([]byte(generated))
 	}
 	if f.Password != "" {
 		if len(f.Password) < 12 {
 			s.renderConnectorForm(w, r, http.StatusBadRequest, f, snap, "connector.err.password", nil)
 			return
 		}
-		f.Cfg.Auth.PassHash = auth.HashPassword([]byte(f.Password))
+		f.Auth.PassHash = auth.HashPassword([]byte(f.Password))
 	}
 	switch {
 	case f.Name == "":
@@ -597,12 +732,22 @@ func (s *Server) connectorSave(w http.ResponseWriter, r *http.Request) {
 		s.renderConnectorForm(w, r, http.StatusBadRequest, f, snap, "connector.err.ca", nil)
 		return
 	}
-	if problems := f.Cfg.Validate(); len(problems) > 0 {
+	problems := f.validate()
+	if f.Type == db.ConnectorACME {
+		for _, a := range unmetSubject(snap, f.Cfg.Subject.Rules) {
+			problems = append(problems, s.printer(r).T("connector.acme.err.mandatory", a))
+		}
+	}
+	if len(problems) > 0 {
 		s.renderConnectorForm(w, r, http.StatusBadRequest, f, snap, "connector.err.config", problems)
 		return
 	}
 	// The label names a URL path shared by all databases.
-	for _, owner := range s.est.Owners(ctx, f.Label) {
+	owners := s.est.Owners
+	if f.Type == db.ConnectorACME {
+		owners = s.acme.Owners
+	}
+	for _, owner := range owners(ctx, f.Label) {
 		if owner != ds.DBName {
 			s.renderConnectorForm(w, r, http.StatusBadRequest, f, snap, "connector.err.labeltaken", nil)
 			return
@@ -614,12 +759,12 @@ func (s *Server) connectorSave(w http.ResponseWriter, r *http.Request) {
 		s.renderConnectorForm(w, r, http.StatusOK, f, snap, "", nil)
 		return
 	}
-	cfg, err := f.Cfg.Marshal()
+	cfg, err := f.marshal()
 	if err != nil {
 		s.fail(w, r, err)
 		return
 	}
-	c := &db.Connector{Type: db.ConnectorEST}
+	c := &db.Connector{Type: f.Type}
 	if existing != nil {
 		cc := *existing
 		c = &cc
@@ -650,7 +795,7 @@ func (s *Server) connectorView(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
-	c := estConnectorID(r, snap)
+	c := knownConnectorID(r, snap)
 	if c == nil {
 		http.NotFound(w, r)
 		return
@@ -672,18 +817,26 @@ func (s *Server) renderConnector(w http.ResponseWriter, r *http.Request, id int6
 		http.NotFound(w, r)
 		return
 	}
-	cfg, _ := est.Parse([]byte(c.Config))
 	issued := store.IssuedBy(snap, c.ID)
 	slices.Reverse(issued)
 	if len(issued) > 50 {
 		issued = issued[:50]
 	}
 	ca := certByID(snap, c.CAID)
-	host := r.Host
-	scheme := "https"
 	data := map[string]any{
-		"C": c, "Cfg": cfg, "CA": ca, "Problem": s.connectorProblem(r, snap, c), "Issued": issued, "Password": password,
-		"URL": scheme + "://" + host + estserver.PathPrefix + c.Label + "/", "P": "",
+		"C": c, "CA": ca, "Problem": s.connectorProblem(r, snap, c), "Issued": issued, "Password": password,
+		"URL": "https://" + r.Host + connectorURLPath(c), "P": "",
+	}
+	if c.Type == db.ConnectorACME {
+		if err := s.acmeCounts(r, c, data); err != nil {
+			s.fail(w, r, err)
+			return
+		}
+		cfg, _ := acme.Parse([]byte(c.Config))
+		data["ACME"], data["PublicDNS"] = cfg, cfg.InternalNamesPublicDNS()
+		data["URL"] = s.acme.BaseURL(r) + connectorURLPath(c)
+	} else {
+		data["Cfg"], _ = est.Parse([]byte(c.Config))
 	}
 	// ?dialog=delete shows the delete dialog open, with the error of a
 	// failed attempt inside it.
@@ -694,6 +847,14 @@ func (s *Server) renderConnector(w http.ResponseWriter, r *http.Request, id int6
 		}
 	}
 	s.render(w, r, http.StatusOK, "connector", &page{Title: "connector.title", Tab: "connectors", Data: data})
+}
+
+// acmeCounts adds how many accounts and orders an ACME connector has, which
+// go with it when it is deleted.
+func (s *Server) acmeCounts(r *http.Request, c *db.Connector, data map[string]any) error {
+	accounts, orders, err := dbSession(r).Handle.DB.ACME().Counts(r.Context(), c.ID)
+	data["Accounts"], data["Orders"] = accounts, orders
+	return err
 }
 
 // connectorMenu answers with a connector's actions and their dialog, for
@@ -711,6 +872,12 @@ func (s *Server) connectorMenu(w http.ResponseWriter, r *http.Request) {
 	}
 	q := r.URL.Query()
 	data := map[string]any{"C": c, "P": rowPrefix, "ListBack": rowBack(q.Get("back"), dbSession(r).DBName)}
+	if c.Type == db.ConnectorACME {
+		if err := s.acmeCounts(r, c, data); err != nil {
+			s.fail(w, r, err)
+			return
+		}
+	}
 	if q.Get("dialog") == "delete" {
 		data["Dialog"] = "delete"
 		if e := q.Get("error"); e == "connector.err.confirm" {

@@ -64,7 +64,7 @@ type Config struct {
 	// X-Forwarded-Proto headers name the client and its scheme.
 	TrustedProxies []netip.Prefix
 	// Background holds the databases open with their keys unlocked;
-	// connectors (EST) serve only those. nil = none.
+	// connectors serve only those. nil = none.
 	Background *background.Holder
 	// ClientCertHeader is the header a trusted proxy passes the client's
 	// TLS certificate in (URL-encoded PEM); "" = none.
@@ -263,9 +263,11 @@ func (s *Server) routes() {
 	m.HandleFunc("GET /db/{name}/connectors/{id}/menu", s.requireServer(s.requireDB(s.connectorMenu)))
 	m.HandleFunc("POST /db/{name}/item/{id}/check-key", s.requireServer(s.requireDB(s.checkKey)))
 	m.HandleFunc("GET /db/{name}/connectors", s.requireServer(s.requireDB(s.connectorList)))
-	m.HandleFunc("GET /db/{name}/connectors/new/est", s.requireServer(s.requireDB(s.connectorNew)))
+	for _, t := range connectorTypes {
+		m.HandleFunc("GET /db/{name}/connectors/new/"+t, s.requireServer(s.requireDB(s.connectorNew(t))))
+		m.HandleFunc("POST /db/{name}/connectors/new/"+t, s.requireServer(s.requireDB(s.connectorCreate(t))))
+	}
 	m.HandleFunc("POST /db/{name}/connectors/delete", s.requireServer(s.requireDB(s.connectorsDelete)))
-	m.HandleFunc("POST /db/{name}/connectors/new/est", s.requireServer(s.requireDB(s.connectorSave)))
 	m.HandleFunc("GET /db/{name}/connectors/{id}", s.requireServer(s.requireDB(s.connectorView)))
 	m.HandleFunc("GET /db/{name}/connectors/{id}/edit", s.requireServer(s.requireDB(s.connectorEdit)))
 	m.HandleFunc("POST /db/{name}/connectors/{id}/edit", s.requireServer(s.requireDB(s.connectorSave)))

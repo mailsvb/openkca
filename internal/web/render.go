@@ -366,7 +366,7 @@ func (s *Server) dbAlerts(ctx context.Context, ds *session.Session, noBackup boo
 	notBG := false
 	for _, c := range snap.Connectors {
 		link := base + "connectors/" + strconv.FormatInt(c.ID, 10)
-		if c.Type != db.ConnectorEST {
+		if !knownConnector(c) {
 			link = base + "connectors" // no page of its own
 		}
 		switch p := s.problemOf(ctx, ds.DBName, snap, c); p {

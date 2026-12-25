@@ -11,7 +11,12 @@
   <div class="newbuttons">
     <form id="connsel" method="post" action="/db/{{$db}}/connectors/delete" class="inline"><input type="hidden" name="csrf" value="{{.CSRF}}"></form>
     <button type="submit" form="connsel" class="secondary" data-needs-selection data-confirm-dialog="dlg-delete" aria-label="{{T "connector.deleteselected"}}" title="{{T "connector.deleteselected.none"}}">{{template "icon" "trash"}}<span class="btn-label">{{T "list.delete"}}</span></button>
-    <a class="button" href="/db/{{$db}}/connectors/new/est" aria-label="{{T "connector.new.est"}}" title="{{T "connector.new.est"}}">{{template "icon" "plus"}}<span class="btn-label">{{T "list.create"}}</span></a>
+    <details class="menu">
+      <summary class="button" aria-label="{{T "connector.new"}}" title="{{T "connector.new"}}">{{template "icon" "plus"}}<span class="btn-label">{{T "list.create"}}</span></summary>
+      <div class="menu-panel">
+        {{range .Data.Types}}<a class="menu-item" href="/db/{{$db}}/connectors/new/{{.Key}}">{{T (print "connector.new." .Key)}}</a>{{end}}
+      </div>
+    </details>
   </div>
   <details class="menu settings">
     <summary class="button secondary icon-only{{if .Data.Filtered}} active{{end}}" title="{{T "list.settings"}}" aria-label="{{T "list.settings"}}">{{template "icon" "options"}}</summary>
