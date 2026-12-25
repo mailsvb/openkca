@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
@@ -28,6 +29,7 @@ type connectorRow struct {
 	C        *db.Connector
 	CA       string // the CA's name
 	URL      string // path of the connector
+	Page     string // path of its page, "" = none
 	Problem  string // reason code, "" = active
 	Issued   int
 	Selected bool // checked, when the delete dialog is shown without JavaScript
@@ -59,9 +61,19 @@ func (s *Server) connectorPath(r *http.Request, rest string) string {
 	return dbPath(dbSession(r).DBName) + "connectors" + rest
 }
 
-// connectorProblem is why a connector cannot serve, "" when it can.
+// problemOf is why a connector of database dbName cannot serve, "" when it
+// can: the server of the connector's type decides.
+func (s *Server) problemOf(ctx context.Context, dbName string, snap *db.Snapshot, c *db.Connector) string {
+	switch c.Type {
+	case db.ConnectorEST:
+		return s.est.Problem(ctx, dbName, snap, c)
+	}
+	return "unsupported"
+}
+
+// connectorProblem is problemOf for the request's database.
 func (s *Server) connectorProblem(r *http.Request, snap *db.Snapshot, c *db.Connector) string {
-	return s.est.Problem(r.Context(), dbSession(r).DBName, snap, c)
+	return s.problemOf(r.Context(), dbSession(r).DBName, snap, c)
 }
 
 // connectorTypes are the kinds of connector, in the order the list's
@@ -118,7 +130,12 @@ func (s *Server) connectorListData(w http.ResponseWriter, r *http.Request, dialo
 		if query.Get("f") != "" && !slices.Contains(query["type"], c.Type) {
 			continue
 		}
-		row := connectorRow{C: c, URL: estserver.PathPrefix + c.Label + "/", Problem: s.connectorProblem(r, snap, c),
+		// Only connectors of a type this version knows have a URL and a page.
+		url, detail := "", ""
+		if c.Type == db.ConnectorEST {
+			url, detail = estserver.PathPrefix+c.Label+"/", s.connectorPage(r, c)
+		}
+		row := connectorRow{C: c, URL: url, Page: detail, Problem: s.connectorProblem(r, snap, c),
 			Issued: len(store.IssuedBy(snap, c.ID)), Selected: slices.Contains(selected, c.ID)}
 		if ca := certByID(snap, c.CAID); ca != nil {
 			row.CA = ca.Name
@@ -188,6 +205,24 @@ func connectorID(r *http.Request, snap *db.Snapshot) *db.Connector {
 		return nil
 	}
 	return snap.Connector(id)
+}
+
+// estConnectorID is connectorID for the pages that read the settings as an
+// EST connector's: nil for a connector of another type.
+func estConnectorID(r *http.Request, snap *db.Snapshot) *db.Connector {
+	if c := connectorID(r, snap); c != nil && c.Type == db.ConnectorEST {
+		return c
+	}
+	return nil
+}
+
+// connectorPage is the path of a connector's page, of the list for a type
+// that has none.
+func (s *Server) connectorPage(r *http.Request, c *db.Connector) string {
+	if c.Type != db.ConnectorEST {
+		return s.connectorPath(r, "")
+	}
+	return s.connectorPath(r, "/"+strconv.FormatInt(c.ID, 10))
 }
 
 // newConnectorForm starts a connector: the defaults, the newest usable CA
@@ -436,7 +471,7 @@ func (s *Server) connectorEdit(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
-	c := connectorID(r, snap)
+	c := estConnectorID(r, snap)
 	if c == nil {
 		http.NotFound(w, r)
 		return
@@ -464,7 +499,7 @@ func (s *Server) connectorSave(w http.ResponseWriter, r *http.Request) {
 	base := newConnectorForm(snap)
 	var existing *db.Connector
 	if r.PathValue("id") != "" {
-		if existing = connectorID(r, snap); existing == nil {
+		if existing = estConnectorID(r, snap); existing == nil {
 			http.NotFound(w, r)
 			return
 		}
@@ -612,7 +647,7 @@ func (s *Server) connectorView(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
-	c := connectorID(r, snap)
+	c := estConnectorID(r, snap)
 	if c == nil {
 		http.NotFound(w, r)
 		return
@@ -705,7 +740,7 @@ func (s *Server) connectorToggle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !s.afterRow(w, r, c.ID, "") {
-		s.redirect(w, r, s.connectorPath(r, "/"+strconv.FormatInt(c.ID, 10)))
+		s.redirect(w, r, s.connectorPage(r, c))
 	}
 }
 
@@ -717,7 +752,7 @@ func (s *Server) connectorPassword(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
-	c := connectorID(r, snap)
+	c := estConnectorID(r, snap)
 	if c == nil {
 		http.NotFound(w, r)
 		return
@@ -757,7 +792,7 @@ func (s *Server) connectorDelete(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.PostFormValue("confirm") != c.Label {
 		if !s.afterRow(w, r, c.ID, "dialog=delete&error=connector.err.confirm") {
-			s.redirect(w, r, s.connectorPath(r, "/"+strconv.FormatInt(c.ID, 10)+"?dialog=delete&error=connector.err.confirm"))
+			s.redirect(w, r, s.connectorPage(r, c)+"?dialog=delete&error=connector.err.confirm")
 		}
 		return
 	}
@@ -778,7 +813,7 @@ func (s *Server) connectorTest(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
-	c := connectorID(r, snap)
+	c := estConnectorID(r, snap)
 	if c == nil {
 		http.NotFound(w, r)
 		return

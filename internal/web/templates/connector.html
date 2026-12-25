@@ -74,11 +74,11 @@
 {{/* connectoractions: the entries of a connector's Options menu and of its
      row menu in the list; connectordialogs: their dialogs. */}}
 {{define "connectoractions"}}{{$db := .DB.Name}}{{$c := .Data.C}}
-<a class="menu-item" href="/db/{{$db}}/connectors/{{$c.ID}}/edit">{{template "icon" "templates"}}{{T "connector.edit"}}</a>
+{{if eq $c.Type "est"}}<a class="menu-item" href="/db/{{$db}}/connectors/{{$c.ID}}/edit">{{template "icon" "templates"}}{{T "connector.edit"}}</a>{{end}}
 <form method="post" action="/db/{{$db}}/connectors/{{$c.ID}}/toggle">{{template "backhidden" .}}
   <button type="submit" class="menu-item">{{if $c.Enabled}}{{template "icon" "alert-circle"}}{{T "connector.disable"}}{{else}}{{template "icon" "check-circle"}}{{T "connector.enable"}}{{end}}</button></form>
-<form method="post" action="/db/{{$db}}/connectors/{{$c.ID}}/password">{{template "backhidden" .}}
-  <button type="submit" class="menu-item">{{template "icon" "password"}}{{T "connector.newpassword"}}</button></form>
+{{if eq $c.Type "est"}}<form method="post" action="/db/{{$db}}/connectors/{{$c.ID}}/password">{{template "backhidden" .}}
+  <button type="submit" class="menu-item">{{template "icon" "password"}}{{T "connector.newpassword"}}</button></form>{{end}}
 <hr class="menu-sep">
 <a class="menu-item danger" href="/db/{{$db}}/connectors/{{$c.ID}}?dialog=delete" data-open-dialog="dlg-{{.Data.P}}delete">{{template "icon" "trash"}}{{T "connector.delete"}}</a>
 {{end}}

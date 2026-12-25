@@ -151,7 +151,7 @@ func TestMigrateConnectors(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := snap.ConnectorByLabel("devices"); got == nil || got.ID != c.ID || got.UUID == "" || !got.Enabled {
+	if got := snap.ConnectorByLabel(ConnectorEST, "devices"); got == nil || got.ID != c.ID || got.UUID == "" || !got.Enabled {
 		t.Fatalf("connector after migration: %+v", got)
 	}
 }

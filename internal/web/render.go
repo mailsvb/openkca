@@ -365,13 +365,17 @@ func (s *Server) dbAlerts(ctx context.Context, ds *session.Session, noBackup boo
 	}
 	notBG := false
 	for _, c := range snap.Connectors {
-		switch p := s.est.Problem(ctx, ds.DBName, snap, c); p {
+		link := base + "connectors/" + strconv.FormatInt(c.ID, 10)
+		if c.Type != db.ConnectorEST {
+			link = base + "connectors" // no page of its own
+		}
+		switch p := s.problemOf(ctx, ds.DBName, snap, c); p {
 		case "", "disabled":
 		case "not_background":
 			notBG = true
 		default:
 			out = append(out, dbAlert{ID: "connector", Level: "error", Msg: "status.connector", Arg: c.Name, Sub: "connector.problem." + p,
-				Link: base + "connectors/" + strconv.FormatInt(c.ID, 10), LinkT: "status.connector.link"})
+				Link: link, LinkT: "status.connector.link"})
 		}
 	}
 	if notBG {

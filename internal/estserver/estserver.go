@@ -77,13 +77,13 @@ type target struct {
 	cfg  est.Config
 }
 
-// Owners returns the background databases (store names) with a connector
-// labelled label.
+// Owners returns the background databases (store names) with an EST
+// connector labelled label.
 func (h *Handler) Owners(ctx context.Context, label string) []string {
 	var out []string
 	for _, d := range h.opt.Background.Databases() {
 		snap, err := d.Handle.Snapshot(ctx)
-		if err == nil && snap.ConnectorByLabel(label) != nil {
+		if err == nil && snap.ConnectorByLabel(db.ConnectorEST, label) != nil {
 			out = append(out, d.Name)
 		}
 	}
@@ -94,11 +94,14 @@ func (h *Handler) Owners(ctx context.Context, label string) []string {
 // its connectors can be served.
 func (h *Handler) Served(name string) bool { return h.opt.Background.Get(name) != nil }
 
-// Problem reports why a connector of a background database cannot serve
-// requests: "" when it can, else a reason code (store.ConnCA*, or
-// "disabled", "not_background", "label_conflict", "config").
+// Problem reports why an EST connector of a background database cannot
+// serve requests: "" when it can, else a reason code (store.ConnCA*, or
+// "unsupported" for a connector of another type, "disabled",
+// "not_background", "label_conflict", "config").
 func (h *Handler) Problem(ctx context.Context, dbName string, snap *db.Snapshot, c *db.Connector) string {
 	switch {
+	case c.Type != db.ConnectorEST:
+		return "unsupported"
 	case !c.Enabled:
 		return "disabled"
 	case !h.Served(dbName):
@@ -136,7 +139,7 @@ func (h *Handler) lookup(ctx context.Context, label string) (*target, error) {
 		if err != nil {
 			continue
 		}
-		if c := snap.ConnectorByLabel(label); c != nil {
+		if c := snap.ConnectorByLabel(db.ConnectorEST, label); c != nil {
 			found = append(found, &target{bg: d, snap: snap, c: c})
 		}
 	}

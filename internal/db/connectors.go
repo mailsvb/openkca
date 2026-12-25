@@ -42,11 +42,11 @@ func (s *Snapshot) Connector(id int64) *Connector {
 	return nil
 }
 
-// ConnectorByLabel returns the connector with the given label, nil when
-// there is none.
-func (s *Snapshot) ConnectorByLabel(label string) *Connector {
+// ConnectorByLabel returns the connector of the given type and label, nil
+// when there is none.
+func (s *Snapshot) ConnectorByLabel(typ, label string) *Connector {
 	for _, c := range s.Connectors {
-		if c.Label == label {
+		if c.Type == typ && c.Label == label {
 			return c
 		}
 	}

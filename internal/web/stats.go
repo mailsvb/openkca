@@ -232,7 +232,7 @@ func (s *Server) backgroundCounts(ctx context.Context) (dbs, connectors int) {
 			continue
 		}
 		for _, c := range snap.Connectors {
-			if s.est.Problem(ctx, d.Name, snap, c) == "" {
+			if s.problemOf(ctx, d.Name, snap, c) == "" {
 				connectors++
 			}
 		}

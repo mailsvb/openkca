@@ -167,7 +167,7 @@ func TestMessageKeys(t *testing.T) {
 	for _, m := range ruleModes {
 		keys = append(keys, "connector.mode."+m)
 	}
-	for _, p := range []string{"disabled", "not_background", "label_conflict", "config", store.ConnCAMissing,
+	for _, p := range []string{"disabled", "not_background", "label_conflict", "config", "unsupported", store.ConnCAMissing,
 		store.ConnCANotCA, store.ConnCAExpired, store.ConnCAKey} {
 		keys = append(keys, "connector.problem."+p)
 	}

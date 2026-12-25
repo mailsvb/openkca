@@ -1400,6 +1400,7 @@
   "connector.problem.not_background": "Inactive: the database is not open in the background",
   "connector.problem.label_conflict": "Inactive: another database uses the same label",
   "connector.problem.config": "Inactive: the settings are incomplete",
+  "connector.problem.unsupported": "Inactive: this version of OpenKCA does not support the connector's type",
   "connector.problem.ca_missing": "Inactive: the CA is missing or in the trash",
   "connector.problem.ca_not_ca": "Inactive: the certificate is not a CA",
   "connector.problem.ca_expired": "Inactive: the CA certificate is not valid now",

@@ -872,3 +872,105 @@ func TestConnectorPasswordForm(t *testing.T) {
 		t.Errorf("password typed before Apply not saved: %d", r.StatusCode)
 	}
 }
+
+// TestConnectorOtherType checks that a connector of a type this version
+// does not know is listed as such, and never treated as an EST connector.
+func TestConnectorOtherType(t *testing.T) {
+	ctx := context.Background()
+	fx := newESTFixture(t)
+	fx.createConnector(t, nil)
+	h := fx.bg.Get("dev").Handle
+	for _, stmt := range []string{
+		"PRAGMA ignore_check_constraints = ON",
+		`INSERT INTO connectors (id, uuid, type, name, label, enabled, config, created, modified) VALUES
+			(50, '00000000-0000-7000-8000-000000000050', 'future', 'Other', 'other', 1, '{"version":9}', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`,
+	} {
+		if _, err := h.DB.SQL.Exec(stmt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h.Invalidate()
+	snap, err := h.Snapshot(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := snap.Connector(50)
+	if c == nil || snap.ConnectorByLabel(db.ConnectorEST, "other") != nil {
+		t.Fatal("fixture connector")
+	}
+	if p := fx.srv.est.Problem(ctx, "dev", snap, c); p != "unsupported" {
+		t.Errorf("EST problem %q", p)
+	}
+	if p := fx.srv.problemOf(ctx, "dev", snap, c); p != "unsupported" {
+		t.Errorf("problem %q", p)
+	}
+	if o := fx.srv.est.Owners(ctx, "other"); len(o) != 0 {
+		t.Errorf("EST owners %v", o)
+	}
+	if _, n := fx.srv.backgroundCounts(ctx); n != 1 {
+		t.Errorf("%d connectors serve, want 1", n)
+	}
+
+	cl := client(t, fx.ts)
+	status := func(path string) int {
+		t.Helper()
+		r, err := cl.Get(fx.ts.URL + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.Body.Close()
+		return r.StatusCode
+	}
+	if s := status("/.well-known/est/other/cacerts"); s != http.StatusNotFound {
+		t.Errorf("served over EST: %d", s)
+	}
+	if s := status("/.well-known/est/devices/cacerts"); s != http.StatusOK {
+		t.Errorf("EST connector: %d", s)
+	}
+	csrf := login(t, fx.ts, cl)
+	post := func(path string, v url.Values) *http.Response {
+		t.Helper()
+		v.Set("csrf", csrf)
+		r, err := cl.PostForm(fx.ts.URL+path, v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.Body.Close()
+		return r
+	}
+	post("/db/dev/login", url.Values{"password": {"password1"}})
+	r, err := cl.Get(fx.ts.URL + "/db/dev/connectors")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := body(t, r)
+	if !strings.Contains(b, "does not support the connector") || strings.Contains(b, "the settings are incomplete") ||
+		strings.Contains(b, `href="/db/dev/connectors/50"`) || strings.Contains(b, "/.well-known/est/other/") {
+		t.Error("list treats the connector as EST")
+	}
+	const page = "/db/dev/connectors/50"
+	for _, p := range []string{page, page + "/edit"} {
+		if s := status(p); s != http.StatusNotFound {
+			t.Errorf("GET %s: %d", p, s)
+		}
+	}
+	for _, p := range []string{"/edit", "/password", "/test"} {
+		if r := post(page+p, url.Values{}); r.StatusCode != http.StatusNotFound {
+			t.Errorf("POST %s: %d", p, r.StatusCode)
+		}
+	}
+	if snap, _ = h.Snapshot(ctx); snap.Connector(50).Config != `{"version":9}` {
+		t.Error("settings changed")
+	}
+	// Switching off and deleting need no knowledge of the settings.
+	if r := post(page+"/toggle", url.Values{}); r.Header.Get("Location") != "/db/dev/connectors" {
+		t.Errorf("toggle: %d %s", r.StatusCode, r.Header.Get("Location"))
+	}
+	if snap, _ = h.Snapshot(ctx); snap.Connector(50).Enabled {
+		t.Error("not disabled")
+	}
+	post(page+"/delete", url.Values{"confirm": {"other"}})
+	if snap, _ = h.Snapshot(ctx); snap.Connector(50) != nil || len(snap.Connectors) != 1 {
+		t.Error("not deleted")
+	}
+}
