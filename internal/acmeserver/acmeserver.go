@@ -53,6 +53,7 @@ type Handler struct {
 	nonces   nonces
 	badSigs  *auth.Limiter // refused signatures per client IP
 	accounts *auth.Limiter // new accounts per client IP
+	wake     chan struct{} // tells Run that a challenge waits to be checked
 	now      func() time.Time
 }
 
@@ -62,7 +63,8 @@ func New(o Options) *Handler {
 		o.Log = slog.Default()
 	}
 	o.BaseURL = strings.TrimSuffix(o.BaseURL, "/")
-	h := &Handler{opt: o, badSigs: auth.NewLimiter(20, time.Minute), accounts: auth.NewLimiter(30, time.Hour), now: time.Now}
+	h := &Handler{opt: o, badSigs: auth.NewLimiter(20, time.Minute), accounts: auth.NewLimiter(30, time.Hour),
+		wake: make(chan struct{}, 1), now: time.Now}
 	h.find = &connector.Finder{Background: o.Background, Type: db.ConnectorACME, Valid: validConfig,
 		Now: func() time.Time { return h.now() }, Log: o.Log}
 	return h
@@ -77,6 +79,14 @@ func validConfig(config string) bool {
 func (h *Handler) Sweep() {
 	h.badSigs.Sweep()
 	h.accounts.Sweep()
+}
+
+// wakeUp has Run look for challenges to check.
+func (h *Handler) wakeUp() {
+	select {
+	case h.wake <- struct{}{}:
+	default:
+	}
 }
 
 // Owners returns the background databases (store names) with an ACME
@@ -160,6 +170,12 @@ var resources = map[string]struct {
 	"new-account": {byKey: true, serve: (*request).newAccount},
 	"acct":        {id: true, serve: (*request).serveAccount},
 	"key-change":  {serve: (*request).keyChange},
+	"new-order":   {serve: (*request).newOrder},
+	"order":       {id: true, serve: (*request).serveOrder},
+	"authz":       {id: true, serve: (*request).serveAuthorization},
+	"chall":       {id: true, serve: (*request).serveChallenge},
+	"cert":        {id: true, serve: (*request).serveCert},
+	"revoke-cert": {serve: (*request).revokeCert},
 }
 
 func (q *request) serve(label string) error {
