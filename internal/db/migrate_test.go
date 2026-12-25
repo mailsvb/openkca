@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -95,6 +96,19 @@ func TestMigrateSteps(t *testing.T) {
 	}
 }
 
+// estOnly is the connectors table as schemas 2 to 4 wrote it.
+func estOnly(t *testing.T, stmt string) string {
+	t.Helper()
+	if stmt != connectorsDDL("connectors") {
+		return stmt
+	}
+	old := strings.Replace(stmt, "('est', 'acme')", "('est')", 1)
+	if old == stmt {
+		t.Fatal("the fixture's connectors table is the current one")
+	}
+	return old
+}
+
 // schema1DB creates a database as schema 1 wrote it: without the
 // connectors table and the certificates' connector column.
 func schema1DB(t *testing.T) *sql.DB {
@@ -177,7 +191,7 @@ func schema2DB(t *testing.T) *sql.DB {
 		if stmt == unlockMethodsOneBackground {
 			continue
 		}
-		if _, err := db.Exec(stmt); err != nil {
+		if _, err := db.Exec(estOnly(t, stmt)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -277,11 +291,30 @@ func TestMigrateServerPasskey(t *testing.T) {
 	}
 }
 
-// TestRebuildConnectors checks that recreating the connectors table keeps
-// every row and the certificates' links to them.
-func TestRebuildConnectors(t *testing.T) {
+// schema4DB creates a database as schema 4 wrote it: without ACME.
+func schema4DB(t *testing.T) *sql.DB {
+	t.Helper()
+	db, err := sql.Open("sqlite", testDSN(t, "v4.okca"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	db.SetMaxOpenConns(1)
+	t.Cleanup(func() { db.Close() })
+	for _, stmt := range append(slices.Clone(ddl), fmt.Sprintf("PRAGMA application_id = %d", ApplicationID),
+		"INSERT INTO settings (key, value) VALUES ('schema', '4')") {
+		if _, err := db.Exec(estOnly(t, stmt)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return db
+}
+
+// TestMigrateACME checks that recreating the connectors table keeps every
+// row and the certificates' links to them, and that the result is what a
+// new database has.
+func TestMigrateACME(t *testing.T) {
 	ctx := context.Background()
-	sdb := newDB(t)
+	sdb := schema4DB(t)
 	for _, stmt := range []string{
 		`INSERT INTO connectors (id, uuid, type, name, label, enabled, config, created, modified, last_used) VALUES
 			(3, '00000000-0000-7000-8000-000000000003', 'est', 'A', 'a', 1, '{"version":1}', '2026-01-01T00:00:00Z', '2026-01-02T00:00:00Z', '2026-01-03T00:00:00Z'),
@@ -310,25 +343,29 @@ func TestRebuildConnectors(t *testing.T) {
 	const rows = `SELECT group_concat(concat_ws('|', id, uuid, type, name, label, ifnull(ca, '-'), enabled, config, created, modified,
 		ifnull(last_used, '-')), char(10)) FROM (SELECT * FROM connectors ORDER BY id)`
 	const links = `SELECT group_concat(item || '=' || ifnull(connector, '-'), ' ') FROM (SELECT * FROM certs ORDER BY item)`
-	const tables = `SELECT group_concat(name, ' ') FROM (SELECT name FROM sqlite_master WHERE type='table' ORDER BY name)`
-	before, tablesBefore := dump(rows), dump(tables)
-	d := &DB{SQL: sdb}
-	if err := d.Write(ctx, func(tx *Tx) error { return rebuildConnectors(ctx, tx) }); err != nil {
-		t.Fatal(err)
+	const objects = `SELECT group_concat(type || ' ' || name, char(10)) FROM (SELECT type, name FROM sqlite_master ORDER BY type, name)`
+	before := dump(rows)
+	if changed, err := Migrate(ctx, sdb, func() error { return nil }); err != nil || !changed {
+		t.Fatalf("migrate: %v %v", changed, err)
 	}
+	d := &DB{SQL: sdb}
 	if after := dump(rows); after != before {
 		t.Errorf("connectors changed:\n%s\n%s", before, after)
 	}
 	if got := dump(links); got != "1=7 2=3 3=-" {
 		t.Errorf("certificate links after the rebuild: %s", got)
 	}
-	if got := dump(tables); got != tablesBefore {
-		t.Errorf("tables after the rebuild: %s", got)
+	var fresh string
+	if err := newDB(t).QueryRow(objects).Scan(&fresh); err != nil {
+		t.Fatal(err)
+	}
+	if got := dump(objects); got != fresh {
+		t.Errorf("tables, indexes and triggers after the migration:\n%s\nin a new database:\n%s", got, fresh)
 	}
 	if n := dump("SELECT COUNT(*) FROM pragma_foreign_key_check"); n != "0" {
 		t.Errorf("%s foreign key violations", n)
 	}
-	c := &Connector{Type: ConnectorEST, Name: "C", Label: "c", Config: "{}"}
+	c := &Connector{Type: ConnectorACME, Name: "C", Label: "c", Config: "{}"}
 	if err := d.Write(ctx, func(tx *Tx) error { return tx.InsertConnector(ctx, c) }); err != nil || c.ID != 8 {
 		t.Errorf("next connector: ID %d, %v", c.ID, err)
 	}
@@ -338,5 +375,9 @@ func TestRebuildConnectors(t *testing.T) {
 	}
 	if got := dump(links); got != "1=- 2=3 3=-" {
 		t.Errorf("certificate links after a delete: %s", got)
+	}
+	// Rebuilding again would delete the ACME accounts with the old table.
+	if err := d.Write(ctx, func(tx *Tx) error { return rebuildConnectors(ctx, tx) }); err == nil {
+		t.Error("the connectors table was rebuilt while ACME tables refer to it")
 	}
 }

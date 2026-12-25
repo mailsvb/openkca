@@ -539,7 +539,7 @@ func (h *Handle) RemoveMethod(ctx context.Context, id string) error {
 }
 
 // ReplaceDataKey makes a new data key, re-seals every key protected by the
-// old one with it and keeps only the password method that password opens:
+// old one (ACME binding keys too) with it and keeps only the password method that password opens:
 // every other method is deleted, as are the backups. It returns the new
 // keyring; other sessions' keyrings no longer open the keys. A database
 // kept open in the background is refused (its keyring would go stale).
@@ -600,6 +600,9 @@ func (h *Handle) ReplaceDataKey(ctx context.Context, password []byte) (*vault.Ke
 			if err := tx.UpdatePrivateKey(ctx, u.id, u.blob, db.ProtDEK); err != nil {
 				return err
 			}
+		}
+		if err := resealEAB(ctx, tx, old, nk); err != nil {
+			return err
 		}
 		if err := tx.RewrapUnlockMethod(ctx, keep.UUID, kdf, wrapped); err != nil {
 			return err

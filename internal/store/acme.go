@@ -1,0 +1,444 @@
+package store
+
+import (
+	"context"
+	"crypto/rand"
+	"errors"
+	"fmt"
+	"slices"
+	"time"
+
+	"github.com/mailsvb/openkca/internal/db"
+	"github.com/mailsvb/openkca/internal/vault"
+)
+
+// Errors of the ACME operations.
+var (
+	// ErrACMEState: the object is not (any more) in a state that allows the
+	// change.
+	ErrACMEState = errors.New("the state of the ACME object does not allow this")
+	// ErrEABUsed: the external account binding key registered an account
+	// already.
+	ErrEABUsed = errors.New("the external account binding key has been used")
+	// ErrACMEOrders: the account has too many open orders.
+	ErrACMEOrders = errors.New("the account has too many open orders")
+)
+
+// ACME error types (RFC 8555, 6.7) recorded with orders.
+const (
+	ACMEErrPrefix       = "urn:ietf:params:acme:error:"
+	acmeErrUnauthorized = ACMEErrPrefix + "unauthorized"
+)
+
+// acmeText identifies an ACME object in the audit log.
+func acmeText(connector *db.Connector, what, uuid string) string {
+	return fmt.Sprintf("connector %s, %s %s", connector.Label, what, uuid)
+}
+
+// eabAAD binds a sealed MAC key to the key ID it belongs to.
+func eabAAD(uuid string) []byte { return []byte("acme-eab:" + uuid) }
+
+// CreateEABKey makes an external account binding key for a connector and
+// returns it with its MAC key, which cannot be read again.
+func (h *Handle) CreateEABKey(ctx context.Context, c *db.Connector, name string, kr *vault.Keyring) (*db.ACMEEABKey, []byte, error) {
+	if name == "" {
+		return nil, nil, errors.New("the name must not be empty")
+	}
+	u, err := db.NewUUID()
+	if err != nil {
+		return nil, nil, err
+	}
+	secret := make([]byte, 32)
+	rand.Read(secret)
+	k := &db.ACMEEABKey{UUID: u, ConnectorID: c.ID, Name: name}
+	if k.Secret, err = kr.Seal(secret, eabAAD(u)); err != nil {
+		return nil, nil, err
+	}
+	err = h.DB.Write(ctx, func(tx *db.Tx) error {
+		if err := tx.ACME().InsertEABKey(ctx, k); err != nil {
+			return err
+		}
+		return tx.Audit(ctx, "acme.eab_create", 0, acmeText(c, "key", u)+" ("+name+")")
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	return k, secret, nil
+}
+
+// OpenEABKey returns the MAC key of an unused external account binding key.
+func OpenEABKey(k *db.ACMEEABKey, kr *vault.Keyring) ([]byte, error) {
+	if k.Secret == nil {
+		return nil, ErrEABUsed
+	}
+	return kr.Open(k.Secret, eabAAD(k.UUID))
+}
+
+// DeleteEABKey removes an external account binding key.
+func (h *Handle) DeleteEABKey(ctx context.Context, c *db.Connector, k *db.ACMEEABKey) error {
+	return h.acmeChange(ctx, "acme.eab_delete", acmeText(c, "key", k.UUID)+" ("+k.Name+")", func(tx *db.Tx) (bool, error) {
+		return tx.ACME().DeleteEABKey(ctx, k.ID)
+	})
+}
+
+// resealEAB seals the unused binding keys with a new data key.
+func resealEAB(ctx context.Context, tx *db.Tx, old, nk *vault.Keyring) error {
+	keys, err := tx.ACME().SealedEABKeys(ctx)
+	if err != nil {
+		return err
+	}
+	for _, k := range keys {
+		secret, err := OpenEABKey(k, old)
+		if err != nil {
+			return fmt.Errorf("ACME binding key %s: %w", k.UUID, err)
+		}
+		blob, err := nk.Seal(secret, eabAAD(k.UUID))
+		clear(secret)
+		if err != nil {
+			return err
+		}
+		if err := tx.ACME().SetEABSecret(ctx, k.ID, blob); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// acmeChange runs a guarded change with its audit entry in one
+// transaction; ErrACMEState when the change did not apply.
+func (h *Handle) acmeChange(ctx context.Context, action, detail string, fn func(tx *db.Tx) (bool, error)) error {
+	return h.DB.Write(ctx, func(tx *db.Tx) error {
+		ok, err := fn(tx)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return ErrACMEState
+		}
+		if action == "" {
+			return nil
+		}
+		return tx.Audit(ctx, action, 0, detail)
+	})
+}
+
+// CreateACMEAccount registers an account; with EABKeyID set it uses up
+// that key (ErrEABUsed when that happened before). When the connector has
+// an account with the same key, that one is returned and nothing changes,
+// except that an account without an external account binding gets the new
+// one.
+func (h *Handle) CreateACMEAccount(ctx context.Context, c *db.Connector, a *db.ACMEAccount) (account *db.ACMEAccount, created bool, err error) {
+	err = h.DB.Write(ctx, func(tx *db.Tx) error {
+		t := tx.ACME()
+		old, err := t.AccountByKey(ctx, c.ID, a.Thumbprint)
+		if err != nil {
+			return err
+		}
+		if old != nil && (a.EABKeyID == 0 || old.Binding != "" || old.Status != db.ACMEValid) {
+			account = old
+			return nil
+		}
+		if a.EABKeyID != 0 {
+			ok, err := t.UseEABKey(ctx, a.EABKeyID, time.Now())
+			if err != nil {
+				return err
+			}
+			if !ok {
+				return ErrEABUsed
+			}
+		}
+		if old != nil {
+			if _, err := t.BindAccount(ctx, old.ID, a.EABKeyID, a.Binding); err != nil {
+				return err
+			}
+			if account, err = t.Account(ctx, c.ID, old.UUID); err != nil {
+				return err
+			}
+			return tx.Audit(ctx, "acme.account_bind", 0, acmeText(c, "account", old.UUID))
+		}
+		a.ConnectorID = c.ID
+		if err := t.InsertAccount(ctx, a); err != nil {
+			return err
+		}
+		account, created = a, true
+		return tx.Audit(ctx, "acme.account_create", 0, acmeText(c, "account", a.UUID))
+	})
+	if err != nil {
+		return nil, false, err
+	}
+	return account, created, nil
+}
+
+// SetACMEContacts replaces an account's contacts.
+func (h *Handle) SetACMEContacts(ctx context.Context, a *db.ACMEAccount, contacts []string) error {
+	return h.acmeChange(ctx, "", "", func(tx *db.Tx) (bool, error) {
+		return tx.ACME().SetAccountContacts(ctx, a.ID, contacts)
+	})
+}
+
+// AcceptACMETerms records that an account agreed to the terms of service.
+func (h *Handle) AcceptACMETerms(ctx context.Context, a *db.ACMEAccount) error {
+	return h.acmeChange(ctx, "", "", func(tx *db.Tx) (bool, error) { return tx.ACME().SetAccountTerms(ctx, a.ID) })
+}
+
+// ChangeACMEKey gives an account a new key; db.ErrACMEKeyInUse when
+// another account of the connector has it.
+func (h *Handle) ChangeACMEKey(ctx context.Context, c *db.Connector, a *db.ACMEAccount, jwk, thumbprint string) error {
+	return h.acmeChange(ctx, "acme.account_key", acmeText(c, "account", a.UUID), func(tx *db.Tx) (bool, error) {
+		return tx.ACME().SetAccountKey(ctx, a.ID, a.Thumbprint, jwk, thumbprint)
+	})
+}
+
+// DeactivateACMEAccount ends an account at the client's request, for good.
+func (h *Handle) DeactivateACMEAccount(ctx context.Context, c *db.Connector, a *db.ACMEAccount) error {
+	return h.acmeChange(ctx, "acme.account_deactivate", acmeText(c, "account", a.UUID), func(tx *db.Tx) (bool, error) {
+		ok, err := tx.ACME().SetAccountStatus(ctx, a.ID, db.ACMEValid, db.ACMEDeactivated)
+		if !ok || err != nil {
+			return ok, err
+		}
+		_, err = tx.ACME().CloseAccountOrders(ctx, a.ID, &db.ACMEProblem{Type: acmeErrUnauthorized, Status: 403,
+			Detail: "the account was deactivated"}, time.Now())
+		return true, err
+	})
+}
+
+// DisableACMEAccount locks an account out until EnableACMEAccount; its
+// open orders end.
+func (h *Handle) DisableACMEAccount(ctx context.Context, c *db.Connector, a *db.ACMEAccount) error {
+	return h.acmeChange(ctx, "acme.account_disable", acmeText(c, "account", a.UUID), func(tx *db.Tx) (bool, error) {
+		ok, err := tx.ACME().SetAccountStatus(ctx, a.ID, db.ACMEValid, db.ACMEDisabled)
+		if !ok || err != nil {
+			return ok, err
+		}
+		_, err = tx.ACME().CloseAccountOrders(ctx, a.ID, &db.ACMEProblem{Type: acmeErrUnauthorized, Status: 403,
+			Detail: "the account was disabled"}, time.Now())
+		return true, err
+	})
+}
+
+// EnableACMEAccount lets a disabled account work again.
+func (h *Handle) EnableACMEAccount(ctx context.Context, c *db.Connector, a *db.ACMEAccount) error {
+	return h.acmeChange(ctx, "acme.account_enable", acmeText(c, "account", a.UUID), func(tx *db.Tx) (bool, error) {
+		return tx.ACME().SetAccountStatus(ctx, a.ID, db.ACMEDisabled, db.ACMEValid)
+	})
+}
+
+// DeleteACMEAccount removes an account with its orders. Its certificates
+// stay; with revoke, those still valid are revoked in the same
+// transaction. It returns how many were revoked.
+func (h *Handle) DeleteACMEAccount(ctx context.Context, c *db.Connector, a *db.ACMEAccount, revoke bool) (revoked int, err error) {
+	snap, err := h.Snapshot(ctx)
+	if err != nil {
+		return 0, err
+	}
+	err = h.acmeChange(ctx, "acme.account_delete", acmeText(c, "account", a.UUID), func(tx *db.Tx) (bool, error) {
+		if revoke {
+			ids, err := tx.ACME().ValidCerts(ctx, a.ID, time.Now())
+			if err != nil {
+				return false, err
+			}
+			for _, id := range ids {
+				crt, ca, err := h.issuerOf(snap, id)
+				if err != nil {
+					return false, fmt.Errorf("certificate %d: %w", id, err)
+				}
+				if revocationOf(snap, crt) != nil {
+					continue
+				}
+				if err := tx.Revoke(ctx, ca.ID, db.RevocationRow{Serial: crt.Serial, Date: time.Now()}); err != nil {
+					return false, err
+				}
+				if err := tx.Audit(ctx, "cert.revoke", id, fmt.Sprintf("serial %s, reason 0, with %s", crt.Serial,
+					acmeText(c, "account", a.UUID))); err != nil {
+					return false, err
+				}
+				revoked++
+			}
+		}
+		return tx.ACME().DeleteAccount(ctx, a.ID)
+	})
+	if err != nil {
+		return 0, err
+	}
+	if revoked > 0 {
+		h.changed(ctx)
+	}
+	return revoked, nil
+}
+
+// CreateACMEOrder stores a new order of an account that may have at most
+// maxOpen open ones (0: any number).
+func (h *Handle) CreateACMEOrder(ctx context.Context, o *db.ACMEOrder, maxOpen int) error {
+	return h.DB.Write(ctx, func(tx *db.Tx) error {
+		if maxOpen > 0 {
+			n, err := tx.ACME().OpenOrders(ctx, o.AccountID)
+			if err != nil {
+				return err
+			}
+			if n >= maxOpen {
+				return ErrACMEOrders
+			}
+		}
+		return tx.ACME().InsertOrder(ctx, o)
+	})
+}
+
+// StartACMEChallenge queues a challenge for its check. It reports false
+// when there is nothing to check (any more).
+func (h *Handle) StartACMEChallenge(ctx context.Context, id int64) (started bool, err error) {
+	err = h.DB.Write(ctx, func(tx *db.Tx) error {
+		started, err = tx.ACME().StartChallenge(ctx, id, time.Now())
+		return err
+	})
+	return started, err
+}
+
+// RecordACMETry stores the outcome of a check of the challenge ch, which
+// proves the authorization z of the order o: a valid challenge makes its
+// authorization valid, and the order ready once all are; an invalid one
+// makes the authorization and the order invalid. An outcome that comes too
+// late (the order was closed or accepted meanwhile) is dropped.
+func (h *Handle) RecordACMETry(ctx context.Context, o *db.ACMEOrder, z *db.ACMEAuthorization, ch *db.ACMEChallenge) error {
+	return h.DB.Write(ctx, func(tx *db.Tx) error {
+		t, now := tx.ACME(), time.Now()
+		ok, err := t.RecordTry(ctx, ch)
+		if err != nil || !ok {
+			return err
+		}
+		switch ch.Status {
+		case db.ACMEValid:
+			if ok, err = t.SetAuthorization(ctx, z.ID, db.ACMEValid, ch.Type, now); err != nil || !ok {
+				return err
+			}
+			_, err = t.ReadyOrder(ctx, o.ID)
+		case db.ACMEInvalid:
+			if ok, err = t.SetAuthorization(ctx, z.ID, db.ACMEInvalid, "", now); err != nil || !ok {
+				return err
+			}
+			_, err = t.CloseOrder(ctx, o.ID, ch.Error, now)
+		}
+		return err
+	})
+}
+
+// DeactivateACMEAuthorization ends an authorization at the client's
+// request; an order that still needs it ends too.
+func (h *Handle) DeactivateACMEAuthorization(ctx context.Context, o *db.ACMEOrder, z *db.ACMEAuthorization) error {
+	return h.acmeChange(ctx, "", "", func(tx *db.Tx) (bool, error) {
+		ok, err := tx.ACME().DeactivateAuthorization(ctx, z.ID)
+		if !ok || err != nil {
+			return ok, err
+		}
+		_, err = tx.ACME().CloseOrder(ctx, o.ID, &db.ACMEProblem{Type: acmeErrUnauthorized, Status: 403,
+			Detail: "the authorization for " + z.Name.Value + " was deactivated"}, time.Now())
+		return true, err
+	})
+}
+
+// AcceptACMEOrder makes a pending order ready without its challenges: its
+// open authorizations are marked as accepted by hand.
+func (h *Handle) AcceptACMEOrder(ctx context.Context, c *db.Connector, o *db.ACMEOrder) error {
+	return h.acmeChange(ctx, "acme.order_accept", acmeText(c, "order", o.UUID)+": "+ACMENames(o.Names), func(tx *db.Tx) (bool, error) {
+		cur, err := tx.ACME().OrderByID(ctx, o.ID)
+		if err != nil || cur == nil || cur.Status != db.ACMEPending || !cur.Expires.After(time.Now()) {
+			return false, err
+		}
+		if err := tx.ACME().AcceptAuthorizations(ctx, o.ID, time.Now()); err != nil {
+			return false, err
+		}
+		return tx.ACME().ReadyOrder(ctx, o.ID)
+	})
+}
+
+// RejectACMEOrder makes an open order invalid.
+func (h *Handle) RejectACMEOrder(ctx context.Context, c *db.Connector, o *db.ACMEOrder) error {
+	return h.acmeChange(ctx, "acme.order_reject", acmeText(c, "order", o.UUID)+": "+ACMENames(o.Names), func(tx *db.Tx) (bool, error) {
+		return tx.ACME().CloseOrder(ctx, o.ID, &db.ACMEProblem{Type: acmeErrUnauthorized, Status: 403,
+			Detail: "the order was rejected by the administrator"}, time.Now())
+	})
+}
+
+// DeleteACMEOrder removes an order; its certificate stays.
+func (h *Handle) DeleteACMEOrder(ctx context.Context, c *db.Connector, o *db.ACMEOrder) error {
+	return h.acmeChange(ctx, "acme.order_delete", acmeText(c, "order", o.UUID)+": "+ACMENames(o.Names), func(tx *db.Tx) (bool, error) {
+		return tx.ACME().DeleteOrder(ctx, o.ID)
+	})
+}
+
+// ACMENames lists the names of an order in one line.
+func ACMENames(names []db.ACMEName) string {
+	var s []byte
+	for i, n := range names {
+		if i > 0 {
+			s = append(s, ", "...)
+		}
+		s = append(s, n.Value...)
+	}
+	return string(s)
+}
+
+// FinishACMEOrder is the CSRIssue hook that makes the ready order o valid
+// with the certificate just issued. When the order is not ready any more
+// (a parallel request was faster, it expired, the account was disabled)
+// it fails with ErrACMEState and nothing is issued.
+func FinishACMEOrder(o *db.ACMEOrder) func(context.Context, *db.Tx, int64, string) error {
+	return func(ctx context.Context, tx *db.Tx, certID int64, serial string) error {
+		ok, err := tx.ACME().FinishOrder(ctx, o.ID, certID, serial, time.Now())
+		if err == nil && !ok {
+			err = ErrACMEState
+		}
+		return err
+	}
+}
+
+// ExpireACMEOrders ends the open orders whose time is up.
+func (h *Handle) ExpireACMEOrders(ctx context.Context) (n int, err error) {
+	err = h.DB.Write(ctx, func(tx *db.Tx) error {
+		n, err = tx.ACME().ExpireOrders(ctx, &db.ACMEProblem{Type: acmeErrUnauthorized, Status: 403,
+			Detail: "the order expired before it was completed"}, time.Now())
+		return err
+	})
+	return n, err
+}
+
+// cleanBatch limits the certificates one cleanup moves to the trash, so
+// that a long backlog does not block the database.
+const cleanBatch = 200
+
+// CleanACME deletes a connector's orders that finished more than orderDays
+// ago and moves the certificates it issued to the trash that expired more
+// than certDays ago; 0 leaves either alone.
+func (h *Handle) CleanACME(ctx context.Context, c *db.Connector, orderDays, certDays int) (orders, certs int, err error) {
+	now := time.Now()
+	err = h.DB.Write(ctx, func(tx *db.Tx) error {
+		if orderDays > 0 {
+			if orders, err = tx.ACME().DeleteOldOrders(ctx, c.ID, now.AddDate(0, 0, -orderDays), now); err != nil {
+				return err
+			}
+		}
+		if certDays <= 0 {
+			return nil
+		}
+		ids, err := tx.ACME().ExpiredCerts(ctx, c.ID, now.AddDate(0, 0, -certDays), cleanBatch)
+		if err != nil {
+			return err
+		}
+		for _, id := range slices.Compact(ids) {
+			if err := tx.Audit(ctx, "item.trash", id, "expired, connector "+c.Label); err != nil {
+				return err
+			}
+			if err := tx.Trash(ctx, id); err != nil {
+				return err
+			}
+			certs++
+		}
+		return nil
+	})
+	if err != nil {
+		return 0, 0, err
+	}
+	if certs > 0 {
+		h.changed(ctx)
+	}
+	return orders, certs, nil
+}

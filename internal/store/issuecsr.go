@@ -27,6 +27,10 @@ type CSRIssue struct {
 	ConnectorID   int64  // recorded as the issuing connector, 0 = none
 	Action        string // audit action, "" = cert.issue
 	Detail        string // audit detail
+	// Stored, when set, runs in the transaction that stores the certificate
+	// (its item ID and serial number); an error from it is returned and
+	// leaves nothing behind.
+	Stored func(ctx context.Context, tx *db.Tx, certID int64, serial string) error
 }
 
 // IssueCSR signs the CSR's public key with the CA's key under the
@@ -100,6 +104,11 @@ func (h *Handle) IssueCSR(ctx context.Context, p CSRIssue, kr *vault.Keyring) (i
 				return err
 			}
 			if err := tx.TouchConnector(ctx, p.ConnectorID, time.Now()); err != nil {
+				return err
+			}
+		}
+		if p.Stored != nil {
+			if err := p.Stored(ctx, tx, id, pki.SerialHex(cr.Serial)); err != nil {
 				return err
 			}
 		}

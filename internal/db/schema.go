@@ -26,6 +26,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 )
 
@@ -41,8 +42,9 @@ const ApplicationID = 0x6f6b6331
 // the server_passkey unlock method (a server passkey that opens the
 // database at the server login); schema 4 the background unlock method (a
 // random secret in the configuration file that OpenKCA opens the database
-// with on its own).
-const Schema = 4
+// with on its own); schema 5 ACME connectors with their accounts, EAB keys,
+// orders, authorizations and challenges.
+const Schema = 5
 
 var ddl = []string{
 	`CREATE TABLE settings (
@@ -179,7 +181,7 @@ func Create(ctx context.Context, db *sql.DB, settings map[string]string, methods
 		return err
 	}
 	defer sqlTx.Rollback()
-	for _, stmt := range ddl {
+	for _, stmt := range slices.Concat(ddl, acmeDDL) {
 		if _, err := sqlTx.ExecContext(ctx, stmt); err != nil {
 			return fmt.Errorf("db: create: %w", err)
 		}
@@ -229,14 +231,14 @@ func (t *Tx) fillRevocationExpiry(ctx context.Context) error {
 }
 
 // connectorsDDL creates the connectors table under name: endpoints such as
-// EST that issue certificates from a CA of the database without anyone
+// EST or ACME that issue certificates from a CA of the database without anyone
 // logged in. config holds the type's settings as JSON; label names the
 // connector's URL path and is unique.
 func connectorsDDL(name string) string {
 	return `CREATE TABLE ` + name + ` (
 		id        INTEGER PRIMARY KEY AUTOINCREMENT,
 		uuid      TEXT NOT NULL UNIQUE CHECK (length(uuid) = 36 AND uuid = lower(uuid)),
-		type      TEXT NOT NULL CHECK (type IN ('est')),
+		type      TEXT NOT NULL CHECK (type IN ('est', 'acme')),
 		name      TEXT NOT NULL,
 		label     TEXT NOT NULL UNIQUE,
 		ca        INTEGER REFERENCES items (id) ON DELETE SET NULL,
@@ -269,7 +271,18 @@ func migrateConnectors(ctx context.Context, t *Tx) error {
 // Dropping the old table deletes its rows, so with foreign keys on, ON
 // DELETE SET NULL clears certs.connector. Turning foreign keys off has no
 // effect inside a transaction, so the links are saved and restored.
+//
+// The ACME tables hang off the connectors with ON DELETE CASCADE: dropping
+// the table would delete every account and order. Once they exist this
+// refuses to run; a later connector type needs another way.
 func rebuildConnectors(ctx context.Context, t *Tx) error {
+	var n int
+	if err := t.QueryRowContext(ctx, "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='acme_accounts'").Scan(&n); err != nil {
+		return err
+	}
+	if n > 0 {
+		return errors.New("db: rebuilding the connectors table would delete the ACME accounts")
+	}
 	const cols = "id, uuid, type, name, label, ca, enabled, config, created, modified, last_used"
 	for _, stmt := range []string{
 		`CREATE TABLE connector_links AS SELECT item, connector FROM certs WHERE connector IS NOT NULL`,
@@ -353,6 +366,101 @@ func rebuildUnlockMethods(ctx context.Context, t *Tx) error {
 	return nil
 }
 
+// acmeDDL creates the tables of the ACME connectors. They belong to a
+// connector and go with it; a certificate outlives its order. They are not
+// part of the Snapshot.
+var acmeDDL = []string{
+	// An external account binding key registers one account. Its MAC key is
+	// sealed like a private key and erased when it is used.
+	`CREATE TABLE acme_eab_keys (
+		id        INTEGER PRIMARY KEY AUTOINCREMENT,
+		uuid      TEXT NOT NULL UNIQUE CHECK (length(uuid) = 36 AND uuid = lower(uuid)),
+		connector INTEGER NOT NULL REFERENCES connectors (id) ON DELETE CASCADE,
+		name      TEXT NOT NULL,
+		secret    BLOB,
+		created   TEXT NOT NULL,
+		used      TEXT,
+		CHECK ((secret IS NULL) = (used IS NOT NULL))
+	)`,
+	`CREATE INDEX acme_eab_keys_connector ON acme_eab_keys (connector)`,
+	`CREATE TABLE acme_accounts (
+		id         INTEGER PRIMARY KEY AUTOINCREMENT,
+		uuid       TEXT NOT NULL UNIQUE CHECK (length(uuid) = 36 AND uuid = lower(uuid)),
+		connector  INTEGER NOT NULL REFERENCES connectors (id) ON DELETE CASCADE,
+		status     TEXT NOT NULL CHECK (status IN ('valid', 'disabled', 'deactivated')),
+		contacts   TEXT NOT NULL DEFAULT '[]',
+		jwk        TEXT NOT NULL,
+		thumbprint TEXT NOT NULL,
+		terms      INTEGER NOT NULL DEFAULT 0,
+		client     TEXT NOT NULL DEFAULT '',
+		eab_key    INTEGER UNIQUE REFERENCES acme_eab_keys (id) ON DELETE SET NULL,
+		binding    TEXT NOT NULL DEFAULT '',
+		created    TEXT NOT NULL,
+		last_used  TEXT,
+		UNIQUE (connector, thumbprint)
+	)`,
+	`CREATE TABLE acme_orders (
+		id        INTEGER PRIMARY KEY AUTOINCREMENT,
+		uuid      TEXT NOT NULL UNIQUE CHECK (length(uuid) = 36 AND uuid = lower(uuid)),
+		connector INTEGER NOT NULL REFERENCES connectors (id) ON DELETE CASCADE,
+		account   INTEGER NOT NULL REFERENCES acme_accounts (id) ON DELETE CASCADE,
+		status    TEXT NOT NULL CHECK (status IN ('pending', 'ready', 'valid', 'invalid')),
+		names     TEXT NOT NULL,
+		created   TEXT NOT NULL,
+		expires   TEXT NOT NULL,
+		finished  TEXT,
+		error     TEXT NOT NULL DEFAULT '',
+		cert      INTEGER REFERENCES items (id) ON DELETE SET NULL,
+		serial    TEXT NOT NULL DEFAULT '',
+		CHECK ((status IN ('valid', 'invalid')) = (finished IS NOT NULL))
+	)`,
+	`CREATE INDEX acme_orders_connector ON acme_orders (connector, status)`,
+	`CREATE INDEX acme_orders_account ON acme_orders (account, status)`,
+	`CREATE INDEX acme_orders_cert ON acme_orders (cert)`,
+	`CREATE TABLE acme_authorizations (
+		id        INTEGER PRIMARY KEY AUTOINCREMENT,
+		uuid      TEXT NOT NULL UNIQUE CHECK (length(uuid) = 36 AND uuid = lower(uuid)),
+		order_id  INTEGER NOT NULL REFERENCES acme_orders (id) ON DELETE CASCADE,
+		type      TEXT NOT NULL CHECK (type IN ('dns', 'ip')),
+		value     TEXT NOT NULL,
+		wildcard  INTEGER NOT NULL DEFAULT 0,
+		status    TEXT NOT NULL CHECK (status IN ('pending', 'valid', 'invalid', 'deactivated', 'expired')),
+		expires   TEXT NOT NULL,
+		validated TEXT,
+		method    TEXT NOT NULL DEFAULT ''
+	)`,
+	`CREATE INDEX acme_authorizations_order ON acme_authorizations (order_id)`,
+	`CREATE TABLE acme_challenges (
+		id            INTEGER PRIMARY KEY AUTOINCREMENT,
+		uuid          TEXT NOT NULL UNIQUE CHECK (length(uuid) = 36 AND uuid = lower(uuid)),
+		authorization INTEGER NOT NULL REFERENCES acme_authorizations (id) ON DELETE CASCADE,
+		type          TEXT NOT NULL,
+		token         TEXT NOT NULL,
+		status        TEXT NOT NULL CHECK (status IN ('pending', 'processing', 'valid', 'invalid')),
+		error         TEXT NOT NULL DEFAULT '',
+		started       TEXT,
+		next_try      TEXT,
+		validated     TEXT,
+		tries         TEXT NOT NULL DEFAULT '[]'
+	)`,
+	`CREATE INDEX acme_challenges_authorization ON acme_challenges (authorization)`,
+	`CREATE INDEX acme_challenges_processing ON acme_challenges (next_try) WHERE status = 'processing'`,
+}
+
+// migrateACME upgrades schema 4 to 5: the ACME connector type and its
+// tables.
+func migrateACME(ctx context.Context, t *Tx) error {
+	if err := rebuildConnectors(ctx, t); err != nil {
+		return err
+	}
+	for _, stmt := range acmeDDL {
+		if _, err := t.ExecContext(ctx, stmt); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // A migration step upgrades a database by one schema version, inside the
 // transaction Migrate runs it in.
 type step func(ctx context.Context, t *Tx) error
@@ -360,7 +468,7 @@ type step func(ctx context.Context, t *Tx) error
 // steps upgrade schema MinMigratable+i to MinMigratable+i+1. Append a
 // step for every schema change (and raise Schema to match); a reset before
 // the first release empties the list again.
-var steps = []step{migrateConnectors, migrateServerPasskey, migrateBackground}
+var steps = []step{migrateConnectors, migrateServerPasskey, migrateBackground, migrateACME}
 
 // MinMigratable is the oldest OpenKCA schema Migrate upgrades.
 const MinMigratable = 1

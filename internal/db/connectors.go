@@ -9,8 +9,11 @@ import (
 	"time"
 )
 
-// ConnectorEST is the type of an EST (RFC 7030) connector.
-const ConnectorEST = "est"
+// Connector types.
+const (
+	ConnectorEST  = "est"  // EST (RFC 7030)
+	ConnectorACME = "acme" // ACME (RFC 8555)
+)
 
 // ErrLabelTaken is returned when another connector of the database uses the
 // label already.
@@ -21,7 +24,7 @@ var ErrLabelTaken = errors.New("db: the connector label is taken")
 type Connector struct {
 	ID       int64
 	UUID     string
-	Type     string // ConnectorEST
+	Type     string // ConnectorEST or ConnectorACME
 	Name     string
 	Label    string // URL path segment, unique
 	CAID     int64  // issuing CA certificate, 0 = missing or in the trash

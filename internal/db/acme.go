@@ -1,0 +1,799 @@
+package db
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"strings"
+	"time"
+)
+
+// States of ACME objects (RFC 8555, 7.1.6). A disabled account is shown to
+// clients as revoked.
+const (
+	ACMEPending     = "pending"
+	ACMEProcessing  = "processing"
+	ACMEReady       = "ready"
+	ACMEValid       = "valid"
+	ACMEInvalid     = "invalid"
+	ACMEDisabled    = "disabled"
+	ACMEDeactivated = "deactivated"
+	ACMEExpired     = "expired"
+)
+
+// ACMEManual is the method of an authorization accepted by hand.
+const ACMEManual = "manual"
+
+// ErrACMEKeyInUse is returned when another account of the connector has the
+// key already.
+var ErrACMEKeyInUse = errors.New("db: another ACME account uses this key")
+
+// ACMEName is a name an order is for: type "dns" (a host name, for a
+// wildcard with "*.") or "ip".
+type ACMEName struct {
+	Type  string `json:"type"`
+	Value string `json:"value"`
+}
+
+// ACMEProblem is why an order or a challenge failed (RFC 7807).
+type ACMEProblem struct {
+	Type   string `json:"type"`
+	Detail string `json:"detail"`
+	Status int    `json:"status,omitempty"`
+}
+
+// ACMEEABKey is an external account binding key. Its UUID is the key ID the
+// client sends.
+type ACMEEABKey struct {
+	ID          int64
+	UUID        string
+	ConnectorID int64
+	Name        string
+	Secret      []byte // sealed MAC key, nil once used
+	Created     time.Time
+	Used        time.Time // zero = not yet
+	AccountUUID string    // the account it registered, "" = none or deleted
+}
+
+// ACMEAccount is an account of an ACME connector.
+type ACMEAccount struct {
+	ID          int64
+	UUID        string
+	ConnectorID int64
+	Status      string // ACMEValid, ACMEDisabled, ACMEDeactivated
+	Contacts    []string
+	JWK         string // the public key
+	Thumbprint  string // RFC 7638, base64url; unique per connector
+	Terms       bool   // agreed to the terms of service
+	Client      string // the address that registered it
+	EABKeyID    int64  // 0 = none or deleted
+	EABName     string
+	Binding     string // the client's external account binding (JWS), "" = none
+	Created     time.Time
+	LastUsed    time.Time
+	Orders      int
+}
+
+// ACMEOrder is an order with its account and certificate.
+type ACMEOrder struct {
+	ID          int64
+	UUID        string
+	ConnectorID int64
+	AccountID   int64
+	AccountUUID string
+	Contacts    []string // the account's
+	Status      string   // ACMEPending, ACMEReady, ACMEValid, ACMEInvalid
+	Names       []ACMEName
+	Created     time.Time
+	Expires     time.Time
+	Finished    time.Time
+	Error       *ACMEProblem
+	CertID      int64 // 0 = none or purged
+	CertName    string
+	CertTrashed bool
+	CertExpires time.Time
+	Serial      string // the certificate's, kept when it is purged
+
+	Authorizations []*ACMEAuthorization // nil in lists
+}
+
+// ACMEAuthorization is one name of an order to be proven.
+type ACMEAuthorization struct {
+	ID         int64
+	UUID       string
+	OrderID    int64
+	Name       ACMEName // without the "*." of a wildcard
+	Wildcard   bool
+	Status     string // ACMEPending, ACMEValid, ACMEInvalid, ACMEDeactivated, ACMEExpired
+	Expires    time.Time
+	Validated  time.Time
+	Method     string // the challenge type that proved it, or ACMEManual
+	Challenges []*ACMEChallenge
+}
+
+// ACMEChallenge is one way to prove an authorization.
+type ACMEChallenge struct {
+	ID        int64
+	UUID      string
+	AuthzID   int64
+	Type      string // "http-01", ...
+	Token     string
+	Status    string // ACMEPending, ACMEProcessing, ACMEValid, ACMEInvalid
+	Error     *ACMEProblem
+	Started   time.Time // the client asked for the check
+	NextTry   time.Time
+	Validated time.Time
+	Tries     []ACMETry
+}
+
+// ACMETry is one attempt to check a challenge.
+type ACMETry struct {
+	At     time.Time `json:"at"`
+	Steps  []string  `json:"steps,omitempty"` // servers asked, addresses found, URLs fetched
+	Result string    `json:"result"`          // "ok" or what went wrong
+}
+
+type acmeQuerier interface {
+	querier
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+}
+
+// ACME reads and writes the tables of the ACME connectors. They are not
+// part of the Snapshot, so that the clients' traffic does not reload it.
+// Changes belong in a DB.Write transaction.
+type ACME struct{ q acmeQuerier }
+
+// ACME reads the ACME tables outside a transaction.
+func (d *DB) ACME() ACME { return ACME{d.SQL} }
+
+// ACME reads and writes the ACME tables in the transaction.
+func (t *Tx) ACME() ACME { return ACME{t.Tx} }
+
+func toJSON(v any) string {
+	b, _ := json.Marshal(v)
+	return string(b)
+}
+
+func problemJSON(p *ACMEProblem) string {
+	if p == nil {
+		return ""
+	}
+	return toJSON(p)
+}
+
+func parseProblem(s string) *ACMEProblem {
+	if s == "" {
+		return nil
+	}
+	p := &ACMEProblem{}
+	if json.Unmarshal([]byte(s), p) != nil {
+		return nil
+	}
+	return p
+}
+
+// changed runs a guarded update and reports whether it applied.
+func (a ACME) changed(ctx context.Context, query string, args ...any) (bool, error) {
+	res, err := a.q.ExecContext(ctx, query, args...)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
+}
+
+func (a ACME) insert(ctx context.Context, query string, args ...any) (int64, error) {
+	res, err := a.q.ExecContext(ctx, query, args...)
+	if err != nil {
+		return 0, err
+	}
+	return res.LastInsertId()
+}
+
+// --- External account binding keys ---
+
+func (a ACME) eabKeys(ctx context.Context, where string, args ...any) ([]*ACMEEABKey, error) {
+	rows, err := a.q.QueryContext(ctx, `SELECT k.id, k.uuid, k.connector, k.name, k.secret, k.created, k.used, a.uuid
+		FROM acme_eab_keys k LEFT JOIN acme_accounts a ON a.eab_key = k.id WHERE `+where+` ORDER BY k.id DESC`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []*ACMEEABKey
+	for rows.Next() {
+		k := &ACMEEABKey{}
+		var created, used, account sql.NullString
+		if err := rows.Scan(&k.ID, &k.UUID, &k.ConnectorID, &k.Name, &k.Secret, &created, &used, &account); err != nil {
+			return nil, err
+		}
+		k.Created, k.Used, k.AccountUUID = parseTime(created), parseTime(used), account.String
+		out = append(out, k)
+	}
+	return out, rows.Err()
+}
+
+// first returns the only element, nil without one.
+func first[T any](l []*T, err error) (*T, error) {
+	if err != nil || len(l) == 0 {
+		return nil, err
+	}
+	return l[0], nil
+}
+
+// EABKeys lists a connector's keys, newest first.
+func (a ACME) EABKeys(ctx context.Context, connectorID int64) ([]*ACMEEABKey, error) {
+	return a.eabKeys(ctx, "k.connector=?", connectorID)
+}
+
+// SealedEABKeys lists the keys of every connector that still hold a secret.
+func (a ACME) SealedEABKeys(ctx context.Context) ([]*ACMEEABKey, error) {
+	return a.eabKeys(ctx, "k.secret IS NOT NULL")
+}
+
+// EABKey returns a connector's key by its key ID, nil without one.
+func (a ACME) EABKey(ctx context.Context, connectorID int64, uuid string) (*ACMEEABKey, error) {
+	return first(a.eabKeys(ctx, "k.connector=? AND k.uuid=?", connectorID, uuid))
+}
+
+// InsertEABKey stores a key; its UUID is set by the caller, who sealed the
+// secret for it.
+func (a ACME) InsertEABKey(ctx context.Context, k *ACMEEABKey) (err error) {
+	k.Created = time.Now()
+	k.ID, err = a.insert(ctx, `INSERT INTO acme_eab_keys (uuid, connector, name, secret, created) VALUES (?, ?, ?, ?, ?)`,
+		k.UUID, k.ConnectorID, k.Name, k.Secret, fmtTime(k.Created))
+	return err
+}
+
+// UseEABKey uses up a key and erases its secret; false when it was used
+// already.
+func (a ACME) UseEABKey(ctx context.Context, id int64, at time.Time) (bool, error) {
+	return a.changed(ctx, "UPDATE acme_eab_keys SET used=?, secret=NULL WHERE id=? AND used IS NULL", fmtTime(at), id)
+}
+
+// SetEABSecret replaces the sealed secret of an unused key.
+func (a ACME) SetEABSecret(ctx context.Context, id int64, secret []byte) error {
+	_, err := a.q.ExecContext(ctx, "UPDATE acme_eab_keys SET secret=? WHERE id=? AND used IS NULL", secret, id)
+	return err
+}
+
+// DeleteEABKey removes a key; an account it registered stays.
+func (a ACME) DeleteEABKey(ctx context.Context, id int64) (bool, error) {
+	return a.changed(ctx, "DELETE FROM acme_eab_keys WHERE id=?", id)
+}
+
+// --- Accounts ---
+
+func (a ACME) accounts(ctx context.Context, where string, args ...any) ([]*ACMEAccount, error) {
+	rows, err := a.q.QueryContext(ctx, `SELECT a.id, a.uuid, a.connector, a.status, a.contacts, a.jwk, a.thumbprint, a.terms,
+		a.client, a.eab_key, k.name, a.binding, a.created, a.last_used, (SELECT COUNT(*) FROM acme_orders o WHERE o.account = a.id)
+		FROM acme_accounts a LEFT JOIN acme_eab_keys k ON k.id = a.eab_key WHERE `+where+` ORDER BY a.id DESC`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []*ACMEAccount
+	for rows.Next() {
+		c := &ACMEAccount{}
+		var contacts string
+		var key sql.NullInt64
+		var name, created, used sql.NullString
+		if err := rows.Scan(&c.ID, &c.UUID, &c.ConnectorID, &c.Status, &contacts, &c.JWK, &c.Thumbprint, &c.Terms,
+			&c.Client, &key, &name, &c.Binding, &created, &used, &c.Orders); err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal([]byte(contacts), &c.Contacts); err != nil {
+			return nil, err
+		}
+		c.EABKeyID, c.EABName = key.Int64, name.String
+		c.Created, c.LastUsed = parseTime(created), parseTime(used)
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+// Accounts lists a connector's accounts, newest first.
+func (a ACME) Accounts(ctx context.Context, connectorID int64) ([]*ACMEAccount, error) {
+	return a.accounts(ctx, "a.connector=?", connectorID)
+}
+
+// Account returns a connector's account by its UUID, nil without one.
+func (a ACME) Account(ctx context.Context, connectorID int64, uuid string) (*ACMEAccount, error) {
+	return first(a.accounts(ctx, "a.connector=? AND a.uuid=?", connectorID, uuid))
+}
+
+// AccountByKey returns a connector's account by its key's thumbprint, nil
+// without one.
+func (a ACME) AccountByKey(ctx context.Context, connectorID int64, thumbprint string) (*ACMEAccount, error) {
+	return first(a.accounts(ctx, "a.connector=? AND a.thumbprint=?", connectorID, thumbprint))
+}
+
+func acmeKeyErr(err error) error {
+	if err != nil && strings.Contains(err.Error(), "acme_accounts.thumbprint") {
+		return ErrACMEKeyInUse
+	}
+	return err
+}
+
+func contactsJSON(l []string) string {
+	if l == nil {
+		l = []string{}
+	}
+	return toJSON(l)
+}
+
+// InsertAccount stores a new valid account and sets its ID, UUID and dates.
+func (a ACME) InsertAccount(ctx context.Context, c *ACMEAccount) error {
+	u, err := NewUUID()
+	if err != nil {
+		return err
+	}
+	now := time.Now()
+	c.UUID, c.Status, c.Created, c.LastUsed = u, ACMEValid, now, now
+	c.ID, err = a.insert(ctx, `INSERT INTO acme_accounts (uuid, connector, status, contacts, jwk, thumbprint, terms, client,
+		eab_key, binding, created, last_used) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, u, c.ConnectorID, c.Status,
+		contactsJSON(c.Contacts), c.JWK, c.Thumbprint, c.Terms, c.Client, nullID(c.EABKeyID), c.Binding, fmtTime(now), fmtTime(now))
+	return acmeKeyErr(err)
+}
+
+// SetAccountStatus changes an account's status from one to another; false
+// when it was not in the first.
+func (a ACME) SetAccountStatus(ctx context.Context, id int64, from, to string) (bool, error) {
+	return a.changed(ctx, "UPDATE acme_accounts SET status=? WHERE id=? AND status=?", to, id, from)
+}
+
+// SetAccountContacts replaces a valid account's contacts.
+func (a ACME) SetAccountContacts(ctx context.Context, id int64, contacts []string) (bool, error) {
+	return a.changed(ctx, "UPDATE acme_accounts SET contacts=? WHERE id=? AND status='valid'", contactsJSON(contacts), id)
+}
+
+// SetAccountTerms records that a valid account agreed to the terms.
+func (a ACME) SetAccountTerms(ctx context.Context, id int64) (bool, error) {
+	return a.changed(ctx, "UPDATE acme_accounts SET terms=1 WHERE id=? AND status='valid'", id)
+}
+
+// SetAccountKey replaces a valid account's key old; ErrACMEKeyInUse when
+// another account has the new one.
+func (a ACME) SetAccountKey(ctx context.Context, id int64, old, jwk, thumbprint string) (bool, error) {
+	ok, err := a.changed(ctx, "UPDATE acme_accounts SET jwk=?, thumbprint=? WHERE id=? AND status='valid' AND thumbprint=?",
+		jwk, thumbprint, id, old)
+	return ok, acmeKeyErr(err)
+}
+
+// BindAccount records the external account binding of an account without
+// one.
+func (a ACME) BindAccount(ctx context.Context, id, eabKeyID int64, binding string) (bool, error) {
+	return a.changed(ctx, "UPDATE acme_accounts SET eab_key=?, binding=? WHERE id=? AND binding=''", nullID(eabKeyID), binding, id)
+}
+
+// TouchAccount records that an account was used.
+func (a ACME) TouchAccount(ctx context.Context, id int64, at time.Time) error {
+	_, err := a.q.ExecContext(ctx, "UPDATE acme_accounts SET last_used=? WHERE id=?", fmtTime(at), id)
+	return err
+}
+
+// DeleteAccount removes an account with its orders; their certificates stay.
+func (a ACME) DeleteAccount(ctx context.Context, id int64) (bool, error) {
+	return a.changed(ctx, "DELETE FROM acme_accounts WHERE id=?", id)
+}
+
+// Counts returns how many accounts and orders a connector has.
+func (a ACME) Counts(ctx context.Context, connectorID int64) (accounts, orders int, err error) {
+	err = a.q.QueryRowContext(ctx, `SELECT (SELECT COUNT(*) FROM acme_accounts WHERE connector=?1),
+		(SELECT COUNT(*) FROM acme_orders WHERE connector=?1)`, connectorID).Scan(&accounts, &orders)
+	return accounts, orders, err
+}
+
+// --- Orders ---
+
+func (a ACME) orders(ctx context.Context, where, tail string, args ...any) ([]*ACMEOrder, error) {
+	rows, err := a.q.QueryContext(ctx, `SELECT o.id, o.uuid, o.connector, o.account, a.uuid, a.contacts, o.status, o.names, o.created,
+		o.expires, o.finished, o.error, i.id, i.name, i.trashed, c.not_after, o.serial
+		FROM acme_orders o JOIN acme_accounts a ON a.id = o.account
+		LEFT JOIN items i ON i.id = o.cert LEFT JOIN certs c ON c.item = o.cert WHERE `+where+` ORDER BY o.id DESC`+tail, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []*ACMEOrder
+	for rows.Next() {
+		o := &ACMEOrder{}
+		var contacts, names, problem string
+		var cert sql.NullInt64
+		var created, expires, finished, certName, trashed, certExpires sql.NullString
+		if err := rows.Scan(&o.ID, &o.UUID, &o.ConnectorID, &o.AccountID, &o.AccountUUID, &contacts, &o.Status, &names, &created,
+			&expires, &finished, &problem, &cert, &certName, &trashed, &certExpires, &o.Serial); err != nil {
+			return nil, err
+		}
+		if err := errors.Join(json.Unmarshal([]byte(contacts), &o.Contacts), json.Unmarshal([]byte(names), &o.Names)); err != nil {
+			return nil, err
+		}
+		o.Created, o.Expires, o.Finished = parseTime(created), parseTime(expires), parseTime(finished)
+		o.Error = parseProblem(problem)
+		o.CertID, o.CertName, o.CertTrashed, o.CertExpires = cert.Int64, certName.String, trashed.Valid, parseTime(certExpires)
+		out = append(out, o)
+	}
+	return out, rows.Err()
+}
+
+// ACMEOrderFilter selects orders of a connector.
+type ACMEOrderFilter struct {
+	ConnectorID int64
+	AccountID   int64  // 0 = every account
+	Status      string // "" = every status
+	Before      int64  // only orders with a smaller ID, 0 = from the newest
+	Limit       int
+}
+
+// Orders lists orders without their authorizations, newest first.
+func (a ACME) Orders(ctx context.Context, f ACMEOrderFilter) ([]*ACMEOrder, error) {
+	where, args := "o.connector=?", []any{f.ConnectorID}
+	if f.AccountID != 0 {
+		where, args = where+" AND o.account=?", append(args, f.AccountID)
+	}
+	if f.Status != "" {
+		where, args = where+" AND o.status=?", append(args, f.Status)
+	}
+	if f.Before != 0 {
+		where, args = where+" AND o.id<?", append(args, f.Before)
+	}
+	return a.orders(ctx, where, " LIMIT ?", append(args, f.Limit)...)
+}
+
+func (a ACME) order(ctx context.Context, where string, args ...any) (*ACMEOrder, error) {
+	o, err := first(a.orders(ctx, where, " LIMIT 1", args...))
+	if err != nil || o == nil {
+		return nil, err
+	}
+	return o, a.loadAuthorizations(ctx, o)
+}
+
+// Order returns a connector's order with its authorizations and their
+// challenges, nil without one.
+func (a ACME) Order(ctx context.Context, connectorID int64, uuid string) (*ACMEOrder, error) {
+	return a.order(ctx, "o.connector=? AND o.uuid=?", connectorID, uuid)
+}
+
+// OrderByID is Order by row ID.
+func (a ACME) OrderByID(ctx context.Context, id int64) (*ACMEOrder, error) {
+	return a.order(ctx, "o.id=?", id)
+}
+
+// OrderByAuthorization returns the order an authorization belongs to.
+func (a ACME) OrderByAuthorization(ctx context.Context, connectorID int64, uuid string) (*ACMEOrder, error) {
+	return a.order(ctx, "o.connector=? AND o.id=(SELECT order_id FROM acme_authorizations WHERE uuid=?)", connectorID, uuid)
+}
+
+// OrderByChallenge returns the order a challenge belongs to.
+func (a ACME) OrderByChallenge(ctx context.Context, connectorID int64, uuid string) (*ACMEOrder, error) {
+	return a.order(ctx, `o.connector=? AND o.id=(SELECT z.order_id FROM acme_challenges c
+		JOIN acme_authorizations z ON z.id = c.authorization WHERE c.uuid=?)`, connectorID, uuid)
+}
+
+// OrderByCert returns the order a certificate was issued for, nil without
+// one.
+func (a ACME) OrderByCert(ctx context.Context, connectorID, certID int64) (*ACMEOrder, error) {
+	return a.order(ctx, "o.connector=? AND o.cert=?", connectorID, certID)
+}
+
+func (a ACME) loadAuthorizations(ctx context.Context, o *ACMEOrder) error {
+	rows, err := a.q.QueryContext(ctx, `SELECT id, uuid, order_id, type, value, wildcard, status, expires, validated, method
+		FROM acme_authorizations WHERE order_id=? ORDER BY id`, o.ID)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	byID := map[int64]*ACMEAuthorization{}
+	for rows.Next() {
+		z := &ACMEAuthorization{}
+		var expires, validated sql.NullString
+		if err := rows.Scan(&z.ID, &z.UUID, &z.OrderID, &z.Name.Type, &z.Name.Value, &z.Wildcard, &z.Status, &expires, &validated,
+			&z.Method); err != nil {
+			return err
+		}
+		z.Expires, z.Validated = parseTime(expires), parseTime(validated)
+		byID[z.ID] = z
+		o.Authorizations = append(o.Authorizations, z)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	rows.Close()
+	rows, err = a.q.QueryContext(ctx, `SELECT id, uuid, authorization, type, token, status, error, started, next_try, validated, tries
+		FROM acme_challenges WHERE authorization IN (SELECT id FROM acme_authorizations WHERE order_id=?) ORDER BY id`, o.ID)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		c := &ACMEChallenge{}
+		var problem, tries string
+		var started, next, validated sql.NullString
+		if err := rows.Scan(&c.ID, &c.UUID, &c.AuthzID, &c.Type, &c.Token, &c.Status, &problem, &started, &next, &validated,
+			&tries); err != nil {
+			return err
+		}
+		if err := json.Unmarshal([]byte(tries), &c.Tries); err != nil {
+			return err
+		}
+		c.Error = parseProblem(problem)
+		c.Started, c.NextTry, c.Validated = parseTime(started), parseTime(next), parseTime(validated)
+		if z := byID[c.AuthzID]; z != nil {
+			z.Challenges = append(z.Challenges, c)
+		}
+	}
+	return rows.Err()
+}
+
+// OpenOrders counts an account's orders that are pending or ready.
+func (a ACME) OpenOrders(ctx context.Context, accountID int64) (n int, err error) {
+	err = a.q.QueryRowContext(ctx, "SELECT COUNT(*) FROM acme_orders WHERE account=? AND status IN ('pending', 'ready')", accountID).Scan(&n)
+	return n, err
+}
+
+// InsertOrder stores a pending order with its authorizations and their
+// challenges, and sets their IDs, UUIDs, status and creation date.
+func (a ACME) InsertOrder(ctx context.Context, o *ACMEOrder) (err error) {
+	if o.UUID, err = NewUUID(); err != nil {
+		return err
+	}
+	o.Status, o.Created = ACMEPending, time.Now()
+	if o.ID, err = a.insert(ctx, `INSERT INTO acme_orders (uuid, connector, account, status, names, created, expires)
+		VALUES (?, ?, ?, ?, ?, ?, ?)`, o.UUID, o.ConnectorID, o.AccountID, o.Status, toJSON(o.Names), fmtTime(o.Created),
+		fmtTime(o.Expires)); err != nil {
+		return err
+	}
+	for _, z := range o.Authorizations {
+		if z.UUID, err = NewUUID(); err != nil {
+			return err
+		}
+		z.OrderID, z.Status, z.Expires = o.ID, ACMEPending, o.Expires
+		if z.ID, err = a.insert(ctx, `INSERT INTO acme_authorizations (uuid, order_id, type, value, wildcard, status, expires)
+			VALUES (?, ?, ?, ?, ?, ?, ?)`, z.UUID, z.OrderID, z.Name.Type, z.Name.Value, z.Wildcard, z.Status, fmtTime(z.Expires)); err != nil {
+			return err
+		}
+		for _, c := range z.Challenges {
+			if c.UUID, err = NewUUID(); err != nil {
+				return err
+			}
+			c.AuthzID, c.Status = z.ID, ACMEPending
+			if c.ID, err = a.insert(ctx, `INSERT INTO acme_challenges (uuid, authorization, type, token, status) VALUES (?, ?, ?, ?, ?)`,
+				c.UUID, c.AuthzID, c.Type, c.Token, c.Status); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// ReadyOrder makes a pending order ready when all its authorizations are
+// valid.
+func (a ACME) ReadyOrder(ctx context.Context, id int64) (bool, error) {
+	return a.changed(ctx, `UPDATE acme_orders SET status='ready' WHERE id=? AND status='pending'
+		AND NOT EXISTS (SELECT 1 FROM acme_authorizations WHERE order_id=acme_orders.id AND status<>'valid')`, id)
+}
+
+// FinishOrder records the certificate issued for a ready order. False when
+// the order is not ready, has expired or its account is not valid (any
+// more).
+func (a ACME) FinishOrder(ctx context.Context, id, certID int64, serial string, now time.Time) (bool, error) {
+	return a.changed(ctx, `UPDATE acme_orders SET status='valid', cert=?, serial=?, finished=? WHERE id=? AND status='ready' AND expires>?
+		AND EXISTS (SELECT 1 FROM acme_accounts a WHERE a.id=acme_orders.account AND a.status='valid')`,
+		certID, serial, fmtTime(now), id, fmtTime(now))
+}
+
+// closeOrders makes the open (pending or ready) orders that match where
+// invalid, for the reason p; their open authorizations get the status
+// authz and their running checks end. It returns how many there were.
+func (a ACME) closeOrders(ctx context.Context, p *ACMEProblem, authz string, now time.Time, where string, args ...any) (int, error) {
+	rows, err := a.q.QueryContext(ctx, "SELECT id FROM acme_orders WHERE status IN ('pending', 'ready') AND "+where, args...)
+	if err != nil {
+		return 0, err
+	}
+	defer rows.Close()
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return 0, err
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		return 0, err
+	}
+	rows.Close()
+	for _, id := range ids {
+		if err := errors.Join(
+			a.exec(ctx, "UPDATE acme_orders SET status='invalid', finished=?, error=? WHERE id=?", fmtTime(now), problemJSON(p), id),
+			a.exec(ctx, `UPDATE acme_challenges SET status='invalid', next_try=NULL WHERE status='processing'
+				AND authorization IN (SELECT id FROM acme_authorizations WHERE order_id=?)`, id),
+			a.exec(ctx, "UPDATE acme_authorizations SET status=? WHERE order_id=? AND status='pending'", authz, id),
+		); err != nil {
+			return 0, err
+		}
+	}
+	return len(ids), nil
+}
+
+func (a ACME) exec(ctx context.Context, query string, args ...any) error {
+	_, err := a.q.ExecContext(ctx, query, args...)
+	return err
+}
+
+// CloseOrder makes one open order invalid; false when it is not open.
+func (a ACME) CloseOrder(ctx context.Context, id int64, p *ACMEProblem, now time.Time) (bool, error) {
+	n, err := a.closeOrders(ctx, p, ACMEDeactivated, now, "id=?", id)
+	return n > 0, err
+}
+
+// CloseAccountOrders makes an account's open orders invalid.
+func (a ACME) CloseAccountOrders(ctx context.Context, accountID int64, p *ACMEProblem, now time.Time) (int, error) {
+	return a.closeOrders(ctx, p, ACMEDeactivated, now, "account=?", accountID)
+}
+
+// ExpireOrders makes the open orders of every connector invalid whose time
+// is up.
+func (a ACME) ExpireOrders(ctx context.Context, p *ACMEProblem, now time.Time) (int, error) {
+	return a.closeOrders(ctx, p, ACMEExpired, now, "expires<=?", fmtTime(now))
+}
+
+// DeleteOrder removes an order; its certificate stays.
+func (a ACME) DeleteOrder(ctx context.Context, id int64) (bool, error) {
+	return a.changed(ctx, "DELETE FROM acme_orders WHERE id=?", id)
+}
+
+// DeleteOldOrders removes a connector's orders that finished before the
+// given time. An order whose certificate is still valid at now stays: it
+// links the certificate to the account that may revoke it.
+func (a ACME) DeleteOldOrders(ctx context.Context, connectorID int64, before, now time.Time) (int, error) {
+	res, err := a.q.ExecContext(ctx, `DELETE FROM acme_orders WHERE connector=? AND finished<?
+		AND NOT EXISTS (SELECT 1 FROM certs c WHERE c.item=acme_orders.cert AND c.not_after>?)`, connectorID, fmtTime(before), fmtTime(now))
+	if err != nil {
+		return 0, err
+	}
+	n, err := res.RowsAffected()
+	return int(n), err
+}
+
+// ExpiredCerts lists a connector's certificates outside the trash that
+// expired before the given time, oldest first.
+func (a ACME) ExpiredCerts(ctx context.Context, connectorID int64, before time.Time, limit int) ([]int64, error) {
+	rows, err := a.q.QueryContext(ctx, `SELECT c.item FROM certs c JOIN items i ON i.id = c.item
+		WHERE c.connector=? AND i.trashed IS NULL AND c.not_after<? ORDER BY c.not_after LIMIT ?`, connectorID, fmtTime(before), limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out = append(out, id)
+	}
+	return out, rows.Err()
+}
+
+// ValidCerts lists the certificates outside the trash that an account's
+// orders got and that are still valid at now.
+func (a ACME) ValidCerts(ctx context.Context, accountID int64, now time.Time) ([]int64, error) {
+	rows, err := a.q.QueryContext(ctx, `SELECT c.item FROM acme_orders o JOIN certs c ON c.item = o.cert JOIN items i ON i.id = c.item
+		WHERE o.account=? AND i.trashed IS NULL AND c.not_after>? ORDER BY c.item`, accountID, fmtTime(now))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out = append(out, id)
+	}
+	return out, rows.Err()
+}
+
+// ProvenNames lists the names an account has valid, unexpired
+// authorizations for; wildcards with their "*.".
+func (a ACME) ProvenNames(ctx context.Context, accountID int64, now time.Time) ([]ACMEName, error) {
+	rows, err := a.q.QueryContext(ctx, `SELECT DISTINCT z.type, z.value, z.wildcard FROM acme_authorizations z
+		JOIN acme_orders o ON o.id = z.order_id WHERE o.account=? AND z.status='valid' AND z.expires>?`, accountID, fmtTime(now))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []ACMEName
+	for rows.Next() {
+		var n ACMEName
+		var wild bool
+		if err := rows.Scan(&n.Type, &n.Value, &wild); err != nil {
+			return nil, err
+		}
+		if wild {
+			n.Value = "*." + n.Value
+		}
+		out = append(out, n)
+	}
+	return out, rows.Err()
+}
+
+// --- Authorizations and challenges ---
+
+// SetAuthorization changes a pending authorization's status; method and now
+// are recorded for a valid one.
+func (a ACME) SetAuthorization(ctx context.Context, id int64, status, method string, now time.Time) (bool, error) {
+	var validated any
+	if status == ACMEValid {
+		validated = fmtTime(now)
+	}
+	return a.changed(ctx, "UPDATE acme_authorizations SET status=?, method=?, validated=? WHERE id=? AND status='pending'",
+		status, method, validated, id)
+}
+
+// DeactivateAuthorization ends a pending or valid authorization.
+func (a ACME) DeactivateAuthorization(ctx context.Context, id int64) (bool, error) {
+	return a.changed(ctx, "UPDATE acme_authorizations SET status='deactivated' WHERE id=? AND status IN ('pending', 'valid')", id)
+}
+
+// AcceptAuthorizations makes an order's pending authorizations valid by
+// hand; running checks stop.
+func (a ACME) AcceptAuthorizations(ctx context.Context, orderID int64, now time.Time) error {
+	return errors.Join(
+		a.exec(ctx, `UPDATE acme_challenges SET status='pending', next_try=NULL WHERE status='processing'
+			AND authorization IN (SELECT id FROM acme_authorizations WHERE order_id=?)`, orderID),
+		a.exec(ctx, "UPDATE acme_authorizations SET status='valid', method=?, validated=? WHERE order_id=? AND status='pending'",
+			ACMEManual, fmtTime(now), orderID))
+}
+
+// StartChallenge asks for a challenge to be checked. False when it is not
+// pending or its authorization or order is closed.
+func (a ACME) StartChallenge(ctx context.Context, id int64, now time.Time) (bool, error) {
+	return a.changed(ctx, `UPDATE acme_challenges SET status='processing', started=?1, next_try=?1 WHERE id=?2 AND status='pending'
+		AND EXISTS (SELECT 1 FROM acme_authorizations z JOIN acme_orders o ON o.id = z.order_id
+			WHERE z.id=acme_challenges.authorization AND z.status='pending' AND o.status='pending' AND o.expires>?1)`, fmtTime(now), id)
+}
+
+// ACMEDue is a challenge whose check is due.
+type ACMEDue struct {
+	ChallengeID int64
+	OrderID     int64
+	ConnectorID int64
+	Thumbprint  string // the account key's
+}
+
+// DueChallenges lists the challenges to check at now, longest waiting
+// first.
+func (a ACME) DueChallenges(ctx context.Context, now time.Time, limit int) ([]ACMEDue, error) {
+	rows, err := a.q.QueryContext(ctx, `SELECT c.id, o.id, o.connector, a.thumbprint FROM acme_challenges c
+		JOIN acme_authorizations z ON z.id = c.authorization JOIN acme_orders o ON o.id = z.order_id
+		JOIN acme_accounts a ON a.id = o.account WHERE c.status='processing' AND c.next_try<=? ORDER BY c.next_try, c.id LIMIT ?`,
+		fmtTime(now), limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []ACMEDue
+	for rows.Next() {
+		var d ACMEDue
+		if err := rows.Scan(&d.ChallengeID, &d.OrderID, &d.ConnectorID, &d.Thumbprint); err != nil {
+			return nil, err
+		}
+		out = append(out, d)
+	}
+	return out, rows.Err()
+}
+
+// RecordTry stores the outcome of a check: the challenge's tries, its new
+// status, the reason for a failure and, while it is processing, the next
+// try. False when the challenge is not being checked any more.
+func (a ACME) RecordTry(ctx context.Context, c *ACMEChallenge) (bool, error) {
+	var validated any
+	if c.Status == ACMEValid {
+		validated = fmtTime(c.Validated)
+	}
+	return a.changed(ctx, "UPDATE acme_challenges SET status=?, tries=?, error=?, next_try=?, validated=? WHERE id=? AND status='processing'",
+		c.Status, toJSON(c.Tries), problemJSON(c.Error), optTime(c.NextTry), validated, c.ID)
+}

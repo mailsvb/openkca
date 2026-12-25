@@ -161,7 +161,10 @@ func TestMessageKeys(t *testing.T) {
 		"method.add", "method.remove", "method.rename", "method.password", "method.clone_warning",
 		"backupcode.generate", "backupcode.used", "database.rekey", "database.kdf",
 		"connector.create", "connector.update", "connector.delete", "connector.enable", "connector.disable",
-		"connector.password", "est.enroll", "est.reenroll", "est.rejected"} {
+		"connector.password", "est.enroll", "est.reenroll", "est.rejected",
+		"acme.account_create", "acme.account_bind", "acme.account_key", "acme.account_disable", "acme.account_enable",
+		"acme.account_deactivate", "acme.account_delete", "acme.eab_create", "acme.eab_delete", "acme.issue", "acme.revoke",
+		"acme.order_accept", "acme.order_reject", "acme.order_delete"} {
 		keys = append(keys, "audit.action."+a)
 	}
 	for _, m := range ruleModes {
