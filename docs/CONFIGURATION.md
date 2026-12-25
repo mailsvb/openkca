@@ -177,6 +177,44 @@ HSTS is sent. Forwarding headers from anyone else are ignored. Without
 `trusted_proxies` every client looks like the proxy: one client's failed
 logins lock out everyone for a minute, and OpenKCA warns at startup.
 
+The proxy must pass on these headers:
+
+| Header              | Value                  | Without it |
+| ------------------- | ---------------------- | ---------- |
+| `Host`              | the name the client used, with its port if it is not the default | the web UI shows connector URLs with the proxy's internal address |
+| `X-Forwarded-Proto` | `https`                | the request counts as unencrypted, and EST connectors refuse it |
+| `X-Forwarded-For`   | the client's address   | every client has the proxy's address |
+
+Caddy and Traefik send all three on their own. nginx replaces `Host` with
+the address in `proxy_pass` unless told otherwise, and Apache needs
+`ProxyPreserveHost On`. OpenKCA does not read `X-Forwarded-Host`. For nginx:
+
+```nginx
+location / {
+    proxy_set_header Host $http_host;
+    proxy_set_header X-Forwarded-Proto https;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_pass http://127.0.0.1:9080;
+}
+```
+
+### Cloudflare
+
+Cloudflare sends the three headers, so OpenKCA needs no other settings than
+these:
+
+- List in `trusted_proxies` what connects to OpenKCA: for a Cloudflare
+  Tunnel the address of `cloudflared` (`127.0.0.1` on the same host, its
+  container address with Docker); for a proxied DNS record
+  [Cloudflare's address ranges](https://www.cloudflare.com/ips/).
+- For a tunnel, leave the origin setting `httpHostHeader` empty: it
+  replaces `Host`.
+- Exclude `/.well-known/est/` from Cloudflare Access logins and bot
+  challenges. EST clients are not browsers and cannot pass them.
+- Cloudflare ends the TLS connection, so a client certificate for EST
+  re-enrollment does not reach OpenKCA. Let those clients connect to
+  `est.listen` directly ([EST connectors](#est-connectors)).
+
 OpenKCA can be opened over plain HTTP directly as well (the cookies are
 then not `Secure`, and the login page warns when the browser shows an
 `http://` address; behind a TLS proxy, trusted or not, it does not), but the server password and
@@ -362,6 +400,7 @@ Re-enrollment needs the client's certificate. The web UI never asks for one
 ```nginx
 location /.well-known/est/ {
     ssl_verify_client optional_no_ca;
+    proxy_set_header Host $http_host;
     proxy_set_header X-SSL-Client-Cert $ssl_client_escaped_cert;
     proxy_set_header X-Forwarded-Proto https;
     proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
