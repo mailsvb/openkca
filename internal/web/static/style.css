@@ -866,6 +866,9 @@ pre.cmd { white-space: pre-wrap; overflow-wrap: anywhere; }
 .filterlinks a:hover { color: var(--text); background: var(--card); }
 .filterlinks a[aria-current] { color: var(--accent-text); background: var(--accent); }
 .acmetries { margin: 8px 0 0; }
+.acmeproof { border-top: 1px solid var(--border); padding: 8px 0; }
+.acmeproof > summary { cursor: pointer; }
+.acmeproof[open] > summary { margin-bottom: 8px; }
 .acmetries ol { margin: 8px 0 0; padding-left: 24px; }
 .acmetries li { overflow-wrap: anywhere; }
 .grid-form + .warn { margin: 16px 0 0; }

@@ -442,6 +442,59 @@ func TestACMEPages(t *testing.T) {
 	}
 }
 
+// TestACMEProofPages shows names proven in advance on the account's page
+// and on the page of an order that uses one.
+func TestACMEProofPages(t *testing.T) {
+	ctx := context.Background()
+	fx := newACMEFixture(t)
+	page := fx.create(nil)
+	cl := fx.client()
+	if _, err := cl.Register(ctx, &acmeclient.Account{Contact: []string{"mailto:nas@example.com"}}, acmeclient.AcceptTOS); err != nil {
+		t.Fatal(err)
+	}
+	a := fx.account()
+	account := page + "/accounts/" + a.UUID
+	fx.wants("account", fx.get(account), "has proven no names in advance")
+	z, err := cl.Authorize(ctx, "nas.internal")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := fx.bg.Get("dev").Handle
+	l, err := h.DB.ACME().PreAuthorizations(ctx, a.ID, 10)
+	if err != nil || len(l) != 1 {
+		t.Fatalf("%d authorizations, %v", len(l), err)
+	}
+	proof := l[0]
+	fx.wants("account", fx.get(account), "nas.internal", "Pending", z.Challenges[0].Token, "dlg-proof-"+strconv.FormatInt(proof.ID, 10))
+
+	c := proof.Challenges[1]
+	if ok, err := h.StartACMEChallenge(ctx, c.ID); err != nil || !ok {
+		t.Fatalf("start: %v %v", ok, err)
+	}
+	c.Status, c.Validated = db.ACMEValid, time.Now()
+	for range db.MaxACMETries {
+		c.Tries = append(c.Tries, db.ACMETry{At: time.Now(), Result: "no such record"})
+	}
+	if err := h.RecordACMETry(ctx, proof, c); err != nil {
+		t.Fatal(err)
+	}
+	fx.wants("account", fx.get(account), "Valid", "The latest 50 checks", "no such record", "Proven by")
+	if _, err := cl.AuthorizeOrder(ctx, acmeclient.DomainIDs("nas.internal")); err != nil {
+		t.Fatal(err)
+	}
+	order := page + "/orders/" + fx.order().UUID
+	fx.wants("order", fx.get(order), "Ready", "Proven before the order", account+"#proofs")
+
+	action := account + "/authorizations/" + proof.UUID + "/deactivate"
+	if r, _ := fx.post(page+"/accounts/"+proof.UUID+"/authorizations/"+proof.UUID+"/deactivate", url.Values{}); r.StatusCode != http.StatusNotFound {
+		t.Errorf("for an account that does not exist: %d", r.StatusCode)
+	}
+	fx.wants("deactivated", fx.follow(action, url.Values{}), "Pre-authorization deactivated.", "Deactivated")
+	fx.wants("deactivated twice", fx.follow(action, url.Values{}), "the state has changed")
+	fx.wants("order", fx.get(order), "Invalid", "the authorization for nas.internal was deactivated")
+	fx.wants("audit log", fx.get("/db/dev/audit"), "ACME pre-authorization deactivated")
+}
+
 func TestACMEOrderPaging(t *testing.T) {
 	ctx := context.Background()
 	fx := newACMEFixture(t)

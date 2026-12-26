@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/mailsvb/openkca/internal/acme"
 	"github.com/mailsvb/openkca/internal/acmeserver"
@@ -43,10 +44,13 @@ type acmeOrderRow struct {
 type acmeChallengeRow struct {
 	*db.ACMEChallenge
 	Where, Expected string
+	Latest          bool // older tries are not kept any more
 }
 
 type acmeAuthorizationRow struct {
 	*db.ACMEAuthorization
+	State      string // Status, or expired for a proof whose time is up
+	Open       bool   // it can be deactivated
 	Challenges []acmeChallengeRow
 }
 
@@ -71,10 +75,10 @@ func acmeOrderRowOf(o *db.ACMEOrder) acmeOrderRow {
 
 // acmeAuthorizationRows adds to each challenge where its check looks and for
 // what, given the thumbprint of the account's key.
-func acmeAuthorizationRows(o *db.ACMEOrder, thumbprint string) []acmeAuthorizationRow {
+func acmeAuthorizationRows(l []*db.ACMEAuthorization, thumbprint string) []acmeAuthorizationRow {
 	var out []acmeAuthorizationRow
-	for _, z := range o.Authorizations {
-		row := acmeAuthorizationRow{ACMEAuthorization: z}
+	for _, z := range l {
+		row := acmeAuthorizationRow{ACMEAuthorization: z, State: z.Status}
 		for _, c := range z.Challenges {
 			host, expected := z.Name.Value, ""
 			if thumbprint != "" {
@@ -95,7 +99,7 @@ func acmeAuthorizationRows(o *db.ACMEOrder, thumbprint string) []acmeAuthorizati
 			case acme.TLSALPN01:
 				where = host + ":443 acme-tls/1"
 			}
-			row.Challenges = append(row.Challenges, acmeChallengeRow{c, where, expected})
+			row.Challenges = append(row.Challenges, acmeChallengeRow{c, where, expected, len(c.Tries) >= db.MaxACMETries})
 		}
 		out = append(out, row)
 	}
@@ -126,6 +130,7 @@ func (s *Server) acmeRoutes(m *http.ServeMux) {
 	m.HandleFunc("GET"+base+"accounts/{uuid}", s.acmeHandler(s.acmeAccount))
 	m.HandleFunc("GET"+base+"accounts/{uuid}/menu", s.acmeHandler(s.acmeAccount))
 	m.HandleFunc("POST"+base+"accounts/{uuid}/{action}", s.acmeHandler(s.acmeAccountAction))
+	m.HandleFunc("POST"+base+"accounts/{uuid}/authorizations/{authz}/deactivate", s.acmeHandler(s.acmeProofDeactivate))
 	m.HandleFunc("GET"+base+"orders", s.acmeHandler(s.acmeOrders))
 	m.HandleFunc("GET"+base+"orders/{uuid}", s.acmeHandler(s.acmeOrder))
 	m.HandleFunc("GET"+base+"orders/{uuid}/menu", s.acmeHandler(s.acmeOrder))
@@ -148,7 +153,7 @@ func (s *Server) renderACME(w http.ResponseWriter, r *http.Request, status int, 
 	q := r.URL.Query()
 	switch n := "acme.notice." + q.Get("notice"); n {
 	case "acme.notice.disabled", "acme.notice.enabled", "acme.notice.deleted", "acme.notice.accepted", "acme.notice.rejected",
-		"acme.notice.orderdeleted", "acme.notice.keydeleted":
+		"acme.notice.orderdeleted", "acme.notice.keydeleted", "acme.notice.proofdeactivated":
 		p.Notice = n
 	case "acme.notice.revoked":
 		p.Notice, p.NoticeArg = n, q.Get("n")
@@ -211,6 +216,24 @@ func (s *Server) acmeAccount(w http.ResponseWriter, r *http.Request, c *db.Conne
 		orders = append(orders, acmeOrderRowOf(o))
 	}
 	data["Orders"], data["More"] = orders, a.Orders > recent
+	const proofs = 50
+	zs, err := q.PreAuthorizations(r.Context(), a.ID, proofs+1)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	if len(zs) > proofs {
+		zs, data["MoreProofs"] = zs[:proofs], proofs
+	}
+	rows, now := acmeAuthorizationRows(zs, a.Thumbprint), time.Now()
+	for i := range rows {
+		z := &rows[i]
+		if z.Expired(now) {
+			z.State = db.ACMEExpired
+		}
+		z.Open = z.State == db.ACMEPending || z.State == db.ACMEValid
+	}
+	data["Proofs"] = rows
 	s.renderACME(w, r, http.StatusOK, "acmeaccount", "acme.account.title", c, data)
 }
 
@@ -265,6 +288,32 @@ func (s *Server) acmeAccountAction(w http.ResponseWriter, r *http.Request, c *db
 	}
 	if err == nil {
 		s.log.Info("ACME account changed", "db", ds.DBName, "label", c.Label, "account", a.UUID, "action", action)
+	}
+}
+
+// acmeProofDeactivate ends what an account proved, or is proving, in
+// advance.
+func (s *Server) acmeProofDeactivate(w http.ResponseWriter, r *http.Request, c *db.Connector) {
+	ds, ctx := dbSession(r), r.Context()
+	q := ds.Handle.DB.ACME()
+	a, err := q.Account(ctx, c.ID, r.PathValue("uuid"))
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	z, err := q.Authorization(ctx, c.ID, r.PathValue("authz"))
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	if a == nil || z == nil || z.AccountID != a.ID || !z.Advance() {
+		http.NotFound(w, r)
+		return
+	}
+	err = ds.Handle.RevokeACMEProof(ctx, c, a, z)
+	s.acmeDone(w, r, s.connectorPage(r, c)+"/accounts/"+a.UUID, err, "proofdeactivated")
+	if err == nil {
+		s.log.Info("ACME authorization deactivated", "db", ds.DBName, "label", c.Label, "account", a.UUID, "name", z.Name.Value)
 	}
 }
 
@@ -351,7 +400,7 @@ func (s *Server) acmeOrder(w http.ResponseWriter, r *http.Request, c *db.Connect
 	if a != nil {
 		thumbprint = a.Thumbprint
 	}
-	data["Authorizations"] = acmeAuthorizationRows(o, thumbprint)
+	data["Authorizations"] = acmeAuthorizationRows(o.Authorizations, thumbprint)
 	s.renderACME(w, r, http.StatusOK, "acmeorder", "acme.order.title", c, data)
 }
 

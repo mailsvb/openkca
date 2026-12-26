@@ -175,6 +175,27 @@
   {{if .Data.Orders}}{{template "acmeordertable" (dict "Rows" .Data.Orders "Base" $base "DB" $db "NoAccount" true)}}{{else}}<p class="muted">{{T "acme.orders.none"}}</p>{{end}}
   {{if .Data.More}}<p><a href="{{$base}}/orders?account={{$a.UUID}}">{{T "acme.orders.all"}}</a></p>{{end}}
 </section>
+<section class="card" id="proofs">
+  <h2>{{T "acme.proofs.title"}}</h2>
+  <p class="muted">{{T "acme.proofs.help"}}</p>
+  {{range .Data.Proofs}}
+  <details class="acmeproof">
+    <summary><span class="mono">{{.Name.Value}}</span> {{template "acmestatus" .State}} <span class="muted small">{{T "acme.proofs.until"}} {{time .Expires}}</span></summary>
+    {{template "acmeauthz" .}}
+    {{if .Open}}<p><a class="button secondary" href="{{$base}}/accounts/{{$a.UUID}}?dialog=proof-{{.ID}}" data-open-dialog="dlg-proof-{{.ID}}">{{T "acme.proofs.deactivate"}}</a></p>{{end}}
+  </details>
+  {{else}}<p class="muted">{{T "acme.proofs.none"}}</p>{{end}}
+  {{with .Data.MoreProofs}}<p class="muted small">{{T "acme.proofs.more" .}}</p>{{end}}
+</section>
+{{range .Data.Proofs}}{{if .Open}}
+{{template "dialoghead" (dict "ID" (print "proof-" .ID) "D" (dict "P" "" "Dialog" $.Data.Dialog "Item" (dict "Name" .Name.Value)) "Icon" "alert-circle" "Title" "acme.proofs.deactivate" "Danger" true)}}
+      <form method="post" action="{{$base}}/accounts/{{$a.UUID}}/authorizations/{{.UUID}}/deactivate">
+        {{template "backhidden" $}}
+        <p>{{T "acme.proofs.deactivate.help"}}</p>
+        <div class="dialog-actions"><button type="submit" class="secondary" formmethod="dialog">{{T "dialog.cancel"}}</button><button type="submit" class="danger">{{T "acme.proofs.deactivate"}}</button></div>
+      </form>
+{{template "dialogfoot"}}
+{{end}}{{end}}
 {{template "acmeaccountdialogs" .}}
 {{template "foot" .}}{{end}}
 
@@ -252,6 +273,39 @@
 
 {{define "acmecert"}}{{if .O.CertID}}{{if .O.CertTrashed}}{{.O.CertName}} <span class="muted small">{{T "acme.cert.trashed"}}</span>{{else}}<a href="/db/{{.DB}}/item/{{.O.CertID}}">{{.O.CertName}}</a>{{end}}{{else if .O.Serial}}<span class="muted">{{T "acme.cert.deleted"}}</span>{{end}}{{end}}
 
+{{/* acmeauthz: an authorization in full, with its challenges and the log
+     of their checks. */}}
+{{define "acmeauthz"}}
+  <dl class="props">
+    <dt>{{T "acme.col.id"}}</dt><dd class="mono">{{.UUID}}</dd>
+    <dt>{{T "acme.authz.type"}}</dt><dd>{{T (print "acme.name." .Name.Type)}}{{if .Wildcard}}, {{T "acme.name.wildcard"}}{{end}}</dd>
+    <dt>{{T "acme.col.expires"}}</dt><dd>{{time .Expires}}</dd>
+    {{if .Method}}<dt>{{T "acme.authz.method"}}</dt><dd>{{if eq .Method "manual"}}{{T "acme.authz.manual"}}{{else}}{{.Method}}{{end}}</dd>
+    <dt>{{T "acme.authz.validated"}}</dt><dd>{{time .Validated}}</dd>{{end}}
+  </dl>
+  {{range .Challenges}}
+  <h3>{{.Type}} {{template "acmestatus" .Status}}</h3>
+  <dl class="props">
+    <dt>{{T "acme.chall.where"}}</dt><dd class="mono">{{.Where}}</dd>
+    {{with .Expected}}<dt>{{T "acme.chall.expected"}}</dt><dd class="mono">{{.}}</dd>{{end}}
+    <dt>{{T "acme.chall.token"}}</dt><dd class="mono">{{.Token}}</dd>
+    {{if not .Started.IsZero}}<dt>{{T "acme.chall.started"}}</dt><dd>{{time .Started}}</dd>{{end}}
+    {{if not .NextTry.IsZero}}<dt>{{T "acme.chall.next"}}</dt><dd>{{time .NextTry}}</dd>{{end}}
+    {{if not .Validated.IsZero}}<dt>{{T "acme.authz.validated"}}</dt><dd>{{time .Validated}}</dd>{{end}}
+    {{with .Error}}<dt>{{T "acme.col.error"}}</dt><dd>{{.Detail}} <span class="muted small mono">{{.Type}}</span></dd>{{end}}
+  </dl>
+  {{if .Tries}}
+  <details class="acmetries"{{if eq (len .Tries) 1}} open{{end}}>
+    <summary>{{if .Latest}}{{T "acme.chall.tries.latest" (len .Tries)}}{{else}}{{T "acme.chall.tries" (len .Tries)}}{{end}}</summary>
+    <ol>
+    {{range .Tries}}<li>{{.At.UTC.Format "2006-01-02 15:04:05"}}: {{if eq .Result "ok"}}{{T "acme.chall.ok"}}{{else}}{{.Result}}{{end}}
+      {{with .Steps}}<ul class="mono small">{{range .}}<li>{{.}}</li>{{end}}</ul>{{end}}</li>{{end}}
+    </ol>
+  </details>
+  {{end}}
+  {{end}}
+{{end}}
+
 {{define "acmeorder"}}{{template "head" .}}
 {{$db := .DB.Name}}{{$o := .Data.O}}{{$base := .Data.Base}}
 <div class="page-head page-head-back item-head">
@@ -279,35 +333,9 @@
 </section>
 {{range .Data.Authorizations}}
 <section class="card">
-  <h2>{{T "acme.authz.heading"}} <span class="mono">{{if .Wildcard}}*.{{end}}{{.Name.Value}}</span> {{template "acmestatus" .Status}}</h2>
-  <dl class="props">
-    <dt>{{T "acme.col.id"}}</dt><dd class="mono">{{.UUID}}</dd>
-    <dt>{{T "acme.authz.type"}}</dt><dd>{{T (print "acme.name." .Name.Type)}}{{if .Wildcard}}, {{T "acme.name.wildcard"}}{{end}}</dd>
-    <dt>{{T "acme.col.expires"}}</dt><dd>{{time .Expires}}</dd>
-    {{if .Method}}<dt>{{T "acme.authz.method"}}</dt><dd>{{if eq .Method "manual"}}{{T "acme.authz.manual"}}{{else}}{{.Method}}{{end}}</dd>
-    <dt>{{T "acme.authz.validated"}}</dt><dd>{{time .Validated}}</dd>{{end}}
-  </dl>
-  {{range .Challenges}}
-  <h3>{{.Type}} {{template "acmestatus" .Status}}</h3>
-  <dl class="props">
-    <dt>{{T "acme.chall.where"}}</dt><dd class="mono">{{.Where}}</dd>
-    {{with .Expected}}<dt>{{T "acme.chall.expected"}}</dt><dd class="mono">{{.}}</dd>{{end}}
-    <dt>{{T "acme.chall.token"}}</dt><dd class="mono">{{.Token}}</dd>
-    {{if not .Started.IsZero}}<dt>{{T "acme.chall.started"}}</dt><dd>{{time .Started}}</dd>{{end}}
-    {{if not .NextTry.IsZero}}<dt>{{T "acme.chall.next"}}</dt><dd>{{time .NextTry}}</dd>{{end}}
-    {{if not .Validated.IsZero}}<dt>{{T "acme.authz.validated"}}</dt><dd>{{time .Validated}}</dd>{{end}}
-    {{with .Error}}<dt>{{T "acme.col.error"}}</dt><dd>{{.Detail}} <span class="muted small mono">{{.Type}}</span></dd>{{end}}
-  </dl>
-  {{with .Tries}}
-  <details class="acmetries"{{if eq (len .) 1}} open{{end}}>
-    <summary>{{T "acme.chall.tries" (len .)}}</summary>
-    <ol>
-    {{range .}}<li>{{.At.UTC.Format "2006-01-02 15:04:05"}}: {{if eq .Result "ok"}}{{T "acme.chall.ok"}}{{else}}{{.Result}}{{end}}
-      {{with .Steps}}<ul class="mono small">{{range .}}<li>{{.}}</li>{{end}}</ul>{{end}}</li>{{end}}
-    </ol>
-  </details>
-  {{end}}
-  {{end}}
+  <h2>{{T "acme.authz.heading"}} <span class="mono">{{if .Wildcard}}*.{{end}}{{.Name.Value}}</span> {{template "acmestatus" .State}}</h2>
+  {{if .Advance}}<p class="muted">{{T "acme.authz.advance"}} <a href="{{$base}}/accounts/{{$o.AccountUUID}}#proofs">{{T "acme.proofs.title"}}</a></p>{{end}}
+  {{template "acmeauthz" .}}
 </section>
 {{end}}
 {{template "acmeorderdialogs" .}}
