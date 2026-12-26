@@ -177,6 +177,10 @@ HSTS is sent. Forwarding headers from anyone else are ignored. Without
 `trusted_proxies` every client looks like the proxy: one client's failed
 logins lock out everyone for a minute, and OpenKCA warns at startup.
 
+If connectors refuse requests with 403 because of the proxy, the log names
+its address once and a connector's page opened through it says what to
+change.
+
 The proxy must pass on these headers:
 
 | Header              | Value                  | Without it |

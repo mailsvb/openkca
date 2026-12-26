@@ -98,6 +98,7 @@ type Server struct {
 	est        *estserver.Handler  // EST connectors, served without a session
 	acme       *acmeserver.Handler // ACME connectors, likewise
 	stats      statsCache          // the dashboard's certificate statistics
+	proxyWarn  proxyWarnings       // proxies that make connectors refuse requests
 	bgMu       sync.Mutex          // turning the background on or off (config file)
 }
 
@@ -368,7 +369,9 @@ func (s *Server) ESTHandler() http.Handler {
 			http.NotFound(w, r)
 			return
 		}
-		s.est.ServeHTTP(w, s.withPeer(r))
+		r = s.withPeer(r)
+		s.warnProxy(r)
+		s.est.ServeHTTP(w, r)
 	})
 }
 
@@ -404,6 +407,7 @@ func (s *Server) clientCert(r *http.Request) *x509.Certificate {
 // ServeHTTP applies the security headers to every response.
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	r = s.withPeer(r)
+	s.warnProxy(r)
 	secure := isSecure(r)
 	h := w.Header()
 	h.Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; "+

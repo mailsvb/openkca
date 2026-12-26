@@ -827,6 +827,7 @@ func (s *Server) renderConnector(w http.ResponseWriter, r *http.Request, id int6
 		"C": c, "CA": ca, "Problem": s.connectorProblem(r, snap, c), "Issued": issued, "Password": password,
 		"URL": "https://" + r.Host + connectorURLPath(c), "P": "",
 	}
+	data["Proxy"], data["ProxyAddr"] = s.proxyProblem(r)
 	if c.Type == db.ConnectorACME {
 		if err := s.acmeCounts(r, c, data); err != nil {
 			s.fail(w, r, err)
@@ -1054,6 +1055,7 @@ func (s *Server) renderConnectorTest(w http.ResponseWriter, r *http.Request, c *
 		data["Cfg"], data["CA"], data["Problem"] = cfg, certByID(snap, c.CAID), s.connectorProblem(r, snap, c)
 		data["Issued"] = store.IssuedBy(snap, c.ID)
 		data["P"] = ""
+		data["Proxy"], data["ProxyAddr"] = s.proxyProblem(r)
 		data["URL"] = "https://" + r.Host + estserver.PathPrefix + c.Label + "/"
 		delete(data, "fragment")
 	}

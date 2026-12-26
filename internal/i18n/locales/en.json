@@ -1399,6 +1399,8 @@
   "connector.type.est": "EST",
   "connector.type.acme": "ACME",
   "connector.active": "Active",
+  "connector.proxy.untrusted": "Clients that connect the way you did are refused: your proxy %s is not in general.trusted_proxies, so OpenKCA counts its requests as unencrypted. Add the address to the configuration file and restart OpenKCA.",
+  "connector.proxy.scheme": "Clients that connect the way you did are refused: the proxy %s does not tell OpenKCA that you use HTTPS. It must send the header X-Forwarded-Proto: https.",
   "connector.problem.disabled": "Disabled",
   "connector.problem.not_background": "Inactive: the database is not open in the background",
   "connector.problem.label_conflict": "Inactive: another database uses the same label",

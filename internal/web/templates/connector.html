@@ -18,6 +18,7 @@
 </section>
 {{end}}
 {{if .Data.Problem}}<p class="warn" role="note">{{T (print "connector.problem." .Data.Problem)}}</p>{{end}}
+{{with .Data.Proxy}}<p class="warn" role="note">{{T (print "connector.proxy." .) $.Data.ProxyAddr}}</p>{{end}}
 
 {{if eq $c.Type "acme"}}{{template "acmeendpoint" .}}{{else}}
 <section class="card">

@@ -191,7 +191,7 @@ func TestMessageKeys(t *testing.T) {
 		store.ConnCANotCA, store.ConnCAExpired, store.ConnCAKey} {
 		keys = append(keys, "connector.problem."+p)
 	}
-	keys = append(keys, "connector.type."+db.ConnectorEST)
+	keys = append(keys, "connector.type."+db.ConnectorEST, "connector.proxy."+proxyUntrusted, "connector.proxy."+proxyScheme)
 	for _, t := range vault.SlotTypes {
 		keys = append(keys, "methods.type."+t)
 	}
