@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 )
@@ -98,11 +99,13 @@ type ACMEOrder struct {
 	Authorizations []*ACMEAuthorization // nil in lists
 }
 
-// ACMEAuthorization is one name of an order to be proven.
+// ACMEAuthorization is one name to be proven: for an order, or in advance
+// for the later orders of the account.
 type ACMEAuthorization struct {
 	ID         int64
 	UUID       string
-	OrderID    int64
+	OrderID    int64 // 0 = in advance
+	AccountID  int64
 	Name       ACMEName // without the "*." of a wildcard
 	Wildcard   bool
 	Status     string // ACMEPending, ACMEValid, ACMEInvalid, ACMEDeactivated, ACMEExpired
@@ -111,6 +114,9 @@ type ACMEAuthorization struct {
 	Method     string // the challenge type that proved it, or ACMEManual
 	Challenges []*ACMEChallenge
 }
+
+// Advance reports whether the name is proven in advance, not for one order.
+func (z *ACMEAuthorization) Advance() bool { return z.OrderID == 0 }
 
 // ACMEChallenge is one way to prove an authorization.
 type ACMEChallenge struct {
@@ -122,10 +128,14 @@ type ACMEChallenge struct {
 	Status    string // ACMEPending, ACMEProcessing, ACMEValid, ACMEInvalid
 	Error     *ACMEProblem
 	Started   time.Time // the client asked for the check
+	Round     time.Time // start of the current round of tries, zero between two
 	NextTry   time.Time
 	Validated time.Time
 	Tries     []ACMETry
 }
+
+// MaxACMETries is how many tries of a challenge are kept, the latest ones.
+const MaxACMETries = 50
 
 // ACMETry is one attempt to check a challenge.
 type ACMETry struct {
@@ -459,118 +469,187 @@ func (a ACME) OrderByID(ctx context.Context, id int64) (*ACMEOrder, error) {
 	return a.order(ctx, "o.id=?", id)
 }
 
-// OrderByAuthorization returns the order an authorization belongs to.
-func (a ACME) OrderByAuthorization(ctx context.Context, connectorID int64, uuid string) (*ACMEOrder, error) {
-	return a.order(ctx, "o.connector=? AND o.id=(SELECT order_id FROM acme_authorizations WHERE uuid=?)", connectorID, uuid)
-}
-
-// OrderByChallenge returns the order a challenge belongs to.
-func (a ACME) OrderByChallenge(ctx context.Context, connectorID int64, uuid string) (*ACMEOrder, error) {
-	return a.order(ctx, `o.connector=? AND o.id=(SELECT z.order_id FROM acme_challenges c
-		JOIN acme_authorizations z ON z.id = c.authorization WHERE c.uuid=?)`, connectorID, uuid)
-}
-
 // OrderByCert returns the order a certificate was issued for, nil without
 // one.
 func (a ACME) OrderByCert(ctx context.Context, connectorID, certID int64) (*ACMEOrder, error) {
 	return a.order(ctx, "o.connector=? AND o.cert=?", connectorID, certID)
 }
 
-func (a ACME) loadAuthorizations(ctx context.Context, o *ACMEOrder) error {
-	rows, err := a.q.QueryContext(ctx, `SELECT id, uuid, order_id, type, value, wildcard, status, expires, validated, method
-		FROM acme_authorizations WHERE order_id=? ORDER BY id`, o.ID)
+// loadAuthorizations adds an order's authorizations: its own and the
+// proofs it uses.
+func (a ACME) loadAuthorizations(ctx context.Context, o *ACMEOrder) (err error) {
+	o.Authorizations, err = a.authorizations(ctx, `z.id IN (SELECT id FROM acme_authorizations WHERE order_id=?1
+		UNION ALL SELECT authorization FROM acme_order_proofs WHERE order_id=?1)`, "", o.ID)
+	return err
+}
+
+// authzFrom joins an authorization z with its account a.
+const authzFrom = ` FROM acme_authorizations z LEFT JOIN acme_orders o ON o.id = z.order_id
+	JOIN acme_accounts a ON a.id = COALESCE(z.account, o.account) `
+
+// authorizations lists the authorizations that match where, by ID, with
+// their challenges.
+func (a ACME) authorizations(ctx context.Context, where, tail string, args ...any) ([]*ACMEAuthorization, error) {
+	rows, err := a.q.QueryContext(ctx, `SELECT z.id, z.uuid, z.order_id, a.id, z.type, z.value, z.wildcard, z.status, z.expires,
+		z.validated, z.method`+authzFrom+`WHERE `+where+` ORDER BY z.id`+tail, args...)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer rows.Close()
+	var out []*ACMEAuthorization
 	byID := map[int64]*ACMEAuthorization{}
+	ids := []int64{}
 	for rows.Next() {
 		z := &ACMEAuthorization{}
+		var order sql.NullInt64
 		var expires, validated sql.NullString
-		if err := rows.Scan(&z.ID, &z.UUID, &z.OrderID, &z.Name.Type, &z.Name.Value, &z.Wildcard, &z.Status, &expires, &validated,
-			&z.Method); err != nil {
-			return err
+		if err := rows.Scan(&z.ID, &z.UUID, &order, &z.AccountID, &z.Name.Type, &z.Name.Value, &z.Wildcard, &z.Status, &expires,
+			&validated, &z.Method); err != nil {
+			return nil, err
 		}
-		z.Expires, z.Validated = parseTime(expires), parseTime(validated)
+		z.OrderID, z.Expires, z.Validated = order.Int64, parseTime(expires), parseTime(validated)
 		byID[z.ID] = z
-		o.Authorizations = append(o.Authorizations, z)
+		ids = append(ids, z.ID)
+		out = append(out, z)
 	}
 	if err := rows.Err(); err != nil {
-		return err
+		return nil, err
 	}
 	rows.Close()
-	rows, err = a.q.QueryContext(ctx, `SELECT id, uuid, authorization, type, token, status, error, started, next_try, validated, tries
-		FROM acme_challenges WHERE authorization IN (SELECT id FROM acme_authorizations WHERE order_id=?) ORDER BY id`, o.ID)
+	rows, err = a.q.QueryContext(ctx, `SELECT id, uuid, authorization, type, token, status, error, started, round, next_try, validated, tries
+		FROM acme_challenges WHERE authorization IN (SELECT value FROM json_each(?)) ORDER BY id`, toJSON(ids))
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		c := &ACMEChallenge{}
 		var problem, tries string
-		var started, next, validated sql.NullString
-		if err := rows.Scan(&c.ID, &c.UUID, &c.AuthzID, &c.Type, &c.Token, &c.Status, &problem, &started, &next, &validated,
+		var started, round, next, validated sql.NullString
+		if err := rows.Scan(&c.ID, &c.UUID, &c.AuthzID, &c.Type, &c.Token, &c.Status, &problem, &started, &round, &next, &validated,
 			&tries); err != nil {
-			return err
+			return nil, err
 		}
 		if err := json.Unmarshal([]byte(tries), &c.Tries); err != nil {
-			return err
+			return nil, err
 		}
 		c.Error = parseProblem(problem)
-		c.Started, c.NextTry, c.Validated = parseTime(started), parseTime(next), parseTime(validated)
-		if z := byID[c.AuthzID]; z != nil {
-			z.Challenges = append(z.Challenges, c)
-		}
+		c.Started, c.Round, c.NextTry, c.Validated = parseTime(started), parseTime(round), parseTime(next), parseTime(validated)
+		byID[c.AuthzID].Challenges = append(byID[c.AuthzID].Challenges, c)
 	}
-	return rows.Err()
+	return out, rows.Err()
 }
 
-// OpenOrders counts an account's orders that are pending or ready.
+// Authorization returns an authorization of a connector's account with its
+// challenges, nil without one.
+func (a ACME) Authorization(ctx context.Context, connectorID int64, uuid string) (*ACMEAuthorization, error) {
+	return first(a.authorizations(ctx, "z.uuid=? AND a.connector=?", "", uuid, connectorID))
+}
+
+// AuthorizationByID is Authorization by row ID.
+func (a ACME) AuthorizationByID(ctx context.Context, id int64) (*ACMEAuthorization, error) {
+	return first(a.authorizations(ctx, "z.id=?", "", id))
+}
+
+// AuthorizationByChallenge returns the authorization a challenge can prove.
+func (a ACME) AuthorizationByChallenge(ctx context.Context, connectorID int64, uuid string) (*ACMEAuthorization, error) {
+	return first(a.authorizations(ctx, "z.id=(SELECT authorization FROM acme_challenges WHERE uuid=?) AND a.connector=?", "",
+		uuid, connectorID))
+}
+
+// PreAuthorizations lists what an account proved or proves in advance,
+// newest first.
+func (a ACME) PreAuthorizations(ctx context.Context, accountID int64, limit int) ([]*ACMEAuthorization, error) {
+	return a.authorizations(ctx, "z.account=?", " DESC LIMIT ?", accountID, limit)
+}
+
+// Proofs lists the names an account has proven in advance, with a proof
+// that is valid until after the given time; the one valid longest first.
+func (a ACME) Proofs(ctx context.Context, accountID int64, after time.Time) ([]*ACMEAuthorization, error) {
+	l, err := a.authorizations(ctx, "z.account=? AND z.status='valid' AND z.expires>?", "", accountID, fmtTime(after))
+	slices.SortStableFunc(l, func(x, y *ACMEAuthorization) int { return y.Expires.Compare(x.Expires) })
+	return l, err
+}
+
+// OpenOrders counts an account's orders that are pending or ready, and the
+// names it is yet to prove in advance.
 func (a ACME) OpenOrders(ctx context.Context, accountID int64) (n int, err error) {
-	err = a.q.QueryRowContext(ctx, "SELECT COUNT(*) FROM acme_orders WHERE account=? AND status IN ('pending', 'ready')", accountID).Scan(&n)
+	err = a.q.QueryRowContext(ctx, `SELECT (SELECT COUNT(*) FROM acme_orders WHERE account=?1 AND status IN ('pending', 'ready'))
+		+ (SELECT COUNT(*) FROM acme_authorizations WHERE account=?1 AND status='pending')`, accountID).Scan(&n)
 	return n, err
 }
 
 // InsertOrder stores a pending order with its authorizations and their
 // challenges, and sets their IDs, UUIDs, status and creation date.
-func (a ACME) InsertOrder(ctx context.Context, o *ACMEOrder) (err error) {
+// Authorizations that have an ID are proofs the order uses: it is false
+// when one of them is not valid (any more).
+func (a ACME) InsertOrder(ctx context.Context, o *ACMEOrder) (ok bool, err error) {
 	if o.UUID, err = NewUUID(); err != nil {
-		return err
+		return false, err
 	}
 	o.Status, o.Created = ACMEPending, time.Now()
 	if o.ID, err = a.insert(ctx, `INSERT INTO acme_orders (uuid, connector, account, status, names, created, expires)
 		VALUES (?, ?, ?, ?, ?, ?, ?)`, o.UUID, o.ConnectorID, o.AccountID, o.Status, toJSON(o.Names), fmtTime(o.Created),
 		fmtTime(o.Expires)); err != nil {
-		return err
+		return false, err
 	}
 	for _, z := range o.Authorizations {
-		if z.UUID, err = NewUUID(); err != nil {
+		if z.ID != 0 {
+			if ok, err := a.changed(ctx, `INSERT INTO acme_order_proofs (order_id, authorization) SELECT ?, id FROM acme_authorizations
+				WHERE id=? AND account=? AND status='valid' AND expires>=?`, o.ID, z.ID, o.AccountID, fmtTime(o.Expires)); err != nil || !ok {
+				return false, err
+			}
+			continue
+		}
+		z.OrderID, z.AccountID, z.Expires = o.ID, o.AccountID, o.Expires
+		if err := a.InsertAuthorization(ctx, z); err != nil {
+			return false, err
+		}
+	}
+	if ready, err := a.ReadyOrder(ctx, o.ID); err != nil {
+		return false, err
+	} else if ready {
+		o.Status = ACMEReady
+	}
+	return true, nil
+}
+
+// InsertAuthorization stores a pending authorization, for its order or in
+// advance, with its challenges, and sets their IDs, UUIDs and status.
+func (a ACME) InsertAuthorization(ctx context.Context, z *ACMEAuthorization) (err error) {
+	if z.UUID, err = NewUUID(); err != nil {
+		return err
+	}
+	z.Status = ACMEPending
+	var account any
+	if z.Advance() {
+		account = z.AccountID
+	}
+	if z.ID, err = a.insert(ctx, `INSERT INTO acme_authorizations (uuid, order_id, account, type, value, wildcard, status, expires)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, z.UUID, nullID(z.OrderID), account, z.Name.Type, z.Name.Value, z.Wildcard, z.Status,
+		fmtTime(z.Expires)); err != nil {
+		return err
+	}
+	for _, c := range z.Challenges {
+		if c.UUID, err = NewUUID(); err != nil {
 			return err
 		}
-		z.OrderID, z.Status, z.Expires = o.ID, ACMEPending, o.Expires
-		if z.ID, err = a.insert(ctx, `INSERT INTO acme_authorizations (uuid, order_id, type, value, wildcard, status, expires)
-			VALUES (?, ?, ?, ?, ?, ?, ?)`, z.UUID, z.OrderID, z.Name.Type, z.Name.Value, z.Wildcard, z.Status, fmtTime(z.Expires)); err != nil {
+		c.AuthzID, c.Status = z.ID, ACMEPending
+		if c.ID, err = a.insert(ctx, `INSERT INTO acme_challenges (uuid, authorization, type, token, status) VALUES (?, ?, ?, ?, ?)`,
+			c.UUID, c.AuthzID, c.Type, c.Token, c.Status); err != nil {
 			return err
-		}
-		for _, c := range z.Challenges {
-			if c.UUID, err = NewUUID(); err != nil {
-				return err
-			}
-			c.AuthzID, c.Status = z.ID, ACMEPending
-			if c.ID, err = a.insert(ctx, `INSERT INTO acme_challenges (uuid, authorization, type, token, status) VALUES (?, ?, ?, ?, ?)`,
-				c.UUID, c.AuthzID, c.Type, c.Token, c.Status); err != nil {
-				return err
-			}
 		}
 	}
 	return nil
 }
 
-// ReadyOrder makes a pending order ready when all its authorizations are
-// valid.
+// ReadyOrder makes a pending order ready when all its authorizations and
+// the proofs it uses are valid.
 func (a ACME) ReadyOrder(ctx context.Context, id int64) (bool, error) {
 	return a.changed(ctx, `UPDATE acme_orders SET status='ready' WHERE id=? AND status='pending'
-		AND NOT EXISTS (SELECT 1 FROM acme_authorizations WHERE order_id=acme_orders.id AND status<>'valid')`, id)
+		AND NOT EXISTS (SELECT 1 FROM acme_authorizations WHERE order_id=acme_orders.id AND status<>'valid')
+		AND NOT EXISTS (SELECT 1 FROM acme_order_proofs p JOIN acme_authorizations z ON z.id = p.authorization
+			WHERE p.order_id=acme_orders.id AND z.status<>'valid')`, id)
 }
 
 // FinishOrder records the certificate issued for a ready order. False when
@@ -627,15 +706,64 @@ func (a ACME) CloseOrder(ctx context.Context, id int64, p *ACMEProblem, now time
 	return n > 0, err
 }
 
-// CloseAccountOrders makes an account's open orders invalid.
+// CloseAccountOrders makes an account's open orders invalid and ends what
+// it is yet to prove in advance.
 func (a ACME) CloseAccountOrders(ctx context.Context, accountID int64, p *ACMEProblem, now time.Time) (int, error) {
+	if _, err := a.closeAdvance(ctx, ACMEDeactivated, "account=?", accountID); err != nil {
+		return 0, err
+	}
 	return a.closeOrders(ctx, p, ACMEDeactivated, now, "account=?", accountID)
 }
 
-// ExpiredOrders counts the open orders whose time is up.
+// CloseProofOrders makes the open orders invalid that need an
+// authorization: the one it is for, or those that use it as a proof.
+func (a ACME) CloseProofOrders(ctx context.Context, z *ACMEAuthorization, p *ACMEProblem, now time.Time) (int, error) {
+	return a.closeOrders(ctx, p, ACMEDeactivated, now, "(id=? OR id IN (SELECT order_id FROM acme_order_proofs WHERE authorization=?))",
+		z.OrderID, z.ID)
+}
+
+// closeAdvance gives the pending authorizations in advance that match where
+// a new status and ends their running checks.
+func (a ACME) closeAdvance(ctx context.Context, status, where string, args ...any) (int, error) {
+	where = "account IS NOT NULL AND status='pending' AND " + where
+	if err := a.exec(ctx, `UPDATE acme_challenges SET status='invalid', next_try=NULL WHERE status='processing'
+		AND authorization IN (SELECT id FROM acme_authorizations WHERE `+where+")", args...); err != nil {
+		return 0, err
+	}
+	res, err := a.q.ExecContext(ctx, "UPDATE acme_authorizations SET status=? WHERE "+where, append([]any{status}, args...)...)
+	if err != nil {
+		return 0, err
+	}
+	n, err := res.RowsAffected()
+	return int(n), err
+}
+
+// ExpiredOrders counts the open orders, and the names yet to be proven in
+// advance, whose time is up.
 func (a ACME) ExpiredOrders(ctx context.Context, now time.Time) (n int, err error) {
-	err = a.q.QueryRowContext(ctx, "SELECT COUNT(*) FROM acme_orders WHERE status IN ('pending', 'ready') AND expires<=?", fmtTime(now)).Scan(&n)
+	err = a.q.QueryRowContext(ctx, `SELECT (SELECT COUNT(*) FROM acme_orders WHERE status IN ('pending', 'ready') AND expires<=?1)
+		+ (SELECT COUNT(*) FROM acme_authorizations WHERE account IS NOT NULL AND status='pending' AND expires<=?1)`, fmtTime(now)).Scan(&n)
 	return n, err
+}
+
+// ExpireAuthorizations ends the names yet to be proven in advance whose
+// time is up.
+func (a ACME) ExpireAuthorizations(ctx context.Context, now time.Time) (int, error) {
+	return a.closeAdvance(ctx, ACMEExpired, "expires<=?", fmtTime(now))
+}
+
+// DeleteOldAuthorizations removes what a connector's accounts proved, or
+// did not prove, in advance and that expired before the given time; not
+// while an order shows it.
+func (a ACME) DeleteOldAuthorizations(ctx context.Context, connectorID int64, before time.Time) (int, error) {
+	res, err := a.q.ExecContext(ctx, `DELETE FROM acme_authorizations WHERE account IN (SELECT id FROM acme_accounts WHERE connector=?)
+		AND expires<? AND NOT EXISTS (SELECT 1 FROM acme_order_proofs WHERE authorization=acme_authorizations.id)`,
+		connectorID, fmtTime(before))
+	if err != nil {
+		return 0, err
+	}
+	n, err := res.RowsAffected()
+	return int(n), err
 }
 
 // ExpireOrders makes the open orders of every connector invalid whose time
@@ -705,8 +833,8 @@ func (a ACME) ValidCerts(ctx context.Context, accountID int64, now time.Time) ([
 // ProvenNames lists the names an account has valid, unexpired
 // authorizations for; wildcards with their "*.".
 func (a ACME) ProvenNames(ctx context.Context, accountID int64, now time.Time) ([]ACMEName, error) {
-	rows, err := a.q.QueryContext(ctx, `SELECT DISTINCT z.type, z.value, z.wildcard FROM acme_authorizations z
-		JOIN acme_orders o ON o.id = z.order_id WHERE o.account=? AND z.status='valid' AND z.expires>?`, accountID, fmtTime(now))
+	rows, err := a.q.QueryContext(ctx, `SELECT DISTINCT z.type, z.value, z.wildcard`+authzFrom+`
+		WHERE a.id=? AND z.status='valid' AND z.expires>?`, accountID, fmtTime(now))
 	if err != nil {
 		return nil, err
 	}
@@ -728,20 +856,21 @@ func (a ACME) ProvenNames(ctx context.Context, accountID int64, now time.Time) (
 
 // --- Authorizations and challenges ---
 
-// SetAuthorization changes a pending authorization's status; method and now
-// are recorded for a valid one.
-func (a ACME) SetAuthorization(ctx context.Context, id int64, status, method string, now time.Time) (bool, error) {
-	var validated any
-	if status == ACMEValid {
-		validated = fmtTime(now)
-	}
-	return a.changed(ctx, "UPDATE acme_authorizations SET status=?, method=?, validated=? WHERE id=? AND status='pending'",
-		status, method, validated, id)
+// ValidateAuthorization makes a pending authorization valid until expires,
+// by a challenge of the type method.
+func (a ACME) ValidateAuthorization(ctx context.Context, id int64, method string, expires, now time.Time) (bool, error) {
+	return a.changed(ctx, "UPDATE acme_authorizations SET status='valid', method=?, expires=?, validated=? WHERE id=? AND status='pending'",
+		method, fmtTime(expires), fmtTime(now), id)
 }
 
-// DeactivateAuthorization ends a pending or valid authorization.
+// DeactivateAuthorization ends a pending or valid authorization and its
+// running checks.
 func (a ACME) DeactivateAuthorization(ctx context.Context, id int64) (bool, error) {
-	return a.changed(ctx, "UPDATE acme_authorizations SET status='deactivated' WHERE id=? AND status IN ('pending', 'valid')", id)
+	ok, err := a.changed(ctx, "UPDATE acme_authorizations SET status='deactivated' WHERE id=? AND status IN ('pending', 'valid')", id)
+	if !ok || err != nil {
+		return false, err
+	}
+	return true, a.exec(ctx, "UPDATE acme_challenges SET status='invalid', next_try=NULL WHERE authorization=? AND status='processing'", id)
 }
 
 // AcceptAuthorizations makes an order's pending authorizations valid by
@@ -754,29 +883,34 @@ func (a ACME) AcceptAuthorizations(ctx context.Context, orderID int64, now time.
 			ACMEManual, fmtTime(now), orderID))
 }
 
-// StartChallenge asks for a challenge to be checked. False when it is not
-// pending or its authorization or order is closed.
+// StartChallenge asks for a challenge to be checked, or, between two
+// rounds of tries, for the next one to begin now. False when a round runs,
+// or the authorization or its order is closed.
 func (a ACME) StartChallenge(ctx context.Context, id int64, now time.Time) (bool, error) {
-	return a.changed(ctx, `UPDATE acme_challenges SET status='processing', started=?1, next_try=?1 WHERE id=?2 AND status='pending'
-		AND EXISTS (SELECT 1 FROM acme_authorizations z JOIN acme_orders o ON o.id = z.order_id
-			WHERE z.id=acme_challenges.authorization AND z.status='pending' AND o.status='pending' AND o.expires>?1)`, fmtTime(now), id)
+	return a.changed(ctx, `UPDATE acme_challenges SET status='processing', started=COALESCE(started, ?1), round=?1, next_try=?1 WHERE id=?2
+		AND (status='pending' OR status='processing' AND round IS NULL AND next_try>?1)
+		AND EXISTS (SELECT 1 FROM acme_authorizations z LEFT JOIN acme_orders o ON o.id = z.order_id
+			WHERE z.id=acme_challenges.authorization AND z.status='pending' AND z.expires>?1 AND (o.id IS NULL OR o.status='pending'))`,
+		fmtTime(now), id)
 }
 
 // ACMEDue is a challenge whose check is due.
 type ACMEDue struct {
 	ChallengeID int64
-	OrderID     int64
+	AuthzID     int64
+	AccountID   int64
 	ConnectorID int64
 	Thumbprint  string // the account key's
 }
 
 // DueChallenges lists the challenges to check at now, longest waiting
-// first.
-func (a ACME) DueChallenges(ctx context.Context, now time.Time, limit int) ([]ACMEDue, error) {
-	rows, err := a.q.QueryContext(ctx, `SELECT c.id, o.id, o.connector, a.thumbprint FROM acme_challenges c
-		JOIN acme_authorizations z ON z.id = c.authorization JOIN acme_orders o ON o.id = z.order_id
-		JOIN acme_accounts a ON a.id = o.account WHERE c.status='processing' AND c.next_try<=? ORDER BY c.next_try, c.id LIMIT ?`,
-		fmtTime(now), limit)
+// first, at most perAccount of an account and limit in all.
+func (a ACME) DueChallenges(ctx context.Context, now time.Time, perAccount, limit int) ([]ACMEDue, error) {
+	rows, err := a.q.QueryContext(ctx, `SELECT id, authz, account, connector, thumbprint FROM (
+		SELECT c.id, z.id AS authz, a.id AS account, a.connector, a.thumbprint, c.next_try,
+			row_number() OVER (PARTITION BY a.id ORDER BY c.next_try, c.id) AS n
+		`+authzFrom+`JOIN acme_challenges c ON c.authorization = z.id WHERE c.status='processing' AND c.next_try<=?)
+		WHERE n<=? ORDER BY next_try, id LIMIT ?`, fmtTime(now), perAccount, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -784,7 +918,7 @@ func (a ACME) DueChallenges(ctx context.Context, now time.Time, limit int) ([]AC
 	var out []ACMEDue
 	for rows.Next() {
 		var d ACMEDue
-		if err := rows.Scan(&d.ChallengeID, &d.OrderID, &d.ConnectorID, &d.Thumbprint); err != nil {
+		if err := rows.Scan(&d.ChallengeID, &d.AuthzID, &d.AccountID, &d.ConnectorID, &d.Thumbprint); err != nil {
 			return nil, err
 		}
 		out = append(out, d)
@@ -800,13 +934,13 @@ func (a ACME) NextChallenge(ctx context.Context) (time.Time, error) {
 }
 
 // RecordTry stores the outcome of a check: the challenge's tries, its new
-// status, the reason for a failure and, while it is processing, the next
-// try. False when the challenge is not being checked any more.
+// status, the reason for a failure and, while it is processing, its round
+// and the next try. False when the challenge is not being checked any more.
 func (a ACME) RecordTry(ctx context.Context, c *ACMEChallenge) (bool, error) {
 	var validated any
 	if c.Status == ACMEValid {
 		validated = fmtTime(c.Validated)
 	}
-	return a.changed(ctx, "UPDATE acme_challenges SET status=?, tries=?, error=?, next_try=?, validated=? WHERE id=? AND status='processing'",
-		c.Status, toJSON(c.Tries), problemJSON(c.Error), optTime(c.NextTry), validated, c.ID)
+	return a.changed(ctx, "UPDATE acme_challenges SET status=?, tries=?, error=?, round=?, next_try=?, validated=? WHERE id=? AND status='processing'",
+		c.Status, toJSON(c.Tries), problemJSON(c.Error), optTime(c.Round), optTime(c.NextTry), validated, c.ID)
 }

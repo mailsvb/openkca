@@ -381,3 +381,65 @@ func TestMigrateACME(t *testing.T) {
 		t.Error("the connectors table was rebuilt while ACME tables refer to it")
 	}
 }
+
+// TestMigrateProofs upgrades a schema 5 database with an account, an order
+// and its running check: every row stays as it is.
+func TestMigrateProofs(t *testing.T) {
+	ctx := context.Background()
+	sdb, err := sql.Open("sqlite", testDSN(t, "v5.okca"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sdb.SetMaxOpenConns(1)
+	t.Cleanup(func() { sdb.Close() })
+	for _, stmt := range slices.Concat(ddl, acmeDDL, acmeAuthzDDL5, []string{
+		fmt.Sprintf("PRAGMA application_id = %d", ApplicationID),
+		"INSERT INTO settings (key, value) VALUES ('schema', '5')",
+		`INSERT INTO connectors (id, uuid, type, name, label, enabled, config, created, modified) VALUES
+			(3, '00000000-0000-7000-8000-000000000003', 'acme', 'A', 'a', 1, '{"version":1}', '2026-01-01T00:00:00Z', '2026-01-02T00:00:00Z')`,
+		`INSERT INTO acme_accounts (id, uuid, connector, status, jwk, thumbprint, created) VALUES
+			(5, '00000000-0000-7000-8000-000000000005', 3, 'valid', '{}', 'thumb', '2026-01-01T00:00:00Z')`,
+		`INSERT INTO acme_orders (id, uuid, connector, account, status, names, created, expires) VALUES
+			(7, '00000000-0000-7000-8000-000000000007', 3, 5, 'pending', '[{"type":"dns","value":"*.a.internal"}]', '2026-01-01T00:00:00Z', '2026-01-02T00:00:00Z')`,
+		`INSERT INTO acme_authorizations (id, uuid, order_id, type, value, wildcard, status, expires) VALUES
+			(9, '00000000-0000-7000-8000-000000000009', 7, 'dns', 'a.internal', 1, 'pending', '2026-01-02T00:00:00Z')`,
+		`INSERT INTO acme_challenges (id, uuid, authorization, type, token, status, error, started, next_try, tries) VALUES
+			(11, '00000000-0000-7000-8000-000000000011', 9, 'dns-01', 'tok', 'processing', '{"type":"x","detail":"d"}', '2026-01-01T00:00:01Z',
+				'2026-01-01T00:00:03Z', '[{"at":"2026-01-01T00:00:02Z","result":"no record"}]'),
+			(12, '00000000-0000-7000-8000-000000000012', 9, 'http-01', 'tok2', 'pending', '', NULL, NULL, '[]')`,
+	}) {
+		if _, err := sdb.Exec(stmt); err != nil {
+			t.Fatalf("%v: %s", err, stmt)
+		}
+	}
+	if changed, err := Migrate(ctx, sdb, func() error { return nil }); err != nil || !changed {
+		t.Fatalf("migrate: %v %v", changed, err)
+	}
+	const objects = `SELECT group_concat(type || ' ' || name || ' ' || ifnull(sql, ''), char(10)) FROM
+		(SELECT * FROM sqlite_master WHERE name LIKE 'acme_%' ORDER BY type, name)`
+	var got, fresh string
+	if err := errors.Join(sdb.QueryRow(objects).Scan(&got), newDB(t).QueryRow(objects).Scan(&fresh)); err != nil {
+		t.Fatal(err)
+	}
+	if got != fresh {
+		t.Errorf("after the migration:\n%s\nin a new database:\n%s", got, fresh)
+	}
+	var n int
+	if sdb.QueryRow("SELECT COUNT(*) FROM pragma_foreign_key_check").Scan(&n); n != 0 {
+		t.Errorf("%d foreign key violations", n)
+	}
+	o, err := (&DB{SQL: sdb}).ACME().Order(ctx, 3, "00000000-0000-7000-8000-000000000007")
+	if err != nil || o == nil || len(o.Authorizations) != 1 || len(o.Authorizations[0].Challenges) != 2 {
+		t.Fatalf("order: %+v %v", o, err)
+	}
+	z := o.Authorizations[0]
+	c := z.Challenges[0]
+	if z.ID != 9 || z.UUID != "00000000-0000-7000-8000-000000000009" || z.OrderID != 7 || z.AccountID != 5 || !z.Wildcard || z.Advance() ||
+		z.Name.Value != "a.internal" || z.Status != ACMEPending || z.Expires.IsZero() {
+		t.Errorf("authorization: %+v", z)
+	}
+	if c.ID != 11 || c.Token != "tok" || c.Status != ACMEProcessing || c.Error == nil || c.Started.IsZero() || c.NextTry.IsZero() ||
+		!c.Round.IsZero() || len(c.Tries) != 1 || z.Challenges[1].ID != 12 {
+		t.Errorf("challenges: %+v %+v", c, z.Challenges[1])
+	}
+}

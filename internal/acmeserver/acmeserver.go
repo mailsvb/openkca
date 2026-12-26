@@ -57,9 +57,9 @@ type Handler struct {
 	wake     chan struct{} // tells Run that a challenge waits to be checked
 	now      func() time.Time
 	// Replaced in tests: the connections of the checks, nil for real ones,
-	// and the wait after the n-th failed check.
-	dial  func(ctx context.Context, network, addr string) (net.Conn, error)
-	retry func(n int) time.Duration
+	// and when a failing check is repeated.
+	dial   func(ctx context.Context, network, addr string) (net.Conn, error)
+	timing func(acme.Config) timing
 }
 
 // New builds a handler.
@@ -69,7 +69,7 @@ func New(o Options) *Handler {
 	}
 	o.BaseURL = strings.TrimSuffix(o.BaseURL, "/")
 	h := &Handler{opt: o, badSigs: auth.NewLimiter(20, time.Minute), accounts: auth.NewLimiter(30, time.Hour),
-		wake: make(chan struct{}, 1), now: time.Now, retry: retryDelay}
+		wake: make(chan struct{}, 1), now: time.Now, timing: timingOf}
 	h.find = &connector.Finder{Background: o.Background, Type: db.ConnectorACME, Valid: validConfig,
 		Now: func() time.Time { return h.now() }, Log: o.Log}
 	return h

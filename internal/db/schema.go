@@ -43,8 +43,9 @@ const ApplicationID = 0x6f6b6331
 // database at the server login); schema 4 the background unlock method (a
 // random secret in the configuration file that OpenKCA opens the database
 // with on its own); schema 5 ACME connectors with their accounts, EAB keys,
-// orders, authorizations and challenges.
-const Schema = 5
+// orders, authorizations and challenges; schema 6 authorizations before an
+// order (newAuthz) and the rounds in which challenges are checked.
+const Schema = 6
 
 var ddl = []string{
 	`CREATE TABLE settings (
@@ -181,7 +182,7 @@ func Create(ctx context.Context, db *sql.DB, settings map[string]string, methods
 		return err
 	}
 	defer sqlTx.Rollback()
-	for _, stmt := range slices.Concat(ddl, acmeDDL) {
+	for _, stmt := range slices.Concat(ddl, acmeDDL, acmeAuthzDDL) {
 		if _, err := sqlTx.ExecContext(ctx, stmt); err != nil {
 			return fmt.Errorf("db: create: %w", err)
 		}
@@ -368,7 +369,7 @@ func rebuildUnlockMethods(ctx context.Context, t *Tx) error {
 
 // acmeDDL creates the tables of the ACME connectors. They belong to a
 // connector and go with it; a certificate outlives its order. They are not
-// part of the Snapshot.
+// part of the Snapshot. Schema 5 made these tables the same.
 var acmeDDL = []string{
 	// An external account binding key registers one account. Its MAC key is
 	// sealed like a private key and erased when it is used.
@@ -417,6 +418,55 @@ var acmeDDL = []string{
 	`CREATE INDEX acme_orders_connector ON acme_orders (connector, status)`,
 	`CREATE INDEX acme_orders_account ON acme_orders (account, status)`,
 	`CREATE INDEX acme_orders_cert ON acme_orders (cert)`,
+}
+
+// acmeAuthzDDL creates the tables of what clients prove. An authorization
+// belongs to an order, or to an account that proves a name in advance; the
+// orders that use such a proof are in acme_order_proofs. A challenge that
+// is checked has the start of its round of tries, NULL between two rounds.
+var acmeAuthzDDL = []string{
+	`CREATE TABLE acme_authorizations (
+		id        INTEGER PRIMARY KEY AUTOINCREMENT,
+		uuid      TEXT NOT NULL UNIQUE CHECK (length(uuid) = 36 AND uuid = lower(uuid)),
+		order_id  INTEGER REFERENCES acme_orders (id) ON DELETE CASCADE,
+		account   INTEGER REFERENCES acme_accounts (id) ON DELETE CASCADE,
+		type      TEXT NOT NULL CHECK (type IN ('dns', 'ip')),
+		value     TEXT NOT NULL,
+		wildcard  INTEGER NOT NULL DEFAULT 0,
+		status    TEXT NOT NULL CHECK (status IN ('pending', 'valid', 'invalid', 'deactivated', 'expired')),
+		expires   TEXT NOT NULL,
+		validated TEXT,
+		method    TEXT NOT NULL DEFAULT '',
+		CHECK ((order_id IS NULL) <> (account IS NULL))
+	)`,
+	`CREATE INDEX acme_authorizations_order ON acme_authorizations (order_id)`,
+	`CREATE INDEX acme_authorizations_account ON acme_authorizations (account) WHERE account IS NOT NULL`,
+	`CREATE TABLE acme_order_proofs (
+		order_id      INTEGER NOT NULL REFERENCES acme_orders (id) ON DELETE CASCADE,
+		authorization INTEGER NOT NULL REFERENCES acme_authorizations (id) ON DELETE CASCADE,
+		PRIMARY KEY (order_id, authorization)
+	) WITHOUT ROWID`,
+	`CREATE INDEX acme_order_proofs_authorization ON acme_order_proofs (authorization)`,
+	`CREATE TABLE acme_challenges (
+		id            INTEGER PRIMARY KEY AUTOINCREMENT,
+		uuid          TEXT NOT NULL UNIQUE CHECK (length(uuid) = 36 AND uuid = lower(uuid)),
+		authorization INTEGER NOT NULL REFERENCES acme_authorizations (id) ON DELETE CASCADE,
+		type          TEXT NOT NULL,
+		token         TEXT NOT NULL,
+		status        TEXT NOT NULL CHECK (status IN ('pending', 'processing', 'valid', 'invalid')),
+		error         TEXT NOT NULL DEFAULT '',
+		started       TEXT,
+		round         TEXT,
+		next_try      TEXT,
+		validated     TEXT,
+		tries         TEXT NOT NULL DEFAULT '[]'
+	)`,
+	`CREATE INDEX acme_challenges_authorization ON acme_challenges (authorization)`,
+	`CREATE INDEX acme_challenges_processing ON acme_challenges (next_try) WHERE status = 'processing'`,
+}
+
+// acmeAuthzDDL5 is acmeAuthzDDL as of schema 5.
+var acmeAuthzDDL5 = []string{
 	`CREATE TABLE acme_authorizations (
 		id        INTEGER PRIMARY KEY AUTOINCREMENT,
 		uuid      TEXT NOT NULL UNIQUE CHECK (length(uuid) = 36 AND uuid = lower(uuid)),
@@ -453,7 +503,32 @@ func migrateACME(ctx context.Context, t *Tx) error {
 	if err := rebuildConnectors(ctx, t); err != nil {
 		return err
 	}
-	for _, stmt := range acmeDDL {
+	for _, stmt := range slices.Concat(acmeDDL, acmeAuthzDDL5) {
+		if _, err := t.ExecContext(ctx, stmt); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// migrateProofs upgrades schema 5 to 6: authorizations that belong to an
+// account, and rounds of checks. SQLite cannot make order_id optional in
+// place, so both tables are made anew from copies; without the challenges,
+// nothing refers to the authorizations while they are dropped.
+func migrateProofs(ctx context.Context, t *Tx) error {
+	const authz = "id, uuid, order_id, type, value, wildcard, status, expires, validated, method"
+	const chall = "id, uuid, authorization, type, token, status, error, started, next_try, validated, tries"
+	for _, stmt := range slices.Concat([]string{
+		`CREATE TABLE acme_authorizations_5 AS SELECT * FROM acme_authorizations`,
+		`CREATE TABLE acme_challenges_5 AS SELECT * FROM acme_challenges`,
+		`DROP TABLE acme_challenges`,
+		`DROP TABLE acme_authorizations`,
+	}, acmeAuthzDDL, []string{
+		`INSERT INTO acme_authorizations (` + authz + `) SELECT ` + authz + ` FROM acme_authorizations_5 ORDER BY id`,
+		`INSERT INTO acme_challenges (` + chall + `) SELECT ` + chall + ` FROM acme_challenges_5 ORDER BY id`,
+		`DROP TABLE acme_challenges_5`,
+		`DROP TABLE acme_authorizations_5`,
+	}) {
 		if _, err := t.ExecContext(ctx, stmt); err != nil {
 			return err
 		}
@@ -468,7 +543,7 @@ type step func(ctx context.Context, t *Tx) error
 // steps upgrade schema MinMigratable+i to MinMigratable+i+1. Append a
 // step for every schema change (and raise Schema to match); a reset before
 // the first release empties the list again.
-var steps = []step{migrateConnectors, migrateServerPasskey, migrateBackground, migrateACME}
+var steps = []step{migrateConnectors, migrateServerPasskey, migrateBackground, migrateACME, migrateProofs}
 
 // MinMigratable is the oldest OpenKCA schema Migrate upgrades.
 const MinMigratable = 1

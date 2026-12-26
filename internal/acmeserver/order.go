@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/netip"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -146,6 +147,17 @@ func (q *request) newOrder(string, string) error {
 		return err
 	}
 	return q.writeOrder(http.StatusCreated, o)
+}
+
+// ownAuthorization is ownOrder for authorizations.
+func (q *request) ownAuthorization(z *db.ACMEAuthorization, err error) (*db.ACMEAuthorization, error) {
+	if err != nil {
+		return nil, err
+	}
+	if z == nil || z.AccountID != q.account.ID {
+		return nil, notFound()
+	}
+	return z, nil
 }
 
 // ownOrder loads an order of the signer; other accounts' orders do not
@@ -380,7 +392,7 @@ func (q *request) serveAuthorization(id, sub string) error {
 		return notFound()
 	}
 	ctx := q.Context()
-	o, err := q.ownOrder(q.acme().OrderByAuthorization(ctx, q.c.ID, id))
+	z, err := q.ownAuthorization(q.acme().Authorization(ctx, q.c.ID, id))
 	if err != nil {
 		return err
 	}
@@ -391,21 +403,22 @@ func (q *request) serveAuthorization(id, sub string) error {
 	if err != nil {
 		return err
 	}
-	find := func() *db.ACMEAuthorization {
-		return o.Authorizations[slices.IndexFunc(o.Authorizations, func(z *db.ACMEAuthorization) bool { return z.UUID == id })]
-	}
 	if !ro {
 		if m.Status != db.ACMEDeactivated {
 			return malformed("the status can only be changed to \"deactivated\"")
 		}
-		if err := q.store.DeactivateACMEAuthorization(ctx, o, find()); err != nil && !errors.Is(err, store.ErrACMEState) {
+		if err := q.store.DeactivateACMEAuthorization(ctx, z); err != nil && !errors.Is(err, store.ErrACMEState) {
 			return err
 		}
-		if o, err = q.ownOrder(q.acme().OrderByAuthorization(ctx, q.c.ID, id)); err != nil {
+		if z, err = q.ownAuthorization(q.acme().Authorization(ctx, q.c.ID, id)); err != nil {
 			return err
 		}
 	}
-	z := find()
+	return q.writeAuthorization(http.StatusOK, z)
+}
+
+// writeAuthorization answers with an authorization object.
+func (q *request) writeAuthorization(status int, z *db.ACMEAuthorization) error {
 	v := map[string]any{"identifier": z.Name, "status": openStatus(z.Status, db.ACMEExpired, z.Expires, q.h.now()), "expires": stamp(z.Expires)}
 	if z.Wildcard {
 		v["wildcard"] = true
@@ -416,34 +429,35 @@ func (q *request) serveAuthorization(id, sub string) error {
 		if z.Status == db.ACMEPending || c.Status == db.ACMEValid || c.Status == db.ACMEInvalid || z.Method == db.ACMEManual {
 			challenges = append(challenges, q.challenge(c))
 		}
-		if c.Status == db.ACMEProcessing {
-			q.w.Header().Set("Retry-After", "2")
-		}
+		q.retryAfter(c)
 	}
 	v["challenges"] = challenges
-	return q.reply(http.StatusOK, v)
+	return q.reply(status, v)
+}
+
+// retryAfter tells the client when to look at a challenge again that is
+// being checked: less often between two rounds of tries.
+func (q *request) retryAfter(c *db.ACMEChallenge) {
+	if c.Status == db.ACMEProcessing {
+		s := int(c.NextTry.Sub(q.h.now()) / time.Second)
+		q.w.Header().Set("Retry-After", strconv.Itoa(min(max(s, 2), 10)))
+	}
 }
 
 // serveChallenge reads a challenge, or has it checked: the client says it
-// is ready with an empty object (RFC 8555, 7.5.1).
+// is ready with an empty object (RFC 8555, 7.5.1). Between two rounds of
+// tries this begins the next one at once (8.2).
 func (q *request) serveChallenge(id, sub string) error {
 	if sub != "" {
 		return notFound()
 	}
 	ctx := q.Context()
 	load := func() (*db.ACMEAuthorization, *db.ACMEChallenge, error) {
-		o, err := q.ownOrder(q.acme().OrderByChallenge(ctx, q.c.ID, id))
+		z, err := q.ownAuthorization(q.acme().AuthorizationByChallenge(ctx, q.c.ID, id))
 		if err != nil {
 			return nil, nil, err
 		}
-		for _, z := range o.Authorizations {
-			for _, c := range z.Challenges {
-				if c.UUID == id {
-					return z, c, nil
-				}
-			}
-		}
-		return nil, nil, notFound()
+		return z, z.Challenges[slices.IndexFunc(z.Challenges, func(c *db.ACMEChallenge) bool { return c.UUID == id })], nil
 	}
 	z, c, err := load()
 	if err != nil {
@@ -454,7 +468,7 @@ func (q *request) serveChallenge(id, sub string) error {
 	if err != nil {
 		return err
 	}
-	if !ro && c.Status == db.ACMEPending {
+	if !ro && (c.Status == db.ACMEPending || c.Status == db.ACMEProcessing) {
 		started, err := q.store.StartACMEChallenge(ctx, c.ID)
 		if err != nil {
 			return err
@@ -467,9 +481,7 @@ func (q *request) serveChallenge(id, sub string) error {
 		}
 	}
 	q.w.Header().Add("Link", `<`+q.url("authz", z.UUID)+`>;rel="up"`)
-	if c.Status == db.ACMEProcessing {
-		q.w.Header().Set("Retry-After", "2")
-	}
+	q.retryAfter(c)
 	return q.reply(http.StatusOK, q.challenge(c))
 }
 

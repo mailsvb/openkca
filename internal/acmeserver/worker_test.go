@@ -4,11 +4,12 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
-	"errors"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -31,7 +32,7 @@ func checked(t *testing.T, mod func(*acme.Config)) (*fixture, *acmetest.DNS, *ac
 		}
 	})
 	f.h.dial = hosts.Dial
-	f.h.retry = func(int) time.Duration { return 100 * time.Millisecond }
+	f.h.timing = func(acme.Config) timing { return timing{100 * time.Millisecond, 3 * time.Second, time.Minute} }
 	return f, d, hosts
 }
 
@@ -149,54 +150,194 @@ func TestAllChallenges(t *testing.T) {
 	}
 }
 
-// TestCheckRetried: a check that fails at first is repeated until its time
-// is up.
+// begin orders a certificate for name and has its dns-01 challenge checked.
+func begin(ctx context.Context, t *testing.T, c *client.Client, name string) (*client.Order, *client.Challenge) {
+	t.Helper()
+	o, err := c.AuthorizeOrder(ctx, client.DomainIDs(name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	z, err := c.GetAuthorization(ctx, o.AuthzURLs[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	ch := challenge(t, z, "dns-01")
+	if ch, err = c.Accept(ctx, ch); err != nil || ch.Status != "processing" {
+		t.Fatalf("accepted challenge: %+v %v", ch, err)
+	}
+	return o, ch
+}
+
+// dns01 is the stored dns-01 challenge of an order for one name.
+func (f *fixture) dns01(o *client.Order) *db.ACMEChallenge {
+	f.t.Helper()
+	for _, c := range f.stored(o.URI).Authorizations[0].Challenges {
+		if c.Type == "dns-01" {
+			return c
+		}
+	}
+	f.t.Fatal("no dns-01 challenge")
+	return nil
+}
+
+// until waits for something to become true.
+func until(t *testing.T, what string, fn func() bool) {
+	t.Helper()
+	for end := time.Now().Add(15 * time.Second); !fn(); time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatalf("timed out: %s", what)
+		}
+	}
+}
+
+// TestCheckRetried: a failing check is repeated in rounds. The order stays
+// open, and what is there later is found in a later round.
 func TestCheckRetried(t *testing.T) {
 	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	f, d, _ := checked(t, func(c *acme.Config) { c.RetrySeconds = 4 })
+	f, d, _ := checked(t, nil)
+	f.h.timing = func(acme.Config) timing { return timing{100 * time.Millisecond, 2 * time.Second, 5 * time.Second} }
 	f.run()
 	c := fast(f.registered())
-	start := func(name string) (*client.Order, *client.Challenge) {
-		t.Helper()
-		o, err := c.AuthorizeOrder(ctx, client.DomainIDs(name))
-		if err != nil {
-			t.Fatal(err)
-		}
-		z, err := c.GetAuthorization(ctx, o.AuthzURLs[0])
-		if err != nil {
-			t.Fatal(err)
-		}
-		ch := challenge(t, z, "dns-01")
-		if ch, err = c.Accept(ctx, ch); err != nil || ch.Status != "processing" {
-			t.Fatalf("accepted challenge: %+v %v", ch, err)
-		}
-		return o, ch
+	soon, ch1 := begin(ctx, t, c, "soon.internal")
+	late, ch2 := begin(ctx, t, c, "late.internal")
+	time.Sleep(200 * time.Millisecond)
+	v, _ := c.DNS01ChallengeRecord(ch1.Token)
+	d.TXT("_acme-challenge.soon.internal", v)
+	until(t, "the check of the first round", func() bool { return f.dns01(soon).Status == db.ACMEValid })
+	if s := f.dns01(soon); len(s.Tries) < 2 || len(s.Tries[0].Steps) == 0 || s.Validated.Sub(s.Started) > 2*time.Second {
+		t.Errorf("record in the first round: %+v", s)
 	}
-	late, ch := start("late.internal")
-	never, _ := start("never.internal")
-	time.Sleep(300 * time.Millisecond)
-	v, _ := c.DNS01ChallengeRecord(ch.Token)
+
+	until(t, "the end of the first round", func() bool { return f.dns01(late).Round.IsZero() })
+	s := f.dns01(late)
+	if wait := time.Until(s.NextTry); s.Status != db.ACMEProcessing || wait < time.Second || wait > 5*time.Second {
+		t.Errorf("between two rounds: %s, next try in %s", s.Status, wait)
+	}
+	n := len(s.Tries)
+	if o, err := c.GetOrder(ctx, late.URI); err != nil || o.Status != client.StatusPending {
+		t.Errorf("the order of a failing check: %+v %v", o, err)
+	}
+	z, err := c.GetAuthorization(ctx, late.AuthzURLs[0])
+	if err != nil || z.Status != client.StatusPending {
+		t.Errorf("a failing authorization: %+v %v", z, err)
+	} else if got := challenge(t, z, "dns-01"); got.Status != "processing" || got.Error == nil || !strings.Contains(got.Error.Error(), "no TXT record") {
+		t.Errorf("a failing challenge: %+v", got)
+	}
+	v, _ = c.DNS01ChallengeRecord(ch2.Token)
 	d.TXT("_acme-challenge.late.internal", v)
+	time.Sleep(300 * time.Millisecond)
+	if got := len(f.dns01(late).Tries); got != n {
+		t.Errorf("%d tries between two rounds", got-n)
+	}
 	if z, err := c.WaitAuthorization(ctx, late.AuthzURLs[0]); err != nil || z.Status != client.StatusValid {
-		t.Errorf("late record: %+v %v", z, err)
+		t.Errorf("record in the second round: %+v %v", z, err)
 	}
-	_, err := c.WaitAuthorization(ctx, never.AuthzURLs[0])
-	var ae *client.AuthorizationError
-	if !errors.As(err, &ae) || len(ae.Errors) != 1 || !strings.Contains(ae.Error(), "no TXT record") {
-		t.Errorf("no record: %v", err)
+}
+
+// TestCheckAskedAgain: between two rounds the client can have the next one
+// begin at once; a running round is not extended.
+func TestCheckAskedAgain(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	f, d, _ := checked(t, nil)
+	f.h.timing = func(acme.Config) timing { return timing{100 * time.Millisecond, 3 * time.Second, time.Hour} }
+	f.run()
+	c := fast(f.registered())
+	o, ch := begin(ctx, t, c, "a.internal")
+	round := f.dns01(o).Round
+	time.Sleep(1100 * time.Millisecond)
+	if _, err := c.Accept(ctx, ch); err != nil {
+		t.Fatal(err)
 	}
-	if _, err := c.WaitOrder(ctx, never.URI); err == nil {
-		t.Error("the order of a failed challenge is not invalid")
+	if got := f.dns01(o).Round; !got.Equal(round) {
+		t.Errorf("the running round began at %s, now at %s", round, got)
 	}
-	for _, o := range []*client.Order{late, never} {
-		s := f.stored(o.URI)
-		for _, ch := range s.Authorizations[0].Challenges {
-			if ch.Type == "dns-01" && (len(ch.Tries) < 2 || len(ch.Tries[0].Steps) == 0) {
-				t.Errorf("%s: tries %+v", s.Names[0].Value, ch.Tries)
-			}
+	until(t, "the end of the round", func() bool { return f.dns01(o).Round.IsZero() })
+	v, _ := c.DNS01ChallengeRecord(ch.Token)
+	d.TXT("_acme-challenge.a.internal", v)
+	if _, err := c.Accept(ctx, ch); err != nil {
+		t.Fatal(err)
+	}
+	if z, err := c.WaitAuthorization(ctx, o.AuthzURLs[0]); err != nil || z.Status != client.StatusValid {
+		t.Errorf("asked again: %+v %v", z, err)
+	}
+}
+
+// TestChecksEndWithOrder: once an order has expired its checks stop.
+func TestChecksEndWithOrder(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	f, _, _ := checked(t, nil)
+	f.run()
+	o, _ := begin(ctx, t, fast(f.registered()), "a.internal")
+	until(t, "the first try", func() bool { return len(f.dns01(o).Tries) > 0 })
+	if _, err := f.d.Handle.DB.SQL.Exec("UPDATE acme_orders SET expires='2020-01-01T00:00:00Z'"); err != nil {
+		t.Fatal(err)
+	}
+	f.h.expire(ctx)
+	time.Sleep(200 * time.Millisecond) // a check that ran may still end
+	n := len(f.dns01(o).Tries)
+	time.Sleep(500 * time.Millisecond)
+	if s := f.stored(o.URI); s.Status != db.ACMEInvalid || f.dns01(o).Status != db.ACMEInvalid || len(f.dns01(o).Tries) != n {
+		t.Errorf("expired: order %s, challenge %s, %d more tries", s.Status, f.dns01(o).Status, len(f.dns01(o).Tries)-n)
+	}
+}
+
+// TestChecksPerAccount: an account with many names whose hosts do not
+// answer leaves room for the others.
+func TestChecksPerAccount(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	f, d, hosts := checked(t, nil)
+	var mu sync.Mutex
+	open, most := 0, 0
+	f.h.dial = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		if !strings.HasPrefix(addr, "10.0.9.") {
+			return hosts.Dial(ctx, network, addr)
 		}
+		mu.Lock()
+		open++
+		most = max(most, open)
+		mu.Unlock()
+		<-ctx.Done()
+		mu.Lock()
+		open--
+		mu.Unlock()
+		return nil, ctx.Err()
+	}
+	busy := fast(f.registered())
+	for i := range 2 * maxChecks {
+		o, err := busy.AuthorizeOrder(ctx, client.IPIDs("10.0.9."+strconv.Itoa(i+1)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		z, err := busy.GetAuthorization(ctx, o.AuthzURLs[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := busy.Accept(ctx, challenge(t, z, "http-01")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.run()
+	until(t, "the checks of the busy account", func() bool { mu.Lock(); defer mu.Unlock(); return open == maxPerAccount })
+	start := time.Now()
+	c := fast(f.registered())
+	o, ch := begin(ctx, t, c, "a.internal")
+	v, _ := c.DNS01ChallengeRecord(ch.Token)
+	d.TXT("_acme-challenge.a.internal", v)
+	if z, err := c.WaitAuthorization(ctx, o.AuthzURLs[0]); err != nil || z.Status != client.StatusValid || time.Since(start) > 3*time.Second {
+		t.Errorf("the other account waited %s: %+v %v", time.Since(start), z, err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if most != maxPerAccount {
+		t.Errorf("%d checks of one account at the same time, want %d", most, maxPerAccount)
 	}
 }
 
@@ -252,7 +393,7 @@ func TestWaitingCheckAfterRestart(t *testing.T) {
 	for _, x := range s.Authorizations[0].Challenges {
 		if x.Type == "dns-01" {
 			x.NextTry = time.Now().Add(2 * time.Second)
-			if err := f.d.Handle.RecordACMETry(ctx, s, s.Authorizations[0], x); err != nil {
+			if err := f.d.Handle.RecordACMETry(ctx, s.Authorizations[0], x); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -265,11 +406,9 @@ func TestWaitingCheckAfterRestart(t *testing.T) {
 	}
 }
 
-func TestRetryDelay(t *testing.T) {
+func TestTiming(t *testing.T) {
 	t.Parallel()
-	for n, want := range map[int]time.Duration{1: 2 * time.Second, 2: 4 * time.Second, 4: 16 * time.Second, 5: maxRetryDelay, 1000: maxRetryDelay} {
-		if got := retryDelay(n); got != want {
-			t.Errorf("after %d: %s, want %s", n, got, want)
-		}
+	if got, want := timingOf(acme.Default()), (timing{2 * time.Second, 15 * time.Second, 90 * time.Second}); got != want {
+		t.Errorf("%+v, want %+v", got, want)
 	}
 }

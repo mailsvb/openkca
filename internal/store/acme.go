@@ -267,24 +267,47 @@ func (h *Handle) DeleteACMEAccount(ctx context.Context, c *db.Connector, a *db.A
 }
 
 // CreateACMEOrder stores a new order of an account that may have at most
-// maxOpen open ones (0: any number).
+// maxOpen open ones (0: any number). It fails with ErrACMEState when a
+// proof the order uses is not valid any more.
 func (h *Handle) CreateACMEOrder(ctx context.Context, o *db.ACMEOrder, maxOpen int) error {
 	return h.DB.Write(ctx, func(tx *db.Tx) error {
-		if maxOpen > 0 {
-			n, err := tx.ACME().OpenOrders(ctx, o.AccountID)
-			if err != nil {
-				return err
-			}
-			if n >= maxOpen {
-				return ErrACMEOrders
-			}
+		if err := acmeRoom(ctx, tx, o.AccountID, maxOpen); err != nil {
+			return err
 		}
-		return tx.ACME().InsertOrder(ctx, o)
+		ok, err := tx.ACME().InsertOrder(ctx, o)
+		if err == nil && !ok {
+			err = ErrACMEState
+		}
+		return err
 	})
 }
 
-// StartACMEChallenge queues a challenge for its check. It reports false
-// when there is nothing to check (any more).
+// acmeRoom fails with ErrACMEOrders when an account has maxOpen open orders
+// and authorizations (0: any number).
+func acmeRoom(ctx context.Context, tx *db.Tx, account int64, maxOpen int) error {
+	if maxOpen <= 0 {
+		return nil
+	}
+	n, err := tx.ACME().OpenOrders(ctx, account)
+	if err == nil && n >= maxOpen {
+		err = ErrACMEOrders
+	}
+	return err
+}
+
+// CreateACMEAuthorization stores a name an account wants to prove in
+// advance; it counts as one of its open orders.
+func (h *Handle) CreateACMEAuthorization(ctx context.Context, z *db.ACMEAuthorization, maxOpen int) error {
+	return h.DB.Write(ctx, func(tx *db.Tx) error {
+		if err := acmeRoom(ctx, tx, z.AccountID, maxOpen); err != nil {
+			return err
+		}
+		return tx.ACME().InsertAuthorization(ctx, z)
+	})
+}
+
+// StartACMEChallenge queues a challenge for its check, or begins its next
+// round of tries at once. It reports false when there is nothing to start.
 func (h *Handle) StartACMEChallenge(ctx context.Context, id int64) (started bool, err error) {
 	err = h.DB.Write(ctx, func(tx *db.Tx) error {
 		started, err = tx.ACME().StartChallenge(ctx, id, time.Now())
@@ -294,42 +317,42 @@ func (h *Handle) StartACMEChallenge(ctx context.Context, id int64) (started bool
 }
 
 // RecordACMETry stores the outcome of a check of the challenge ch, which
-// proves the authorization z of the order o: a valid challenge makes its
-// authorization valid, and the order ready once all are; an invalid one
-// makes the authorization and the order invalid. An outcome that comes too
+// proves the authorization z: a valid challenge makes it valid until
+// z.Expires, and its order ready once all are. An outcome that comes too
 // late (the order was closed or accepted meanwhile) is dropped.
-func (h *Handle) RecordACMETry(ctx context.Context, o *db.ACMEOrder, z *db.ACMEAuthorization, ch *db.ACMEChallenge) error {
+func (h *Handle) RecordACMETry(ctx context.Context, z *db.ACMEAuthorization, ch *db.ACMEChallenge) error {
 	return h.DB.Write(ctx, func(tx *db.Tx) error {
-		t, now := tx.ACME(), time.Now()
-		ok, err := t.RecordTry(ctx, ch)
-		if err != nil || !ok {
+		t := tx.ACME()
+		if ok, err := t.RecordTry(ctx, ch); err != nil || !ok || ch.Status != db.ACMEValid {
 			return err
 		}
-		switch ch.Status {
-		case db.ACMEValid:
-			if ok, err = t.SetAuthorization(ctx, z.ID, db.ACMEValid, ch.Type, now); err != nil || !ok {
-				return err
-			}
-			_, err = t.ReadyOrder(ctx, o.ID)
-		case db.ACMEInvalid:
-			if ok, err = t.SetAuthorization(ctx, z.ID, db.ACMEInvalid, "", now); err != nil || !ok {
-				return err
-			}
-			_, err = t.CloseOrder(ctx, o.ID, ch.Error, now)
+		ok, err := t.ValidateAuthorization(ctx, z.ID, ch.Type, z.Expires, time.Now())
+		if err != nil || !ok || z.Advance() {
+			return err
 		}
+		_, err = t.ReadyOrder(ctx, z.OrderID)
 		return err
 	})
 }
 
 // DeactivateACMEAuthorization ends an authorization at the client's
-// request; an order that still needs it ends too.
-func (h *Handle) DeactivateACMEAuthorization(ctx context.Context, o *db.ACMEOrder, z *db.ACMEAuthorization) error {
-	return h.acmeChange(ctx, "", "", func(tx *db.Tx) (bool, error) {
+// request; open orders that need it end too.
+func (h *Handle) DeactivateACMEAuthorization(ctx context.Context, z *db.ACMEAuthorization) error {
+	return h.deactivateACMEAuthorization(ctx, "", "", z)
+}
+
+// RevokeACMEProof is DeactivateACMEAuthorization by the administrator.
+func (h *Handle) RevokeACMEProof(ctx context.Context, c *db.Connector, a *db.ACMEAccount, z *db.ACMEAuthorization) error {
+	return h.deactivateACMEAuthorization(ctx, "acme.authorization_deactivate", acmeText(c, "account", a.UUID)+": "+z.Name.Value, z)
+}
+
+func (h *Handle) deactivateACMEAuthorization(ctx context.Context, action, detail string, z *db.ACMEAuthorization) error {
+	return h.acmeChange(ctx, action, detail, func(tx *db.Tx) (bool, error) {
 		ok, err := tx.ACME().DeactivateAuthorization(ctx, z.ID)
 		if !ok || err != nil {
 			return ok, err
 		}
-		_, err = tx.ACME().CloseOrder(ctx, o.ID, &db.ACMEProblem{Type: acmeErrUnauthorized, Status: 403,
+		_, err = tx.ACME().CloseProofOrders(ctx, z, &db.ACMEProblem{Type: acmeErrUnauthorized, Status: 403,
 			Detail: "the authorization for " + z.Name.Value + " was deactivated"}, time.Now())
 		return true, err
 	})
@@ -391,7 +414,8 @@ func FinishACMEOrder(o *db.ACMEOrder) func(context.Context, *db.Tx, int64, strin
 	}
 }
 
-// ExpireACMEOrders ends the open orders whose time is up.
+// ExpireACMEOrders ends the open orders, and the names yet to be proven in
+// advance, whose time is up.
 func (h *Handle) ExpireACMEOrders(ctx context.Context) (n int, err error) {
 	// Mostly there are none: do not start a write transaction for that.
 	if n, err = h.DB.ACME().ExpiredOrders(ctx, time.Now()); err != nil || n == 0 {
@@ -400,6 +424,11 @@ func (h *Handle) ExpireACMEOrders(ctx context.Context) (n int, err error) {
 	err = h.DB.Write(ctx, func(tx *db.Tx) error {
 		n, err = tx.ACME().ExpireOrders(ctx, &db.ACMEProblem{Type: acmeErrUnauthorized, Status: 403,
 			Detail: "the order expired before it was completed"}, time.Now())
+		if err != nil {
+			return err
+		}
+		z, err := tx.ACME().ExpireAuthorizations(ctx, time.Now())
+		n += z
 		return err
 	})
 	return n, err
@@ -409,8 +438,8 @@ func (h *Handle) ExpireACMEOrders(ctx context.Context) (n int, err error) {
 // that a long backlog does not block the database.
 const cleanBatch = 200
 
-// CleanACME deletes a connector's orders that finished more than orderDays
-// ago and moves the certificates it issued to the trash that expired more
+// CleanACME deletes a connector's orders that finished, and names proven in
+// advance that expired, more than orderDays ago and moves the certificates it issued to the trash that expired more
 // than certDays ago; 0 leaves either alone.
 func (h *Handle) CleanACME(ctx context.Context, c *db.Connector, orderDays, certDays int) (orders, certs int, err error) {
 	now := time.Now()
@@ -419,6 +448,12 @@ func (h *Handle) CleanACME(ctx context.Context, c *db.Connector, orderDays, cert
 			if orders, err = tx.ACME().DeleteOldOrders(ctx, c.ID, now.AddDate(0, 0, -orderDays), now); err != nil {
 				return err
 			}
+			// After the orders: they keep the proofs they used.
+			n, err := tx.ACME().DeleteOldAuthorizations(ctx, c.ID, now.AddDate(0, 0, -orderDays))
+			if err != nil {
+				return err
+			}
+			orders += n
 		}
 		if certDays <= 0 {
 			return nil

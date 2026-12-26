@@ -245,7 +245,7 @@ func TestACMEOrders(t *testing.T) {
 		} else {
 			ch.Error = &db.ACMEProblem{Type: ACMEErrPrefix + "dns", Detail: "no record"}
 		}
-		if err := f.h.RecordACMETry(ctx, o, o.Authorizations[z], ch); err != nil {
+		if err := f.h.RecordACMETry(ctx, o.Authorizations[z], ch); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -260,7 +260,7 @@ func TestACMEOrders(t *testing.T) {
 			t.Error("a running challenge started again")
 		}
 	}
-	if due, err := f.h.DB.ACME().DueChallenges(ctx, time.Now(), 10); err != nil || len(due) != 2 || due[0].Thumbprint != "one" {
+	if due, err := f.h.DB.ACME().DueChallenges(ctx, time.Now(), 4, 10); err != nil || len(due) != 2 || due[0].Thumbprint != "one" {
 		t.Errorf("due: %+v %v", due, err)
 	}
 	try(o, 0, 0, db.ACMEValid)
@@ -301,14 +301,32 @@ func TestACMEOrders(t *testing.T) {
 		t.Errorf("finished order: %+v", got)
 	}
 
-	// A failed challenge ends the order.
+	// A failing challenge leaves the order open; between two rounds of tries
+	// it can be started again.
 	o = f.order(a, "a.internal", "b.internal")
-	f.h.StartACMEChallenge(ctx, o.Authorizations[0].Challenges[0].ID)
-	try(o, 0, 0, db.ACMEInvalid)
+	ch := o.Authorizations[0].Challenges[0]
+	f.h.StartACMEChallenge(ctx, ch.ID)
+	ch.NextTry = time.Now().Add(time.Hour)
+	try(o, 0, 0, db.ACMEProcessing)
 	got := f.reload(o)
-	if got.Status != db.ACMEInvalid || got.Error == nil || got.Error.Detail != "no record" ||
-		got.Authorizations[0].Status != db.ACMEInvalid || got.Authorizations[1].Status != db.ACMEDeactivated {
-		t.Errorf("failed order: %+v", got)
+	if c := got.Authorizations[0].Challenges[0]; got.Status != db.ACMEPending || got.Error != nil || c.Error == nil ||
+		c.Error.Detail != "no record" || !c.Round.IsZero() || c.NextTry.IsZero() {
+		t.Errorf("failing order: %+v, challenge %+v", got, c)
+	}
+	if ok, err := f.h.StartACMEChallenge(ctx, ch.ID); err != nil || !ok {
+		t.Errorf("next round: %v %v", ok, err)
+	}
+	if c := f.reload(o).Authorizations[0].Challenges[0]; c.Round.IsZero() || time.Until(c.NextTry) > 0 {
+		t.Errorf("next round: %+v", c)
+	}
+	if ok, _ := f.h.StartACMEChallenge(ctx, ch.ID); ok {
+		t.Error("a running round started again")
+	}
+	if err := f.h.RejectACMEOrder(ctx, f.c, o); err != nil {
+		t.Fatal(err)
+	}
+	if got = f.reload(o); got.Authorizations[0].Challenges[0].Status != db.ACMEInvalid || got.Authorizations[1].Status != db.ACMEDeactivated {
+		t.Errorf("rejected order: %+v", got)
 	}
 	if ok, _ := f.h.StartACMEChallenge(ctx, o.Authorizations[1].Challenges[0].ID); ok {
 		t.Error("challenge of a closed order started")
@@ -320,7 +338,7 @@ func TestACMEOrders(t *testing.T) {
 	if err := f.h.AcceptACMEOrder(ctx, f.c, o); err != nil {
 		t.Fatal(err)
 	}
-	try(o, 0, 0, db.ACMEInvalid)
+	try(o, 0, 0, db.ACMEValid)
 	if got := f.reload(o); got.Status != db.ACMEReady || got.Authorizations[0].Method != db.ACMEManual {
 		t.Errorf("accepted order: %+v", got)
 	}
