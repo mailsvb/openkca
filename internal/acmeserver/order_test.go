@@ -331,3 +331,194 @@ func TestDeactivateAuthorization(t *testing.T) {
 		t.Errorf("order: %s", got.Status)
 	}
 }
+
+// inAdvance starts proving a name before an order.
+func inAdvance(t *testing.T, c *client.Client, id client.AuthzID) *client.Authorization {
+	t.Helper()
+	var z *client.Authorization
+	var err error
+	if id.Type == "ip" {
+		z, err = c.AuthorizeIP(context.Background(), id.Value)
+	} else {
+		z, err = c.Authorize(context.Background(), id.Value)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return z
+}
+
+// proven has an account prove a name in advance, as the worker records it.
+func (f *fixture) proven(c *client.Client, id client.AuthzID, typ string, expires time.Time) *client.Authorization {
+	f.t.Helper()
+	ctx := context.Background()
+	z := inAdvance(f.t, c, id)
+	s := f.authz(z.URI)
+	for _, x := range s.Challenges {
+		if x.Type == typ {
+			if ok, err := f.d.Handle.StartACMEChallenge(ctx, x.ID); err != nil || !ok {
+				f.t.Fatalf("start: %v %v", ok, err)
+			}
+			x.Status, x.Validated, s.Expires = db.ACMEValid, time.Now(), expires
+			if err := f.d.Handle.RecordACMETry(ctx, s, x); err != nil {
+				f.t.Fatal(err)
+			}
+		}
+	}
+	if s = f.authz(z.URI); s.Status != db.ACMEValid || s.Method != typ {
+		f.t.Fatalf("proof: %+v", s)
+	}
+	return z
+}
+
+// authz returns the stored authorization of its URL.
+func (f *fixture) authz(uri string) *db.ACMEAuthorization {
+	f.t.Helper()
+	z, err := f.d.Handle.DB.ACME().Authorization(context.Background(), f.c.ID, uri[strings.LastIndex(uri, "/")+1:])
+	if err != nil || z == nil {
+		f.t.Fatalf("authorization %s: %v", uri, err)
+	}
+	return z
+}
+
+func TestNewAuthz(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := newFixture(t, func(c *acme.Config) { c.MaxOrders = 4 })
+	c, other := f.registered(), f.registered()
+	tomorrow := time.Now().Add(24 * time.Hour)
+
+	z := inAdvance(t, c, client.AuthzID{Type: "dns", Value: "A.internal"})
+	if z.Status != client.StatusPending || z.Identifier.Value != "a.internal" || len(z.Challenges) != 3 || !strings.HasPrefix(z.URI, f.url("authz/")) ||
+		z.Expires.Sub(tomorrow).Abs() > time.Minute {
+		t.Errorf("new authorization: %+v", z)
+	}
+	if z := inAdvance(t, c, client.AuthzID{Type: "ip", Value: "10.0.0.1"}); len(z.Challenges) != 2 {
+		t.Errorf("%d challenges for an address", len(z.Challenges))
+	}
+	if _, err := other.GetAuthorization(ctx, z.URI); err == nil {
+		t.Error("another account reads it")
+	}
+	for name, typ := range map[string]string{"*.a.internal": "malformed", "a.example.org": "rejectedIdentifier", "": "rejectedIdentifier"} {
+		_, err := c.Authorize(ctx, name)
+		wantProblem(t, err, typ)
+	}
+
+	// Only pending so far: an order needs its own authorization. Both count
+	// as open.
+	o, err := c.AuthorizeOrder(ctx, client.DomainIDs("a.internal"))
+	if err != nil || o.Status != client.StatusPending || o.AuthzURLs[0] == z.URI {
+		t.Errorf("order without a proof: %+v %v", o, err)
+	}
+	inAdvance(t, c, client.AuthzID{Type: "dns", Value: "c.internal"})
+	c.RetryBackoff = func(int, *http.Request, *http.Response) time.Duration { return -1 }
+	_, err = c.Authorize(ctx, "d.internal")
+	wantProblem(t, err, "rateLimited")
+	_, err = c.AuthorizeOrder(ctx, client.DomainIDs("d.internal"))
+	wantProblem(t, err, "rateLimited")
+
+	// Deactivated accounts have nothing open.
+	if err := c.DeactivateReg(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if s := f.authz(z.URI); s.Status != db.ACMEDeactivated {
+		t.Errorf("after the account ended: %s", s.Status)
+	}
+}
+
+// TestProofs uses names proven in advance for orders.
+func TestProofs(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := newFixture(t, nil)
+	c, other := f.registered(), f.registered()
+	name := func(n string) client.AuthzID { return client.AuthzID{Type: "dns", Value: n} }
+	soon, tomorrow := time.Now().Add(time.Hour), time.Now().Add(36*time.Hour)
+	order := func(c *client.Client, names ...string) *client.Order {
+		t.Helper()
+		o, err := c.AuthorizeOrder(ctx, client.DomainIDs(names...))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return o
+	}
+	a, b := f.proven(c, name("a.internal"), "http-01", tomorrow), f.proven(c, name("b.internal"), "dns-01", soon)
+
+	// Every name is proven: the order is ready at once, until the first
+	// proof ends. A second order uses the same proof.
+	o := order(c, "a.internal", "b.internal")
+	if o.Status != client.StatusReady || !slices.Contains(o.AuthzURLs, a.URI) || !slices.Contains(o.AuthzURLs, b.URI) || o.Expires.Sub(soon).Abs() > 2*time.Second {
+		t.Fatalf("order with two proofs: %+v", o)
+	}
+	for _, names := range [][]string{{"a.internal", "b.internal"}, {"a.internal"}} {
+		if len(names) == 1 {
+			o = order(c, names...)
+		}
+		der, _, err := c.CreateOrderCert(ctx, o.FinalizeURL, csr(t, ecKey(t), x509.CertificateRequest{DNSNames: names}), false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if leaf, _ := x509.ParseCertificate(der[0]); !slices.Equal(leaf.DNSNames, names) {
+			t.Errorf("certificate for %v", leaf.DNSNames)
+		}
+	}
+
+	// One name of two is proven: only the other one is left.
+	mixed := order(c, "a.internal", "new.internal")
+	if mixed.Status != client.StatusPending || !slices.Contains(mixed.AuthzURLs, a.URI) || len(mixed.AuthzURLs) != 2 {
+		t.Errorf("order with one proof: %+v", mixed)
+	}
+	if err := f.d.Handle.AcceptACMEOrder(ctx, f.c, f.stored(mixed.URI)); err != nil {
+		t.Fatal(err)
+	}
+	if s := f.stored(mixed.URI); s.Status != db.ACMEReady {
+		t.Errorf("accepted by hand: %s", s.Status)
+	}
+
+	// No proof: another account's, a wildcard, one about to end, one by a
+	// challenge type that is off now.
+	f.proven(c, name("short.internal"), "http-01", time.Now().Add(5*time.Minute))
+	f.proven(c, name("alpn.internal"), "tls-alpn-01", tomorrow)
+	f.configure(func(c *acme.Config) { c.Challenges = []string{"http-01", "dns-01"} })
+	for _, o := range []*client.Order{order(other, "a.internal"), order(c, "*.a.internal"), order(c, "short.internal"), order(c, "alpn.internal")} {
+		if o.Status != client.StatusPending {
+			t.Errorf("order for %v is %s", o.Identifiers, o.Status)
+		}
+	}
+
+	// A proof lets an account revoke a certificate of another one.
+	mine := order(c, "a.internal")
+	der, _, err := c.CreateOrderCert(ctx, mine.FinalizeURL, csr(t, ecKey(t), x509.CertificateRequest{DNSNames: []string{"a.internal"}}), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantProblem(t, other.RevokeCert(ctx, nil, der[0], client.CRLReasonUnspecified), "unauthorized")
+	f.proven(other, name("a.internal"), "http-01", tomorrow)
+	if err := other.RevokeCert(ctx, nil, der[0], client.CRLReasonUnspecified); err != nil {
+		t.Errorf("revoked by a proof: %v", err)
+	}
+
+	// Deactivating the proof ends the open orders that use it, and no other.
+	rest := order(c, "b.internal")
+	if err := c.RevokeAuthorization(ctx, a.URI); err != nil {
+		t.Fatal(err)
+	}
+	if s := f.stored(mixed.URI); s.Status != db.ACMEInvalid || s.Error == nil {
+		t.Errorf("order with a deactivated proof: %+v", s)
+	}
+	if s := f.stored(mine.URI); s.Status != db.ACMEValid {
+		t.Errorf("finished order: %s", s.Status)
+	}
+	if s := f.stored(rest.URI); s.Status != db.ACMEReady {
+		t.Errorf("order with another proof: %s", s.Status)
+	}
+	if o := order(c, "a.internal"); o.Status != client.StatusPending {
+		t.Errorf("a deactivated proof was used: %+v", o)
+	}
+
+	// Once its time is up it is expired for the client.
+	f.h.now = func() time.Time { return soon.Add(time.Minute) }
+	if z, err := c.GetAuthorization(ctx, b.URI); err != nil || z.Status != client.StatusExpired {
+		t.Errorf("expired proof: %+v %v", z, err)
+	}
+}

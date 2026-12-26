@@ -236,6 +236,36 @@ func TestCheckRetried(t *testing.T) {
 	}
 }
 
+// TestCheckInAdvance proves a name before the order, which is ready at once.
+func TestCheckInAdvance(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	f, d, _ := checked(t, func(c *acme.Config) { c.ProofHours = 48 })
+	f.run()
+	c := fast(f.registered())
+	z, err := c.Authorize(ctx, "a.internal")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ch := challenge(t, z, "dns-01")
+	v, _ := c.DNS01ChallengeRecord(ch.Token)
+	d.TXT("_acme-challenge.a.internal", v)
+	if _, err := c.Accept(ctx, ch); err != nil {
+		t.Fatal(err)
+	}
+	if z, err = c.WaitAuthorization(ctx, z.URI); err != nil || z.Status != client.StatusValid || time.Until(z.Expires) < 47*time.Hour {
+		t.Fatalf("authorization: %+v %v", z, err)
+	}
+	o, err := c.AuthorizeOrder(ctx, client.DomainIDs("a.internal"))
+	if err != nil || o.Status != client.StatusReady {
+		t.Fatalf("order: %+v %v", o, err)
+	}
+	if _, _, err := c.CreateOrderCert(ctx, o.FinalizeURL, csr(t, ecKey(t), x509.CertificateRequest{DNSNames: []string{"a.internal"}}), true); err != nil {
+		t.Error(err)
+	}
+}
+
 // TestCheckAskedAgain: between two rounds the client can have the next one
 // begin at once; a running round is not extended.
 func TestCheckAskedAgain(t *testing.T) {

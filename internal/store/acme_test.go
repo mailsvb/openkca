@@ -403,6 +403,41 @@ func TestACMECleanup(t *testing.T) {
 		t.Error("the wrong certificates are in the trash")
 	}
 
+	// Names proven in advance: expired ones go, but not while an order
+	// shows them.
+	advance := func(name string) *db.ACMEAuthorization {
+		t.Helper()
+		z := &db.ACMEAuthorization{AccountID: a.ID, Name: db.ACMEName{Type: "dns", Value: name}, Expires: time.Now().Add(time.Hour)}
+		if err := f.h.CreateACMEAuthorization(ctx, z, 0); err != nil {
+			t.Fatal(err)
+		}
+		return z
+	}
+	pending, unused, used := advance("pending.internal"), advance("unused.internal"), advance("used.internal")
+	f.exec("UPDATE acme_authorizations SET status='valid', method='dns-01' WHERE id IN (?, ?)", unused.ID, used.ID)
+	uses := &db.ACMEOrder{ConnectorID: f.c.ID, AccountID: a.ID, Names: []db.ACMEName{used.Name}, Expires: time.Now().Add(time.Minute),
+		Authorizations: []*db.ACMEAuthorization{used}}
+	if err := f.h.CreateACMEOrder(ctx, uses, 0); err != nil || uses.Status != db.ACMEReady {
+		t.Fatalf("order with a proof: %s %v", uses.Status, err)
+	}
+	f.exec("UPDATE acme_authorizations SET expires='2020-01-01T00:00:00Z' WHERE account IS NOT NULL")
+	if err := f.h.CreateACMEOrder(ctx, &db.ACMEOrder{ConnectorID: f.c.ID, AccountID: a.ID, Expires: time.Now(),
+		Authorizations: []*db.ACMEAuthorization{used}}, 0); !errors.Is(err, ErrACMEState) {
+		t.Errorf("order with an expired proof: %v", err)
+	}
+	if n, err := f.h.ExpireACMEOrders(ctx); err != nil || n != 1 {
+		t.Errorf("expired %d in advance, %v", n, err)
+	}
+	if z, _ := f.h.DB.ACME().AuthorizationByID(ctx, pending.ID); z == nil || z.Status != db.ACMEExpired {
+		t.Errorf("pending one: %+v", z)
+	}
+	if n, _, err := f.h.CleanACME(ctx, f.c, 90, 30); err != nil || n != 2 {
+		t.Errorf("cleanup of what was proven in advance: %d %v", n, err)
+	}
+	if got := f.reload(uses); len(got.Authorizations) != 1 || got.Authorizations[0].ID != used.ID {
+		t.Errorf("the order lost its proof: %+v", got)
+	}
+
 	// Deleting the account keeps the certificate, and revokes it on request.
 	n, err := f.h.DeleteACMEAccount(ctx, f.c, a, true)
 	if err != nil || n != 1 {

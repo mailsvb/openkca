@@ -92,8 +92,69 @@ func (q *request) checkName(n db.ACMEName) (db.ACMEName, *problem) {
 	return db.ACMEName{Type: n.Type, Value: norm}, nil
 }
 
+// authorization is a new one for a name checkName has allowed.
+func (q *request) authorization(n db.ACMEName) *db.ACMEAuthorization {
+	z := &db.ACMEAuthorization{AccountID: q.account.ID, Name: n}
+	z.Name.Value, z.Wildcard = strings.CutPrefix(n.Value, "*.")
+	for _, t := range q.cfg.Offered(n.Type, z.Wildcard) {
+		z.Challenges = append(z.Challenges, &db.ACMEChallenge{Type: t, Token: token()})
+	}
+	return z
+}
+
+// openLimit answers a client that has too much to complete.
+func openLimit() error { return rateLimited("the account has too many open orders", time.Hour) }
+
+// newAuthz lets a client prove a name before it orders a certificate (RFC
+// 8555, 7.4.1). Every request starts a new authorization.
+func (q *request) newAuthz(string, string) error {
+	var m struct {
+		Identifier db.ACMEName `json:"identifier"`
+	}
+	if ro, err := q.payload(&m); err != nil {
+		return err
+	} else if ro || m.Identifier == (db.ACMEName{}) {
+		return malformed("the authorization has no identifier")
+	}
+	if strings.HasPrefix(m.Identifier.Value, "*.") {
+		return malformed("wildcard names cannot be proven in advance: order a certificate with the name")
+	}
+	n, p := q.checkName(m.Identifier)
+	if p != nil {
+		return p
+	}
+	z := q.authorization(n)
+	z.Expires = q.h.now().Add(time.Duration(q.cfg.ProofHours) * time.Hour)
+	err := q.store.CreateACMEAuthorization(q.Context(), z, q.cfg.MaxOrders)
+	if errors.Is(err, store.ErrACMEOrders) {
+		return openLimit()
+	}
+	if err != nil {
+		return err
+	}
+	q.w.Header().Set("Location", q.url("authz", z.UUID))
+	return q.writeAuthorization(http.StatusCreated, z)
+}
+
+// minProof is how long a proof must still be valid for a new order, so that
+// the client has the time to complete it.
+const minProof = 10 * time.Minute
+
+// proof picks the proof for a name of an order: one by a challenge that is
+// still offered.
+func (q *request) proof(proofs []*db.ACMEAuthorization, n db.ACMEName) *db.ACMEAuthorization {
+	offered := q.cfg.Offered(n.Type, false)
+	i := slices.IndexFunc(proofs, func(z *db.ACMEAuthorization) bool { return z.Name == n && slices.Contains(offered, z.Method) })
+	if i < 0 {
+		return nil
+	}
+	return proofs[i]
+}
+
 // newOrder starts an order (RFC 8555, 7.4). The connector's rules for names
-// apply here already, so that a client does not prove names in vain.
+// apply here already, so that a client does not prove names in vain. Names
+// the account has proven in advance need no other proof; the order ends
+// with the first of those proofs.
 func (q *request) newOrder(string, string) error {
 	var m struct {
 		Identifiers []db.ACMEName `json:"identifiers"`
@@ -112,6 +173,10 @@ func (q *request) newOrder(string, string) error {
 		return malformed("the order has %d identifiers, at most %d are allowed", len(m.Identifiers), limit)
 	}
 	o := &db.ACMEOrder{ConnectorID: q.c.ID, AccountID: q.account.ID, Expires: q.h.now().Add(time.Duration(q.cfg.OrderHours) * time.Hour)}
+	proofs, err := q.acme().Proofs(q.Context(), q.account.ID, q.h.now().Add(minProof))
+	if err != nil {
+		return err
+	}
 	var refused []*problem
 	for _, n := range m.Identifiers {
 		n, p := q.checkName(n)
@@ -123,10 +188,11 @@ func (q *request) newOrder(string, string) error {
 			continue
 		}
 		o.Names = append(o.Names, n)
-		z := &db.ACMEAuthorization{Name: n}
-		z.Name.Value, z.Wildcard = strings.CutPrefix(n.Value, "*.")
-		for _, t := range q.cfg.Offered(n.Type, z.Wildcard) {
-			z.Challenges = append(z.Challenges, &db.ACMEChallenge{Type: t, Token: token()})
+		z := q.proof(proofs, n)
+		if z == nil {
+			z = q.authorization(n)
+		} else if z.Expires.Before(o.Expires) {
+			o.Expires = z.Expires
 		}
 		o.Authorizations = append(o.Authorizations, z)
 	}
@@ -139,12 +205,12 @@ func (q *request) newOrder(string, string) error {
 		p.Subproblems = refused
 		return p
 	}
-	err := q.store.CreateACMEOrder(q.Context(), o, q.cfg.MaxOrders)
+	err = q.store.CreateACMEOrder(q.Context(), o, q.cfg.MaxOrders)
 	if errors.Is(err, store.ErrACMEOrders) {
-		return rateLimited("the account has too many open orders", time.Hour)
+		return openLimit()
 	}
 	if err != nil {
-		return err
+		return stateProblem(err)
 	}
 	return q.writeOrder(http.StatusCreated, o)
 }
@@ -419,7 +485,11 @@ func (q *request) serveAuthorization(id, sub string) error {
 
 // writeAuthorization answers with an authorization object.
 func (q *request) writeAuthorization(status int, z *db.ACMEAuthorization) error {
-	v := map[string]any{"identifier": z.Name, "status": openStatus(z.Status, db.ACMEExpired, z.Expires, q.h.now()), "expires": stamp(z.Expires)}
+	state := openStatus(z.Status, db.ACMEExpired, z.Expires, q.h.now())
+	if z.Expired(q.h.now()) {
+		state = db.ACMEExpired
+	}
+	v := map[string]any{"identifier": z.Name, "status": state, "expires": stamp(z.Expires)}
 	if z.Wildcard {
 		v["wildcard"] = true
 	}

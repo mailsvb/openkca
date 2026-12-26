@@ -118,6 +118,12 @@ type ACMEAuthorization struct {
 // Advance reports whether the name is proven in advance, not for one order.
 func (z *ACMEAuthorization) Advance() bool { return z.OrderID == 0 }
 
+// Expired reports whether a name proven in advance is no proof any more:
+// its status stays valid, for the orders that used it.
+func (z *ACMEAuthorization) Expired(now time.Time) bool {
+	return z.Advance() && z.Status == ACMEValid && !z.Expires.After(now)
+}
+
 // ACMEChallenge is one way to prove an authorization.
 type ACMEChallenge struct {
 	ID        int64

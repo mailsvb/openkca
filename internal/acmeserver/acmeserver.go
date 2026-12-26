@@ -187,6 +187,7 @@ var resources = map[string]struct {
 	"new-account": {byKey: true, serve: (*request).newAccount},
 	"acct":        {id: true, serve: (*request).serveAccount},
 	"key-change":  {serve: (*request).keyChange},
+	"new-authz":   {serve: (*request).newAuthz},
 	"new-order":   {serve: (*request).newOrder},
 	"order":       {id: true, serve: (*request).serveOrder},
 	"authz":       {id: true, serve: (*request).serveAuthorization},
@@ -249,6 +250,7 @@ func (q *request) directory() error {
 	return q.reply(http.StatusOK, map[string]any{
 		"newNonce":   q.url("new-nonce"),
 		"newAccount": q.url("new-account"),
+		"newAuthz":   q.url("new-authz"),
 		"newOrder":   q.url("new-order"),
 		"revokeCert": q.url("revoke-cert"),
 		"keyChange":  q.url("key-change"),
