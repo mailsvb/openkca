@@ -58,6 +58,9 @@ type Checker struct {
 // NewChecker returns the checker for a valid connector configuration.
 func NewChecker(c Config) *Checker {
 	k := &Checker{}
+	if c.SystemDNS {
+		k.Servers = append(k.Servers, netip.AddrPort{})
+	}
 	for _, s := range c.DNS {
 		if a, err := ParseDNSServer(s); err == nil {
 			k.Servers = append(k.Servers, a)

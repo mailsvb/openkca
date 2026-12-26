@@ -230,10 +230,15 @@ func TestDirectory(t *testing.T) {
 
 	// A configured address replaces the request's.
 	f.h.opt.BaseURL = "https://ca.example.org"
-	if d, err := f.client(ecKey(t)).Discover(context.Background()); err != nil || d.NonceURL != "https://ca.example.org/acme/web/new-nonce" {
+	f.configure(nil)
+	if d, err := f.client(ecKey(t)).Discover(context.Background()); err != nil || d.NonceURL != "https://ca.example.org/acme/web/new-nonce" ||
+		d.Terms != "https://ca.example.org/tos" {
 		t.Errorf("directory with a base URL: %+v %v", d, err)
 	}
 	f.h.opt.BaseURL = ""
+	if d, err := f.client(ecKey(t)).Discover(context.Background()); err != nil || d.Terms != f.ts.URL+"/tos" {
+		t.Errorf("directory with the built-in terms: %+v %v", d, err)
+	}
 
 	f.c.Enabled = false
 	f.configure(nil)
@@ -312,6 +317,28 @@ func TestAccounts(t *testing.T) {
 	}
 	_, err = f.client(key).Register(ctx, &client.Account{}, client.AcceptTOS)
 	wantProblem(t, err, "unauthorized")
+}
+
+// TestTermsOptional registers with and without agreeing to the terms where
+// that is optional; what the client said is recorded.
+func TestTermsOptional(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := newFixture(t, func(c *acme.Config) { c.TermsRequired = false })
+	agreed := func() bool {
+		t.Helper()
+		l, err := f.d.Handle.DB.ACME().Accounts(ctx, f.c.ID)
+		if err != nil || len(l) == 0 {
+			t.Fatalf("%d accounts, %v", len(l), err)
+		}
+		return l[0].Terms
+	}
+	if _, err := f.client(ecKey(t)).Register(ctx, &client.Account{}, func(string) bool { return false }); err != nil || agreed() {
+		t.Errorf("without agreeing: %v, recorded as agreed: %v", err, agreed())
+	}
+	if _, err := f.client(ecKey(t)).Register(ctx, &client.Account{}, client.AcceptTOS); err != nil || !agreed() {
+		t.Errorf("agreeing: %v, recorded as agreed: %v", err, agreed())
+	}
 }
 
 func TestExternalAccountBinding(t *testing.T) {

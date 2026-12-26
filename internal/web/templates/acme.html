@@ -8,6 +8,8 @@
     <label class="toggle"><input type="checkbox" name="a.eab" value="1"{{if $a.EAB}} checked{{end}}><span class="toggle-track" aria-hidden="true"></span><span>{{T "connector.acme.eab"}}</span></label>
     <label for="a-terms">{{T "connector.acme.terms"}}</label>
     <input type="url" id="a-terms" name="a.terms" value="{{$a.Terms}}" placeholder="{{T "connector.acme.terms.ph"}}">
+    <span></span>
+    <label class="toggle"><input type="checkbox" name="a.termsreq" value="1"{{if $a.TermsRequired}} checked{{end}}><span class="toggle-track" aria-hidden="true"></span><span>{{T "connector.acme.termsreq"}}</span></label>
   </div>
 </section>
 
@@ -16,14 +18,14 @@
   <div class="grid-form">
     <span>{{T "connector.acme.challenges"}}</span>
     <div class="checks">{{range .Data.Challenges}}<label><input type="checkbox" name="a.ch.{{.}}" value="1"{{if has $a.Challenges .}} checked{{end}}> {{T (print "connector.acme.challenge." .)}}</label>{{end}}</div>
+    <span></span>
+    <label class="toggle"><input type="checkbox" name="a.systemdns" value="1"{{if $a.SystemDNS}} checked{{end}} data-hides="a-publicdns"><span class="toggle-track" aria-hidden="true"></span><span>{{T "connector.acme.systemdns"}}</span></label>
     <label for="a-dns">{{T "connector.acme.dns"}}</label>
     <input type="text" id="a-dns" name="a.dns" value="{{join $a.DNS ", "}}" class="mono">
     <label for="a-networks">{{T "connector.acme.networks"}}</label>
     <input type="text" id="a-networks" name="a.networks" value="{{join $a.Networks ", "}}" class="mono" placeholder="{{T "connector.acme.networks.ph"}}">
-    <label for="a-retry">{{T "connector.acme.retry"}}</label>
-    <input type="number" id="a-retry" name="a.retry" value="{{$a.RetrySeconds}}" min="0" max="3600">
   </div>
-  {{if $cf.PublicDNS}}<p class="warn small" role="note">{{T "connector.acme.publicdns"}}</p>{{end}}
+  {{if $cf.PublicDNS}}<p class="warn small" role="note" id="a-publicdns"{{if $a.SystemDNS}} hidden{{end}}>{{T "connector.acme.publicdns"}}</p>{{end}}
 </section>
 
 <section class="card">
@@ -31,6 +33,12 @@
   <div class="grid-form">
     <label for="a-hours">{{T "connector.acme.hours"}}</label>
     <input type="number" id="a-hours" name="a.hours" value="{{$a.OrderHours}}" min="1" max="720" required>
+    <label for="a-retry">{{T "connector.acme.retry"}}</label>
+    <input type="number" id="a-retry" name="a.retry" value="{{$a.RetrySeconds}}" min="0" max="3600">
+    <label for="a-recheck">{{T "connector.acme.recheck"}}</label>
+    <input type="number" id="a-recheck" name="a.recheck" value="{{$a.RecheckSeconds}}" min="10" max="3600" required>
+    <label for="a-proofhours">{{T "connector.acme.proofhours"}}</label>
+    <input type="number" id="a-proofhours" name="a.proofhours" value="{{$a.ProofHours}}" min="1" max="720" required>
     <label for="a-maxorders">{{T "connector.acme.maxorders"}}</label>
     <input type="number" id="a-maxorders" name="a.maxorders" value="{{$a.MaxOrders}}" min="0">
     <label for="a-cleanorders">{{T "connector.acme.cleanorders"}}</label>
@@ -83,9 +91,10 @@
     <dt>{{T "connector.col.status"}}</dt><dd>{{if $c.Enabled}}{{T "connector.enabled"}}{{else}}{{T "connector.disabled"}}{{end}}</dd>
     <dt>{{T "connector.col.lastused"}}</dt><dd>{{time $c.LastUsed}}</dd>
     <dt>{{T "connector.acme.eab"}}</dt><dd>{{if $a.EAB}}{{T "val.yes"}}{{else}}{{T "val.no"}}{{end}}</dd>
-    {{with $a.Terms}}<dt>{{T "connector.acme.terms"}}</dt><dd>{{.}}</dd>{{end}}
+    <dt>{{T "connector.acme.terms"}}</dt><dd><a href="{{.Data.Terms}}" target="_blank" rel="noopener noreferrer">{{.Data.Terms}}</a></dd>
+    <dt>{{T "connector.acme.termsreq"}}</dt><dd>{{if $a.TermsRequired}}{{T "val.yes"}}{{else}}{{T "val.no"}}{{end}}</dd>
     <dt>{{T "connector.acme.challenges"}}</dt><dd>{{join $a.Challenges ", "}}</dd>
-    <dt>{{T "connector.acme.dns"}}</dt><dd class="mono">{{join $a.DNS ", "}}</dd>
+    <dt>{{T "connector.acme.dns"}}</dt><dd>{{if $a.SystemDNS}}{{T "connector.acme.dns.system"}}{{if $a.DNS}}, {{end}}{{end}}<span class="mono">{{join $a.DNS ", "}}</span></dd>
     <dt>{{T "connector.acme.networks"}}</dt><dd>{{if $a.Networks}}<span class="mono">{{join $a.Networks ", "}}</span>{{else}}{{T "connector.acme.networks.ph"}}{{end}}</dd>
     <dt>{{T "connector.acme.names"}}</dt><dd class="mono">{{if $a.SAN.DNS.Enabled}}{{join $a.SAN.DNS.Patterns ", "}}{{end}}{{if and $a.SAN.DNS.Enabled $a.SAN.IP.Enabled}}, {{end}}{{if $a.SAN.IP.Enabled}}{{join $a.SAN.IP.CIDRs ", "}}{{end}}</dd>
   </dl>

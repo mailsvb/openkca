@@ -1,0 +1,11 @@
+{{define "tos"}}{{template "head" .}}
+<article class="login terms">
+  <img class="login-logo" src="{{asset "logo.svg"}}" alt="" width="64" height="64">
+  <h1>{{T "tos.title"}}</h1>
+  <p class="subtitle">{{T "tos.subtitle"}}</p>
+  {{range .Data.Sections}}
+  <h2>{{T (print "tos." .)}}</h2>
+  <p>{{T (print "tos." . ".text")}}</p>
+  {{end}}
+</article>
+{{template "foot" .}}{{end}}

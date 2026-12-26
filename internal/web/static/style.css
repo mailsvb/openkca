@@ -687,6 +687,11 @@ body.public main > :is(.error, .notice, .warn) { max-width: 480px; margin: 2rem 
 .login .field-label { font-weight: 650; font-size: .88rem; color: var(--heading); }
 .login input { width: 100%; }
 .login .error, .login .warn { margin: 0 0 1rem; }
+/* The built-in terms of service (tos.html) on the sign-in card. */
+.login.terms { max-width: 720px; margin-top: 8vh; }
+.login.terms h2 { font-size: 1.05rem; margin: 1.3rem 0 .3rem; }
+.login.terms p:not(.subtitle) { margin: 0; line-height: 1.55; }
+.warn[hidden] { display: none; }
 /* The first-start wizard (setup.html) on the sign-in card. */
 .login.setup { max-width: 460px; margin-top: 8vh; }
 .login.setup .field > .small { line-height: 1.4; }

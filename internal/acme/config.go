@@ -19,8 +19,10 @@ import (
 	"github.com/mailsvb/openkca/internal/tmpl"
 )
 
-// Version is the config format this package writes.
-const Version = 1
+// Version is the config format this package writes. Version 1 had no
+// switches for the terms of service and the system's DNS server, which was
+// an entry of the DNS list, and repeated failing checks only once.
+const Version = 2
 
 // Challenge types.
 const (
@@ -32,14 +34,13 @@ const (
 // ChallengeTypes lists the supported challenge types.
 var ChallengeTypes = []string{HTTP01, DNS01, TLSALPN01}
 
-// SystemDNS stands for the resolver of the machine OpenKCA runs on in the
-// list of DNS servers.
-const SystemDNS = "system"
-
 // Limits of the settings.
 const (
 	MaxOrderHours   = 30 * 24
 	MaxRetrySeconds = 3600
+	MinRecheck      = 10
+	MaxRecheck      = 3600
+	MaxProofHours   = 30 * 24
 	MaxCleanDays    = 3650
 )
 
@@ -49,21 +50,30 @@ type Config struct {
 	Version int `json:"version"`
 	// EAB requires an external account binding of every account.
 	EAB bool `json:"eab"`
-	// Terms is the URL of the terms of service a client must agree to, ""
-	// for none.
-	Terms string `json:"terms,omitempty"`
+	// Terms is the URL of the terms of service, "" for the ones OpenKCA
+	// serves. TermsRequired refuses clients that do not agree to them.
+	Terms         string `json:"terms,omitempty"`
+	TermsRequired bool   `json:"terms_required"`
 	// Challenges are the challenge types offered.
 	Challenges []string `json:"challenges"`
+	// SystemDNS asks the resolver of the machine OpenKCA runs on, before the
+	// servers of DNS.
+	SystemDNS bool `json:"system_dns"`
 	// DNS are the servers asked, in this order: IP addresses, with a port if
-	// it is not 53, or SystemDNS.
+	// it is not 53.
 	DNS []string `json:"dns"`
 	// Networks (CIDRs) limits the addresses the checks connect to. Empty
 	// means every address except loopback, link-local and multicast ones.
 	Networks []string `json:"networks"`
 	// OrderHours is how long a client has to complete an order.
 	OrderHours int `json:"order_hours"`
-	// RetrySeconds is how long a failing check is repeated.
-	RetrySeconds int `json:"retry_seconds"`
+	// RetrySeconds is how long a failing check is repeated in one round;
+	// RecheckSeconds after it the next round begins, for as long as the
+	// authorization is open.
+	RetrySeconds   int `json:"retry_seconds"`
+	RecheckSeconds int `json:"recheck_seconds"`
+	// ProofHours is how long new orders can use a name proven in advance.
+	ProofHours int `json:"proof_hours"`
 	// MaxOrders limits the open orders of an account, 0 = no limit.
 	MaxOrders int `json:"max_orders"`
 	// CleanOrders deletes finished orders after this many days, CleanCerts
@@ -77,8 +87,8 @@ type Config struct {
 }
 
 // Default is a new connector's configuration: the default rules for names
-// and keys, a 90-day TLS server profile, every challenge type and public
-// DNS servers.
+// and keys, a 90-day TLS server profile, every challenge type, the
+// system's DNS server and, after it, public ones.
 func Default() Config {
 	r := issuance.Default()
 	r.SAN.Max = 100
@@ -86,23 +96,39 @@ func Default() Config {
 	r.Profile.Ext.EKU = []string{"serverAuth"}
 	r.Profile.Validity = tmpl.Validity{N: 90, Unit: 0}
 	return Config{
-		Version:      Version,
-		Challenges:   slices.Clone(ChallengeTypes),
-		DNS:          []string{"8.8.8.8", "9.9.9.9", "1.1.1.1"},
-		OrderHours:   24,
-		RetrySeconds: 60,
-		MaxOrders:    100,
-		CleanOrders:  90,
-		CleanCerts:   30,
-		Rules:        r,
+		Version:        Version,
+		TermsRequired:  true,
+		Challenges:     slices.Clone(ChallengeTypes),
+		SystemDNS:      true,
+		DNS:            []string{"8.8.8.8", "9.9.9.9", "1.1.1.1"},
+		OrderHours:     24,
+		RetrySeconds:   15,
+		RecheckSeconds: 90,
+		ProofHours:     24,
+		MaxOrders:      100,
+		CleanOrders:    90,
+		CleanCerts:     30,
+		Rules:          r,
 	}
 }
 
-// Parse reads a stored config.
+// upgrade makes a version 1 config a current one. What version 1 did not
+// have, and the time to repeat a check, get the defaults.
+func (c *Config) upgrade() {
+	d := Default()
+	c.Version, c.TermsRequired, c.SystemDNS = Version, d.TermsRequired, d.SystemDNS
+	c.RetrySeconds, c.RecheckSeconds, c.ProofHours = d.RetrySeconds, d.RecheckSeconds, d.ProofHours
+	c.DNS = slices.DeleteFunc(c.DNS, isSystemDNS)
+}
+
+// Parse reads a stored config; one of an older version is upgraded.
 func Parse(b []byte) (Config, error) {
 	var c Config
 	if err := json.Unmarshal(b, &c); err != nil {
 		return Config{}, fmt.Errorf("acme: config: %w", err)
+	}
+	if c.Version == 1 {
+		c.upgrade()
 	}
 	if c.Version != Version {
 		return Config{}, fmt.Errorf("acme: config version %d is not supported", c.Version)
@@ -137,11 +163,13 @@ func (c Config) Validate() []string {
 			add("unknown challenge type %q", t)
 		}
 	}
-	if len(c.DNS) == 0 {
+	if len(c.DNS) == 0 && !c.SystemDNS {
 		add("no DNS server is set")
 	}
 	for _, s := range c.DNS {
-		if _, err := ParseDNSServer(s); err != nil {
+		if isSystemDNS(s) {
+			add("%q is not needed in the list of DNS servers: switch on the system's DNS server instead", s)
+		} else if _, err := ParseDNSServer(s); err != nil {
 			add("%v", err)
 		}
 	}
@@ -155,7 +183,9 @@ func (c Config) Validate() []string {
 		got, least, max int
 	}{
 		{"the order lifetime in hours", c.OrderHours, 1, MaxOrderHours},
-		{"the time to repeat a check in seconds", c.RetrySeconds, 0, MaxRetrySeconds},
+		{"the time to retry a failing authorization in seconds", c.RetrySeconds, 0, MaxRetrySeconds},
+		{"the time until open authorizations are checked again in seconds", c.RecheckSeconds, MinRecheck, MaxRecheck},
+		{"the hours pre-authorizations are valid for", c.ProofHours, 1, MaxProofHours},
 		{"the number of open orders", c.MaxOrders, 0, 1_000_000},
 		{"the days until orders are deleted", c.CleanOrders, 0, MaxCleanDays},
 		{"the days until expired certificates go to the trash", c.CleanCerts, 0, MaxCleanDays},
@@ -183,13 +213,13 @@ func (c Config) Validate() []string {
 	return append(r, c.Rules.Validate()...)
 }
 
-// ParseDNSServer reads an entry of Config.DNS: the address with its port,
-// or an invalid (zero) one for SystemDNS.
+// isSystemDNS recognizes the entry that stood for the system's DNS server
+// in version 1.
+func isSystemDNS(s string) bool { return strings.EqualFold(strings.TrimSpace(s), "system") }
+
+// ParseDNSServer reads an entry of Config.DNS: the address with its port.
 func ParseDNSServer(s string) (netip.AddrPort, error) {
 	s = strings.TrimSpace(s)
-	if strings.EqualFold(s, SystemDNS) {
-		return netip.AddrPort{}, nil
-	}
 	if a, err := netip.ParseAddr(strings.Trim(s, "[]")); err == nil {
 		return netip.AddrPortFrom(a, 53), nil
 	}
@@ -203,12 +233,15 @@ func ParseDNSServer(s string) (netip.AddrPort, error) {
 var internalSuffixes = []string{".internal", ".local", ".lan", ".home", ".corp", ".intranet", ".private", ".home.arpa", ".test"}
 
 // InternalNamesPublicDNS reports whether internal host names are allowed
-// while every DNS server is a public one: they could not be resolved, and
-// the public servers would learn them.
+// while every DNS server asked is a public one: they could not be resolved,
+// and the public servers would learn them.
 func (c Config) InternalNamesPublicDNS() bool {
+	if c.SystemDNS || len(c.DNS) == 0 {
+		return false
+	}
 	for _, s := range c.DNS {
 		a, err := ParseDNSServer(s)
-		if err != nil || !a.IsValid() || a.Addr().IsPrivate() || !a.Addr().IsGlobalUnicast() {
+		if err != nil || a.Addr().IsPrivate() || !a.Addr().IsGlobalUnicast() {
 			return false
 		}
 	}

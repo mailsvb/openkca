@@ -116,6 +116,18 @@ func (h *Handler) BaseURL(r *http.Request) string {
 	return "https://" + r.Host
 }
 
+// TermsPath is where the web UI serves the built-in terms of service.
+const TermsPath = "/tos"
+
+// TermsURL returns the address of a connector's terms of service: its own,
+// or the built-in ones.
+func (h *Handler) TermsURL(r *http.Request, cfg acme.Config) string {
+	if cfg.Terms != "" {
+		return cfg.Terms
+	}
+	return h.BaseURL(r) + TermsPath
+}
+
 // request is one request to a connector.
 type request struct {
 	*http.Request
@@ -233,10 +245,7 @@ func (q *request) serve(label string) error {
 
 // directory lists the resources (RFC 8555, 7.1.1).
 func (q *request) directory() error {
-	meta := map[string]any{"externalAccountRequired": q.cfg.EAB}
-	if q.cfg.Terms != "" {
-		meta["termsOfService"] = q.cfg.Terms
-	}
+	meta := map[string]any{"externalAccountRequired": q.cfg.EAB, "termsOfService": q.h.TermsURL(q.Request, q.cfg)}
 	return q.reply(http.StatusOK, map[string]any{
 		"newNonce":   q.url("new-nonce"),
 		"newAccount": q.url("new-account"),

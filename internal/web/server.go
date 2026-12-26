@@ -205,6 +205,7 @@ func (s *Server) routes() {
 	m.HandleFunc("GET "+HealthPath, healthz)
 	m.Handle(estserver.PathPrefix, s.est) // machines: no session, no CSRF
 	m.Handle(acmeserver.PathPrefix, s.acme)
+	m.HandleFunc("GET "+acmeserver.TermsPath, s.termsPage) // public: ACME clients show it
 	m.HandleFunc("GET /login", s.loginPage)
 	m.HandleFunc("POST /login", s.login)
 	m.HandleFunc("POST /login/passkey/begin", s.passkeyLoginBegin)

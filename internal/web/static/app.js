@@ -637,6 +637,15 @@
   });
 })();
 
+// A switch with data-hides hides the element of that id while it is on.
+(function () {
+  "use strict";
+  document.addEventListener("change", function (e) {
+    var id = e.target.dataset && e.target.dataset.hides, el = id && document.getElementById(id);
+    if (el) { el.hidden = e.target.checked; }
+  });
+})();
+
 // Theme switch (System / Light / Dark): stores the choice; theme.js applies
 // it before the first paint and follows the system setting.
 (function () {

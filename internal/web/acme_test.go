@@ -8,6 +8,7 @@ import (
 	"crypto/x509"
 	"encoding/base64"
 	"html"
+	"io"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -122,7 +123,8 @@ func TestACMEConnectorForm(t *testing.T) {
 	}
 	const create = "/db/dev/connectors/new/acme"
 	form := fx.get(create)
-	for _, want := range []string{"8.8.8.8, 9.9.9.9, 1.1.1.1", "they do not know such names", `name="a.ch.tls-alpn-01" value="1" checked`} {
+	for _, want := range []string{"8.8.8.8, 9.9.9.9, 1.1.1.1", `id="a-publicdns" hidden>`, `name="a.termsreq" value="1" checked`, `name="a.systemdns" value="1" checked`,
+		`name="a.ch.tls-alpn-01" value="1" checked`} {
 		if !strings.Contains(form, want) {
 			t.Errorf("new form lacks %q", want)
 		}
@@ -137,7 +139,7 @@ func TestACMEConnectorForm(t *testing.T) {
 	page := fx.create(nil)
 	c, cfg := fx.connector()
 	want := acme.Default()
-	if c.Label != "web" || !slices.Equal(cfg.DNS, want.DNS) || cfg.OrderHours != 24 || cfg.RetrySeconds != 60 || cfg.CleanCerts != 30 ||
+	if c.Label != "web" || !slices.Equal(cfg.DNS, want.DNS) || cfg.OrderHours != 24 || cfg.RetrySeconds != 15 || cfg.RecheckSeconds != 90 || cfg.ProofHours != 24 || !cfg.TermsRequired || !cfg.SystemDNS || cfg.CleanCerts != 30 ||
 		cfg.CleanOrders != 90 || cfg.SAN.Max != 100 || cfg.EAB || len(cfg.Challenges) != 3 || !cfg.SAN.CopySANToCN || cfg.SAN.CopyCN ||
 		cfg.Profile.Validity != want.Profile.Validity || !slices.Equal(cfg.Profile.Ext.EKU, want.Profile.Ext.EKU) {
 		t.Errorf("connector %+v, settings %+v", c, cfg)
@@ -161,19 +163,21 @@ func TestACMEConnectorForm(t *testing.T) {
 	v.Set("action", "addrule")
 	_, form = fx.post(page+"/edit", v)
 	v = formValues(t, form, "connector")
-	for k, x := range map[string]string{"a.eab": "1", "a.terms": "https://ca.example.org/terms", "a.dns": "10.0.0.1, system", "a.networks": "10.0.0.0/8",
-		"a.hours": "48", "a.retry": "120", "a.maxorders": "5", "a.cleanorders": "0", "a.cleancerts": "7", "c.max": "3",
+	for k, x := range map[string]string{"a.eab": "1", "a.terms": "https://ca.example.org/terms", "a.dns": "10.0.0.1, 10.0.0.2", "a.networks": "10.0.0.0/8",
+		"a.hours": "48", "a.retry": "120", "a.recheck": "300", "a.proofhours": "12", "a.maxorders": "5", "a.cleanorders": "0", "a.cleancerts": "7", "c.max": "3",
 		"c.rattr.0": "O", "c.rvalue.0": "Home Lab", "c.dnspat": "*.example.com"} {
 		v.Set(k, x)
 	}
-	v.Del("a.ch.tls-alpn-01")
+	for _, k := range []string{"a.ch.tls-alpn-01", "a.termsreq", "a.systemdns"} {
+		v.Del(k)
+	}
 	v.Set("action", "save")
 	if r, b := fx.post(page+"/edit", v); r.StatusCode != http.StatusSeeOther {
 		t.Fatalf("edit: %d %s", r.StatusCode, b)
 	}
 	_, cfg = fx.connector()
-	if !cfg.EAB || cfg.Terms != "https://ca.example.org/terms" || strings.Join(cfg.DNS, " ") != "10.0.0.1 system" || cfg.Networks[0] != "10.0.0.0/8" ||
-		cfg.OrderHours != 48 || cfg.RetrySeconds != 120 || cfg.MaxOrders != 5 || cfg.CleanOrders != 0 || cfg.CleanCerts != 7 || cfg.SAN.Max != 3 ||
+	if !cfg.EAB || cfg.Terms != "https://ca.example.org/terms" || strings.Join(cfg.DNS, " ") != "10.0.0.1 10.0.0.2" || cfg.TermsRequired || cfg.SystemDNS || cfg.Networks[0] != "10.0.0.0/8" ||
+		cfg.OrderHours != 48 || cfg.RetrySeconds != 120 || cfg.RecheckSeconds != 300 || cfg.ProofHours != 12 || cfg.MaxOrders != 5 || cfg.CleanOrders != 0 || cfg.CleanCerts != 7 || cfg.SAN.Max != 3 ||
 		len(cfg.Challenges) != 2 || !slices.Equal(cfg.Subject.Rules, []issuance.DNRule{{Attr: "CN", Mode: "optional"}, {Attr: "O", Mode: "fixed", Value: "Home Lab"}}) {
 		t.Errorf("edited: %+v", cfg)
 	}
@@ -183,14 +187,28 @@ func TestACMEConnectorForm(t *testing.T) {
 			t.Errorf("%s shown as %q, want %q", k, again.Get(k), v.Get(k))
 		}
 	}
-	if again.Has("a.ch.tls-alpn-01") {
-		t.Error("tls-alpn-01 shown as on")
+	for _, k := range []string{"a.ch.tls-alpn-01", "a.termsreq", "a.systemdns"} {
+		if again.Has(k) {
+			t.Errorf("%s shown as on", k)
+		}
 	}
+	// Only public servers, for the internal names of the default patterns.
+	v = formValues(t, fx.get(page+"/edit"), "connector")
+	v.Set("a.dns", "9.9.9.9")
+	v.Set("c.dnspat", "*.internal")
+	v.Set("action", "save")
+	if r, b := fx.post(page+"/edit", v); r.StatusCode != http.StatusSeeOther {
+		t.Fatalf("public DNS: %d %s", r.StatusCode, b)
+	}
+	fx.wants("page with public DNS servers", fx.get(page), "they do not know such names")
+	fx.wants("form with public DNS servers", fx.get(page+"/edit"), `id="a-publicdns">`)
 
 	// Mistakes are shown with the form as typed.
 	for name, tt := range map[string]struct{ key, value, want string }{
 		"hours":      {"a.hours", "0", "order lifetime"},
 		"DNS server": {"a.dns", "dns.example.org", "not the IP address"},
+		"system":     {"a.dns", "10.0.0.1, system", "switch on the system"},
+		"recheck":    {"a.recheck", "1", "between 10 and 3600"},
 		"network":    {"a.networks", "10.0.0.0/99", "bad network"},
 		"terms":      {"a.terms", "ftp://x", "not a web address"},
 	} {
@@ -226,6 +244,30 @@ func TestACMEConnectorForm(t *testing.T) {
 	fx.post(page+"/delete", url.Values{"confirm": {"web"}})
 	if snap, _ := h.Snapshot(ctx); len(snap.Connectors) != 0 {
 		t.Error("not deleted")
+	}
+}
+
+// TestTermsPage reads the built-in terms without signing in.
+func TestTermsPage(t *testing.T) {
+	fx := newACMEFixture(t)
+	c := &http.Client{Transport: fx.ts.Client().Transport}
+	for _, method := range []string{http.MethodGet, http.MethodHead} {
+		req, _ := http.NewRequest(method, fx.ts.URL+"/tos", nil)
+		r, err := c.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := io.ReadAll(r.Body)
+		r.Body.Close()
+		if r.StatusCode != http.StatusOK || r.Request.URL.Path != "/tos" {
+			t.Errorf("%s: %d at %s", method, r.StatusCode, r.Request.URL)
+		}
+		if method == http.MethodGet {
+			fx.wants("terms", string(b), "Terms of service", "No warranty", "Liability", "The operator")
+			if strings.Contains(string(b), "logout") {
+				t.Error("shows the menu of a signed-in user")
+			}
+		}
 	}
 }
 

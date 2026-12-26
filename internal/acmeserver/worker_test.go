@@ -25,7 +25,7 @@ func checked(t *testing.T, mod func(*acme.Config)) (*fixture, *acmetest.DNS, *ac
 	t.Helper()
 	d, hosts := acmetest.NewDNS(t), &acmetest.Hosts{}
 	f := newFixture(t, func(c *acme.Config) {
-		c.DNS = []string{d.Addr}
+		c.DNS, c.SystemDNS = []string{d.Addr}, false
 		if mod != nil {
 			mod(c)
 		}

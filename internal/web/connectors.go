@@ -89,8 +89,12 @@ func (f *connectorForm) marshal() ([]byte, error) {
 }
 
 // PublicDNS: internal names are allowed, but only public DNS servers are
-// asked.
-func (f *connectorForm) PublicDNS() bool { return f.acme().InternalNamesPublicDNS() }
+// asked, unless the system's DNS server is (see the switch in the form).
+func (f *connectorForm) PublicDNS() bool {
+	c := f.acme()
+	c.SystemDNS = false
+	return c.InternalNamesPublicDNS()
+}
 
 // unmetSubject lists the subject entries the database requires that no
 // certificate of an ACME connector could have. Only the CN depends on the
@@ -449,7 +453,8 @@ func parseConnectorForm(r *http.Request, snap *db.Snapshot, base *connectorForm)
 // meaning.
 func parseACMEFields(r *http.Request, c *acme.Config) {
 	g := r.PostFormValue
-	c.EAB, c.Terms = g("a.eab") != "", strings.TrimSpace(g("a.terms"))
+	c.EAB, c.Terms, c.TermsRequired = g("a.eab") != "", strings.TrimSpace(g("a.terms")), g("a.termsreq") != ""
+	c.SystemDNS = g("a.systemdns") != ""
 	c.Challenges = nil
 	for _, t := range acme.ChallengeTypes {
 		if g("a.ch."+t) != "" {
@@ -457,8 +462,8 @@ func parseACMEFields(r *http.Request, c *acme.Config) {
 		}
 	}
 	c.DNS, c.Networks = splitList(g("a.dns")), splitList(g("a.networks"))
-	for name, v := range map[string]*int{"a.hours": &c.OrderHours, "a.retry": &c.RetrySeconds, "a.maxorders": &c.MaxOrders,
-		"a.cleanorders": &c.CleanOrders, "a.cleancerts": &c.CleanCerts} {
+	for name, v := range map[string]*int{"a.hours": &c.OrderHours, "a.retry": &c.RetrySeconds, "a.recheck": &c.RecheckSeconds,
+		"a.proofhours": &c.ProofHours, "a.maxorders": &c.MaxOrders, "a.cleanorders": &c.CleanOrders, "a.cleancerts": &c.CleanCerts} {
 		*v, _ = strconv.Atoi(strings.TrimSpace(g(name)))
 	}
 }
@@ -835,7 +840,7 @@ func (s *Server) renderConnector(w http.ResponseWriter, r *http.Request, id int6
 		}
 		cfg, _ := acme.Parse([]byte(c.Config))
 		data["ACME"], data["PublicDNS"] = cfg, cfg.InternalNamesPublicDNS()
-		data["URL"] = s.acme.BaseURL(r) + connectorURLPath(c)
+		data["URL"], data["Terms"] = s.acme.BaseURL(r)+connectorURLPath(c), s.acme.TermsURL(r, cfg)
 	} else {
 		data["Cfg"], _ = est.Parse([]byte(c.Config))
 	}

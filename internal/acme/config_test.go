@@ -1,6 +1,7 @@
 package acme
 
 import (
+	"encoding/json"
 	"reflect"
 	"slices"
 	"strings"
@@ -26,11 +27,14 @@ func TestConfig(t *testing.T) {
 		mod  func(c *Config)
 		want string
 	}{
-		{"version", func(c *Config) { c.Version = 2 }, "version 2"},
+		{"version", func(c *Config) { c.Version = 3 }, "version 3"},
 		{"terms", func(c *Config) { c.Terms = "javascript:alert(1)" }, "not a web address"},
 		{"no challenge", func(c *Config) { c.Challenges = nil }, "no challenge type"},
 		{"unknown challenge", func(c *Config) { c.Challenges = []string{"tls-sni-01"} }, "unknown challenge"},
-		{"no DNS", func(c *Config) { c.DNS = nil }, "no DNS server"},
+		{"no DNS", func(c *Config) { c.DNS, c.SystemDNS = nil, false }, "no DNS server"},
+		{"system in the list", func(c *Config) { c.DNS = []string{"System"} }, "switch on the system's DNS server"},
+		{"recheck", func(c *Config) { c.RecheckSeconds = 5 }, "between 10 and 3600"},
+		{"proofs", func(c *Config) { c.ProofHours = 0 }, "pre-authorizations"},
 		{"DNS name", func(c *Config) { c.DNS = []string{"dns.google"} }, "not the IP address"},
 		{"network", func(c *Config) { c.Networks = []string{"10.0.0.0"} }, "bad network"},
 		{"lifetime", func(c *Config) { c.OrderHours = 0 }, "order lifetime"},
@@ -58,21 +62,64 @@ func TestDNSServers(t *testing.T) {
 			t.Errorf("%q = %v, %v; want %s", in, a, err, want)
 		}
 	}
-	if a, err := ParseDNSServer("System"); err != nil || a.IsValid() {
-		t.Errorf("system = %v, %v", a, err)
-	}
 	c := Default()
-	if !c.InternalNamesPublicDNS() {
-		t.Error("the default allows internal names with public servers only")
-	}
-	c.DNS = append(c.DNS, SystemDNS)
 	if c.InternalNamesPublicDNS() {
 		t.Error("the machine's own resolver is not public")
 	}
+	if k := NewChecker(c); len(k.Servers) != 4 || k.Servers[0].IsValid() || k.Servers[1].String() != "8.8.8.8:53" {
+		t.Errorf("servers %v, want the system's first", k.Servers)
+	}
+	c.DNS = nil
+	if r := c.Validate(); len(r) > 0 {
+		t.Errorf("only the system's DNS server: %v", r)
+	}
 	c = Default()
+	c.SystemDNS = false
+	if !c.InternalNamesPublicDNS() {
+		t.Error("internal names are allowed with public servers only")
+	}
+	if k := NewChecker(c); len(k.Servers) != 3 || !k.Servers[0].IsValid() {
+		t.Errorf("servers %v, want only the list", k.Servers)
+	}
+	c.DNS = append(c.DNS, "10.0.0.1")
+	if c.InternalNamesPublicDNS() {
+		t.Error("10.0.0.1 is not public")
+	}
+	c = Default()
+	c.SystemDNS = false
 	c.SAN.DNS.Patterns = []string{"*.example.com"}
 	if c.InternalNamesPublicDNS() {
 		t.Error("example.com is not an internal domain")
+	}
+}
+
+// TestUpgrade reads a config as version 1 stored it.
+func TestUpgrade(t *testing.T) {
+	c := Default()
+	b, err := c.Marshal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m map[string]any
+	if err := json.Unmarshal(b, &m); err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range []string{"terms_required", "system_dns", "recheck_seconds", "proof_hours"} {
+		if _, ok := m[k]; !ok {
+			t.Errorf("%s is not stored", k)
+		}
+		delete(m, k)
+	}
+	m["version"], m["retry_seconds"], m["terms"] = 1, 60, "https://ca.example.org/terms"
+	m["dns"], m["order_hours"] = []string{"10.0.0.1", "system"}, 48
+	b, _ = json.Marshal(m)
+	c.Terms, c.DNS, c.OrderHours = "https://ca.example.org/terms", []string{"10.0.0.1"}, 48
+	got, err := Parse(b)
+	if err != nil || !reflect.DeepEqual(got, c) {
+		t.Errorf("%v\n got %+v\nwant %+v", err, got, c)
+	}
+	if r := got.Validate(); len(r) > 0 {
+		t.Error(r)
 	}
 }
 

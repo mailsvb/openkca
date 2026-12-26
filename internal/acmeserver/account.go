@@ -96,13 +96,13 @@ func (q *request) newAccount(string, string) error {
 	}
 	ip := q.h.opt.ClientIP(q.Request)
 	a := &db.ACMEAccount{Contacts: m.Contact, JWK: q.key.JSON, Thumbprint: q.key.Thumbprint,
-		Terms: q.cfg.Terms != "" && m.TermsOfServiceAgreed, Client: ip}
+		Terms: m.TermsOfServiceAgreed, Client: ip}
 	if old == nil {
 		if err := checkContacts(m.Contact); err != nil {
 			return err
 		}
-		if q.cfg.Terms != "" && !m.TermsOfServiceAgreed {
-			q.w.Header().Add("Link", `<`+q.cfg.Terms+`>;rel="terms-of-service"`)
+		if q.cfg.TermsRequired && !m.TermsOfServiceAgreed {
+			q.w.Header().Add("Link", `<`+q.h.TermsURL(q.Request, q.cfg)+`>;rel="terms-of-service"`)
 			return fail(http.StatusForbidden, "userActionRequired", "the terms of service must be agreed to")
 		}
 		if q.h.accounts.Blocked(ip) {
@@ -228,7 +228,7 @@ func (q *request) serveAccount(id, sub string) error {
 			}
 			a.Contacts = *m.Contact
 		}
-		if m.TermsOfServiceAgreed && !a.Terms && q.cfg.Terms != "" {
+		if m.TermsOfServiceAgreed && !a.Terms {
 			if err := q.store.AcceptACMETerms(ctx, a); err != nil {
 				return stateProblem(err)
 			}
