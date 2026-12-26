@@ -98,11 +98,20 @@
     can reach can be probed for an open port 80 or 443: restrict
     *Networks the checks may reach*, or require binding keys, where that
     matters.
+  - A failing check is repeated in short rounds until the order expires, so
+    a client can have OpenKCA connect to a host it names for up to a day. At
+    most 8 checks run at a time, 4 of them for one account.
+  - A name proven in advance (`newAuthz`) counts for the account's orders
+    for 24 hours without another check, also if the name has changed hands
+    since. Shorten that time where names move, or deactivate the
+    pre-authorization on the account's page.
   - Whoever controls the DNS answers or the network path between OpenKCA and
-    a host can prove its names. Use DNS servers you trust.
+    a host can prove its names. Use DNS servers you trust. The preset
+    asks public servers for names the system's DNS server does not know.
   - Without binding keys, anyone who reaches OpenKCA can register an
     account. New accounts (30 per hour) and refused signatures (20 per
-    minute) are limited per client address, and open orders per account.
+    minute) are limited per client address, and open orders per account,
+    pending pre-authorizations included.
     Failures of unknown clients go to the server log, not to the audit log.
   - Binding keys are sealed with the database's data key, shown once and
     erased when used.

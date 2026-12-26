@@ -213,9 +213,10 @@ these:
   [Cloudflare's address ranges](https://www.cloudflare.com/ips/).
 - For a tunnel, leave the origin setting `httpHostHeader` empty: it
   replaces `Host`.
-- Exclude `/.well-known/est/` and `/acme/` from Cloudflare Access logins
-  and bot challenges, and `/acme/` from caching. EST and ACME clients are
-  not browsers and cannot pass them.
+- Exclude `/.well-known/est/`, `/acme/` and `/tos` from Cloudflare Access
+  logins and bot challenges, and `/acme/` from caching. EST and ACME clients
+  are not browsers and cannot pass them, and `/tos` holds the terms of
+  service their users have to be able to read.
 - ACME checks go from OpenKCA straight to the host being checked, not
   through Cloudflare. A name that Cloudflare proxies leads to Cloudflare,
   which answers port 443 itself: use `dns-01` or `http-01` for it, not
@@ -462,19 +463,46 @@ other names, change the DNS patterns of the connector.
 | `dns-01`      | a TXT record at `_acme-challenge.<name>`                | yes       | no           |
 | `tls-alpn-01` | a special certificate on port 443 of the name           | no        | yes          |
 
-- **DNS servers.** The preset is `8.8.8.8, 9.9.9.9, 1.1.1.1`. Public servers
-  do not know internal names: enter your own DNS server, or `system` for the
-  one of the machine OpenKCA runs on. The form warns when only public
-  servers are set for internal names. They are asked in order until one
-  knows the name. In a container, `system` is what the container uses.
+- **DNS servers.** *Use the system's DNS server* is on by default: the DNS
+  server of the machine OpenKCA runs on (in a container, what the container
+  uses) is asked first, then the ones in the list, preset to
+  `8.8.8.8, 9.9.9.9, 1.1.1.1`, until one knows the name. Names the system's
+  server does not know therefore reach those public servers, internal ones
+  included; empty the list, or enter your own servers, to avoid that. With
+  the switch off, only the list is asked, and the form warns when internal
+  names are allowed but only public servers are listed.
 - **Networks.** For `http-01` and `tls-alpn-01` OpenKCA connects to a host
   the client names. It never connects to loopback, link-local or multicast
   addresses unless they are listed under *Networks the checks may reach*;
   with a list, it connects to nothing else.
-- A failing check is repeated for 60 seconds (changeable), then the order
-  fails and the client has to start a new one. The order's page shows every
-  check with its time, the DNS servers asked and the addresses tried.
-- Every order is checked afresh; earlier proofs are not reused.
+- **Repeated checks.** A failing check is repeated every 2 seconds for 15
+  seconds. After that the authorization stays open, and 90 seconds later the
+  next round begins, until the name is proven or the order expires (24
+  hours). All three times can be changed. A client can also ask for the next
+  round itself. How long it waits is up to the client: most give up after a
+  minute or a few, and start a new order later. The order's page shows the
+  latest 50 checks of each challenge with their time, the DNS servers asked
+  and the addresses tried.
+- **Pre-authorization.** A client can prove a name before it orders a
+  certificate (`newAuthz`). For 24 hours (changeable) its new orders with
+  exactly this name need no other check; wildcards cannot be proven this
+  way. Most clients do not use it. Proofs made for an order are not reused:
+  every order without a pre-authorization is checked afresh.
+
+### Terms of service
+
+Every connector names terms of service: the web address you enter, or, if
+the field is empty, the ones built in, at `https://<this server>/tos`. That
+page needs no login. Its text is short and made for private use: what the
+service is, that its certificates are trusted only where your CA is
+installed, and that there is no warranty or liability. It is not legal
+advice; enter the address of your own terms if you need others.
+
+*Clients must accept the terms of service* is on by default: a client that
+does not agree cannot register (certbot has `--agree-tos` for it, lego `-a`,
+Caddy agrees by itself). Switched off, agreeing is optional. The account's
+page shows whether the client did. Accounts that exist already are not asked
+again.
 
 ### Accounts, orders and binding keys
 
@@ -482,7 +510,9 @@ The connector's page and its row menu lead to them:
 
 - **Accounts**: every client registers one. A disabled account can do
   nothing until it is enabled again. Deleting one deletes its orders too;
-  its certificates stay, and are revoked only if you ask for it.
+  its certificates stay, and are revoked only if you ask for it. An
+  account's page lists its pre-authorizations; deactivating one closes the
+  open orders that use it.
 - **Orders**: accept a pending order to issue without a proof (this is
   logged), reject it, or delete it.
 - **Binding keys (EAB)**: with *Accounts need a binding key* on, a client
@@ -490,8 +520,8 @@ The connector's page and its row menu lead to them:
   and is good for one account. Accounts registered before this was switched
   on are refused until they register again with a key.
 
-Orders are deleted after 90 days, but not before their certificate has
-expired, and expired certificates go to the trash after 30 days. Both can be
+Orders and expired pre-authorizations are deleted after 90 days, orders not
+before their certificate has expired, and expired certificates go to the trash after 30 days. Both can be
 changed or switched off for each connector.
 
 ### Trusting OpenKCA's own HTTPS certificate
@@ -507,7 +537,7 @@ connector issues from.
 
 ```sh
 export REQUESTS_CA_BUNDLE=/etc/ssl/my-root-ca.pem   # only if the system does not trust it
-certbot certonly --standalone -d nas.internal \
+certbot certonly --standalone --agree-tos -d nas.internal \
   --server https://ca.example.org/acme/<label>/directory \
   --eab-kid <key ID> --eab-hmac-key <key>           # only with binding keys
 ```
@@ -550,9 +580,17 @@ directory.
 
 ### Not supported
 
-Pre-authorization (`newAuthz`), renewal information (ARI), certificate
-profiles, CAA records, and validity dates chosen by the client. An order
-with such dates is refused.
+Renewal information (ARI), certificate profiles, CAA records, and validity
+dates chosen by the client. An order with such dates is refused.
+
+### Connectors from 0.23
+
+Connectors made with 0.23 take on the defaults of the settings that are new:
+the system's DNS server is asked first, new clients must accept the terms of
+service, and checks are repeated for 15 seconds in rounds 90 seconds apart
+(before: once for 60 seconds). A terms address and the DNS list stay as they
+are, except that `system` in the list became the switch. Edit the connector
+to change any of it.
 
 ## rpm package
 
