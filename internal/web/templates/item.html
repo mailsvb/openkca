@@ -53,7 +53,7 @@
   </dl>
 </section>
 {{end}}
-{{if $d.IssuedRows}}{{template "usedtable" (dict "DB" $db "Heading" "ca.issued" "Rows" $d.IssuedRows)}}{{end}}
+{{if $d.IssuedRows}}{{template "usedtable" (dict "DB" $db "Heading" "ca.issued" "Rows" $d.IssuedRows "More" $d.IssuedMore "ID" "issued")}}{{end}}
 {{if $d.CRLRows}}{{template "usedtable" (dict "DB" $db "Heading" "ca.crls" "Rows" $d.CRLRows)}}{{end}}
 {{template "itemdialogs" .}}
 {{end}}
@@ -353,19 +353,23 @@
 
 {{/* usedtable: certificates, requests or CRLs tied to an item: DB,
      Heading (a message key) and Rows ([]usedRow). */}}
-{{define "usedtable"}}{{$db := .DB}}
-<section class="card">
+{{define "usedtable"}}
+<section class="card"{{with .ID}} id="{{.}}"{{end}}>
   <h2>{{T .Heading}}</h2>
   <div class="tablewrap"><table class="list usedby">
     <thead><tr><th>{{T "col.name"}}</th><th>{{T "item.type"}}</th><th>{{T "usedby.subject"}}</th><th>{{T "usedby.issuer"}}</th><th>{{T "usedby.expires"}}</th>{{template "rowmenuth"}}</tr></thead>
-    <tbody>{{range .Rows}}
-    <tr class="{{if .Status.Unusable}}unusable{{end}}"><td><a href="/db/{{$db}}/item/{{.ID}}">{{.Name}}</a></td><td>{{T (print "usedby.kind." .Kind)}}</td><td>{{.SubjectCN}}</td><td>{{.IssuerCN}}</td>
-      <td class="{{.Status.After}}">{{if ne .Kind "request"}}{{if .NoExpiry}}{{T "cert.noexpiry"}}{{else}}{{time .NotAfter}}{{end}}{{if .Status.Revoked}} · {{T "status.revoked"}}{{end}}{{end}}</td>
-      {{template "rowmenu" (dict "ID" .ID "Name" .Name "Href" (print "/db/" $db "/item/" .ID) "Src" (print "/db/" $db "/item/" .ID "/menu"))}}</tr>
-    {{end}}</tbody>
+    <tbody>{{template "usedrows" .}}</tbody>
   </table></div>
 </section>
 {{end}}
+
+{{define "issuedrows"}}{{template "usedrows" (dict "DB" .DB.Name "Rows" .Data.D.IssuedRows "More" .Data.D.IssuedMore)}}{{end}}
+
+{{define "usedrows"}}{{$db := .DB}}{{range .Rows}}
+    <tr class="{{if .Status.Unusable}}unusable{{end}}"><td><a href="/db/{{$db}}/item/{{.ID}}">{{.Name}}</a></td><td>{{T (print "usedby.kind." .Kind)}}</td><td>{{.SubjectCN}}</td><td>{{.IssuerCN}}</td>
+      <td class="{{.Status.After}}">{{if ne .Kind "request"}}{{if .NoExpiry}}{{T "cert.noexpiry"}}{{else}}{{time .NotAfter}}{{end}}{{if .Status.Revoked}} · {{T "status.revoked"}}{{end}}{{end}}</td>
+      {{template "rowmenu" (dict "ID" .ID "Name" .Name "Href" (print "/db/" $db "/item/" .ID) "Src" (print "/db/" $db "/item/" .ID "/menu"))}}</tr>
+{{end}}{{with .More}}{{template "morerow" (dict "M" . "Select" false "Span" 5)}}{{end}}{{end}}
 
 {{define "pubkey"}}{{.Algorithm}}{{if .Curve}} {{.Curve}}{{end}} · {{T "unit.bits" .Bits}}{{if .Exponent}} · {{T "key.exponent" .Exponent}}{{end}}{{if .PSS}} · {{T "key.pss" .PSS}}{{end}}{{if .Parts}} · {{.Parts}}{{end}}{{end}}
 

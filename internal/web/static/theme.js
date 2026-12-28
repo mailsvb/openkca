@@ -6,6 +6,8 @@
 // and data-theme-pref says which of the three was chosen. With "system", a
 // change of the OS setting is followed live. app.js changes the choice.
 //
+// It also marks <html> with the class js, for what only works with it.
+//
 // Sidebar: localStorage "openkca-sidebar" = "collapsed" narrows it to icons.
 (function () {
   "use strict";
@@ -24,6 +26,7 @@
     root.setAttribute("data-theme-pref", pref);
   }
 
+  root.classList.add("js");
   apply();
   if (media && media.addEventListener) { media.addEventListener("change", apply); }
   window.openkcaApplyTheme = apply;

@@ -105,7 +105,8 @@ func BenchmarkCertPages(b *testing.B) {
 			}
 		}
 	}
-	b.Run("rows", rows("certs", stored+1))
+	b.Run("rows", rows("certs", 2)) // the CA, and the row that loads what it issued
+	b.Run("part", rows("certs?parent="+itoa(int(ids[0])), listPart+1))
 	b.Run("search", rows("certs?q=d77.internal", 1))
 	b.Run("page", func(b *testing.B) {
 		b.ReportAllocs()

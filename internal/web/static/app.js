@@ -48,11 +48,17 @@
     var open = load();
     var present = {};
     var showsChildren = {};
-    document.querySelectorAll("#rows tr[data-id]").forEach(function (row) {
+    var unloaded = [];
+    document.querySelectorAll("#rows tr[data-id], #rows tr[data-more]").forEach(function (row) {
       var id = row.getAttribute("data-id");
       var parent = row.getAttribute("data-parent");
-      var btn = row.querySelector("button[data-toggle-children]");
       var visible = !parent || !present[parent] || showsChildren[parent] === true;
+      if (!id) {
+        row.hidden = !visible;
+        if (visible && row.getAttribute("data-more") === "first") { unloaded.push(row); }
+        return;
+      }
+      var btn = row.querySelector("button[data-toggle-children]");
       var expanded = !!btn && open.indexOf(id) >= 0;
       present[id] = true;
       showsChildren[id] = visible && expanded;
@@ -63,7 +69,40 @@
         if (box) { box.checked = false; }
       }
     });
+    unloaded.forEach(function (row) { loadMore(row, false); });
   }
+
+  // Long lists: a row with data-more stands for rows not sent yet. Its link
+  // puts them in its place, and opening an issuer does that for the first.
+  function loadMore(row, focus) {
+    var link = row.querySelector("a[data-load-more]");
+    if (!link || row.hasAttribute("aria-busy")) { return; }
+    row.setAttribute("aria-busy", "true");
+    row.setAttribute("data-more", "next"); // not again on its own if this fails
+    fetch(link.href, { credentials: "same-origin", headers: { "HX-Request": "true" } })
+      .then(function (res) {
+        // Not rows: the session ended, and the link leads to the login.
+        if (!res.ok || res.redirected) { window.location.assign(link.href); throw new Error("no rows"); }
+        return res.text();
+      })
+      .then(function (html) {
+        var body = row.parentNode;
+        if (!body) { return; } // the list was replaced meanwhile
+        var t = document.createElement("template");
+        t.innerHTML = html;
+        var first = t.content.querySelector("tr a[href]");
+        row.replaceWith(t.content);
+        body.dispatchEvent(new CustomEvent("htmx:afterSwap", { bubbles: true, detail: { target: body, elt: body } }));
+        if (focus && first) { first.focus({ preventScroll: true }); }
+      })
+      .catch(function () { row.removeAttribute("aria-busy"); }); // the link can be tried again
+  }
+  document.addEventListener("click", function (ev) {
+    var link = ev.target.closest ? ev.target.closest("a[data-load-more]") : null;
+    if (!link || ev.button !== 0 || ev.ctrlKey || ev.metaKey || ev.shiftKey || ev.altKey) { return; }
+    ev.preventDefault();
+    loadMore(link.closest("tr"), true);
+  });
   document.addEventListener("click", function (ev) {
     var btn = ev.target.closest ? ev.target.closest("button[data-toggle-children]") : null;
     var row = btn ? btn.closest("tr[data-id]") : null;

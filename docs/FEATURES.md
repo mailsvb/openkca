@@ -58,6 +58,9 @@
 - Shows keys, certificate signing requests, certificates (as a tree under
   their issuers), templates and revocation lists, with search, a column
   chooser and expiry colours, and options per database.
+- Lists of more than 500 rows load in parts of 200: opening a CA loads the
+  first certificates it issued, and the row below them the next. Select all
+  selects the rows shown. A CA's page lists what it issued the same way.
 - An XCA database is imported at its first
   login into a new OpenKCA database of the same name, with a progress page
   while the keys are re-encrypted. Item IDs, names, comments, dates and all

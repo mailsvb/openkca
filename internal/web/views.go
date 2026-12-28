@@ -55,6 +55,12 @@ type Row struct {
 	Tree     bool
 	Guides   []string
 	Selected bool // checked, when the delete dialog is shown without JavaScript
+	// More makes this the row that loads the rest of a long list; only
+	// ParentID is set besides it.
+	More *moreRow
+
+	cert   *db.Cert // a certificate, whose cells certCells makes
+	status certStatus
 }
 
 // treeGuides fills Tree and Guides of rows listed depth-first.
@@ -361,26 +367,7 @@ func (s *Server) listData(w http.ResponseWriter, r *http.Request, tab, dialog st
 			st := statusOf(c, ix.revs, snap, now)
 			show := !(hideUnusable && st.Unusable) && matchesCert(q, c)
 			if show {
-				notAfter := c.NotAfter.UTC().Format("2006-01-02")
-				if noExpiry(c) {
-					notAfter = "—"
-				}
-				row := Row{ID: c.ID, Depth: depth, ParentID: parent, Unusable: st.Unusable, Cells: map[string]string{
-					"name": c.Name, "cn": pki.CommonName(c.Subject), "ca": boolKey(c.CA), "serial": c.Serial,
-					"notbefore": c.NotBefore.UTC().Format("2006-01-02"), "notafter": notAfter,
-					"status": st.Status, "key": ix.names[c.KeyID], "comment": c.Comment,
-				}, Classes: map[string]string{"notafter": st.After, "notbefore": st.Before}}
-				if c.Authority != nil && c.CA {
-					row.Cells["crlexpire"] = c.Authority.CRLExpire.UTC().Format("2006-01-02")
-					if c.Authority.CRLExpire.Year() == 9999 {
-						row.Cells["crlexpire"] = "—"
-					} else if c.Authority.CRLExpire.Before(now) {
-						row.Classes["crlexpire"] = "exp-red"
-					} else if c.Authority.CRLExpire.Add(-48 * time.Hour).Before(now) {
-						row.Classes["crlexpire"] = "exp-yellow"
-					}
-				}
-				rows = append(rows, row)
+				rows = append(rows, Row{ID: c.ID, Depth: depth, ParentID: parent, Unusable: st.Unusable, cert: c, status: st})
 			}
 			if !plain && q == "" {
 				// Children of a row that is not shown move up to its place.
@@ -444,18 +431,67 @@ func (s *Server) listData(w http.ResponseWriter, r *http.Request, tab, dialog st
 			rows = append(rows, row)
 		}
 	}
+	v := r.URL.Query()
+	base, isPart := dbPath(ds.DBName)+tab, v.Has("parent")
+	parent := queryID(v, "parent")
+	switch {
+	case isPart || len(rows) > listWhole && len(selected) == 0:
+		rows = partOf(rows, parent, queryID(v, "after"), func(parent, after int64) string { return partURL(base, v, parent, after) })
+	case len(rows) > listWhole:
+		// The delete dialog without JavaScript: exactly what it deletes,
+		// wherever that is in the list.
+		var l []Row
+		for _, row := range rows {
+			if slices.Contains(selected, row.ID) {
+				row.Depth, row.ParentID, row.HasChildren, row.Tree, row.Guides = 0, 0, false, false, nil
+				l = append(l, row)
+			}
+		}
+		rows = l
+	}
 	for i := range rows {
-		rows[i].Selected = slices.Contains(selected, rows[i].ID)
+		if rows[i].cert != nil {
+			certCells(&rows[i], ix, now)
+		}
+		rows[i].Selected = rows[i].More == nil && slices.Contains(selected, rows[i].ID)
 	}
 	p := &page{Title: "tab." + tab, Tab: tab, Data: map[string]any{
 		"Columns": cols, "Rows": rows, "Q": r.URL.Query().Get("q"), "Plain": plain,
 		"HideUnusable": hideUnusable, "Trashed": snap.Trashed, "Legacy": legacyKeys(snap, tab), "fragment": "rows",
 		"Dialog": dialog, "Selected": len(selected),
 	}}
-	if r.Header.Get("HX-Target") != "rows" {
+	if r.Header.Get("HX-Target") != "rows" && !isPart {
 		delete(p.Data, "fragment")
 	}
+	if isPart {
+		p.Data["PartOf"], p.Data["Start"] = ix.names[parent], base+"?"+listView(v).Encode()
+	}
 	return p, true
+}
+
+// certCells makes the cells of a certificate's row.
+func certCells(row *Row, ix *index, now time.Time) {
+	c := row.cert
+	notAfter := c.NotAfter.UTC().Format("2006-01-02")
+	if noExpiry(c) {
+		notAfter = "—"
+	}
+	row.Cells = map[string]string{
+		"name": c.Name, "cn": pki.CommonName(c.Subject), "ca": boolKey(c.CA), "serial": c.Serial,
+		"notbefore": c.NotBefore.UTC().Format("2006-01-02"), "notafter": notAfter,
+		"status": row.status.Status, "key": ix.names[c.KeyID], "comment": c.Comment,
+	}
+	row.Classes = map[string]string{"notafter": row.status.After, "notbefore": row.status.Before}
+	if c.Authority != nil && c.CA {
+		row.Cells["crlexpire"] = c.Authority.CRLExpire.UTC().Format("2006-01-02")
+		if c.Authority.CRLExpire.Year() == 9999 {
+			row.Cells["crlexpire"] = "—"
+		} else if c.Authority.CRLExpire.Before(now) {
+			row.Classes["crlexpire"] = "exp-red"
+		} else if c.Authority.CRLExpire.Add(-48 * time.Hour).Before(now) {
+			row.Classes["crlexpire"] = "exp-yellow"
+		}
+	}
 }
 
 // detail is the data for an item page.
@@ -481,7 +517,8 @@ type detail struct {
 	Subject    []pki.NameEntry
 	Links      map[string]*link
 	UsedBy     []usedRow
-	IssuedRows []usedRow // a CA's issued certificates
+	IssuedRows []usedRow // a CA's issued certificates, or a part of them
+	IssuedMore *moreRow  // the row that loads the rest
 	CRLRows    []usedRow // a CA's revocation lists
 	Entries    []crlEntry
 	// action availability
@@ -606,6 +643,9 @@ func (s *Server) item(w http.ResponseWriter, r *http.Request) {
 	d.History, _ = dbSession(r).Handle.AuditLog(r.Context(), d.Item.ID, 0, 50)
 	p := &page{Title: "tab." + tab, Tab: tab, Data: map[string]any{"D": d}}
 	q := r.URL.Query()
+	if q.Has("issued") {
+		p.Data["fragment"] = "issuedrows"
+	}
 	itemMessages(p, q)
 	if dl := q.Get("dialog"); d.canOpen(dl) {
 		d.Dialog, d.DialogError, p.Error = dl, p.Error, ""
@@ -727,7 +767,16 @@ func (s *Server) itemDetail(w http.ResponseWriter, r *http.Request) (*detail, st
 				}
 			}
 			now := time.Now()
-			for _, ch := range ix.children[c.ID] {
+			issued := ix.children[c.ID]
+			if q := r.URL.Query(); len(issued) > listWhole || q.Has("issued") {
+				from, to := nextPart(len(issued), func(i int) int64 { return issued[i].ID }, queryID(q, "issued"))
+				if to < len(issued) {
+					d.IssuedMore = &moreRow{Shown: to, Total: len(issued),
+						URL: fmt.Sprintf("%sitem/%d?issued=%d#issued", dbPath(ds.DBName), id, issued[to-1].ID)}
+				}
+				issued = issued[from:to]
+			}
+			for _, ch := range issued {
 				d.IssuedRows = append(d.IssuedRows, certRow(ch, ix, snap, now))
 			}
 			caCN := cnOf(d.CertInfo.Subject)

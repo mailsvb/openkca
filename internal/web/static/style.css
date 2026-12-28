@@ -830,6 +830,10 @@ button.twisty:active { transform: none; }
 .twisty svg { display: block; transition: transform .12s; }
 .twisty[aria-expanded="true"] svg { transform: rotate(90deg); }
 table.list tr[hidden] { display: none; }
+/* Without JavaScript nothing could unfold the tree: it is open. */
+html:not(.js) table.list tr[hidden] { display: table-row; }
+html:not(.js) button.twisty { visibility: hidden; }
+.morerow[aria-busy="true"] { opacity: .6; }
 dl.props { display: grid; grid-template-columns: minmax(120px, max-content) 1fr; gap: 6px 16px; margin: 0; }
 dl.props dt { color: var(--muted); }
 dl.props dd { margin: 0; overflow-wrap: anywhere; }

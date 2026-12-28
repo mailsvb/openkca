@@ -31,6 +31,7 @@
     </div>
   </details>
 </div>
+{{if .Data.Start}}<p class="muted small">{{with .Data.PartOf}}{{T "list.part.issued" .}} · {{end}}<a href="{{.Data.Start}}">{{T "list.part.start"}}</a></p>{{end}}
 <div class="tablewrap">
 <table class="list" id="tbl-{{.Tab}}">
   <thead><tr><th class="col-sel"><input type="checkbox" data-select-all="selform" aria-label="{{T "list.selectall"}}" title="{{T "list.selectall"}}"></th>{{range .Data.Columns}}<th class="col-{{.Key}}">{{T .Label}}</th>{{end}}{{template "rowmenuth"}}</tr></thead>
@@ -52,6 +53,7 @@
 
 {{define "rows"}}{{$cols := .Data.Columns}}{{$db := .DB.Name}}
 {{range .Data.Rows}}{{$row := .}}
+{{if .More}}{{template "morerow" (dict "M" .More "Select" true "Span" (len $cols))}}{{else}}
 <tr class="{{if .Unusable}}unusable{{end}}" data-id="{{.ID}}"{{if .ParentID}} data-parent="{{.ParentID}}" hidden{{end}}>
 <td class="col-sel"><input type="checkbox" name="id" value="{{$row.ID}}" form="selform" aria-label="{{T "list.select"}}"{{if $row.Selected}} checked{{end}}></td>
 {{range $cols}}{{$v := index $row.Cells .Key}}
@@ -68,7 +70,20 @@
 {{end}}
 {{template "rowmenu" (dict "ID" $row.ID "Name" (index $row.Cells "name") "Href" (print "/db/" $db "/item/" $row.ID) "Src" (print "/db/" $db "/item/" $row.ID "/menu"))}}
 </tr>
+{{end}}
 {{else}}
 <tr><td></td><td colspan="{{len $cols}}" class="muted">{{T "list.none"}}</td><td></td></tr>
 {{end}}
+{{end}}
+
+{{/* morerow: the row that loads the rest of a long list (moreRow). M is
+     the row, Select says that the table has a column of checkboxes, Span
+     how many columns lie between that and the row menus. app.js puts the
+     rows its link leads to in its place. */}}
+{{define "morerow"}}
+<tr class="morerow" data-more="{{if .M.Shown}}next{{else}}first{{end}}"{{with .M.Parent}} data-parent="{{.}}" hidden{{end}}>{{if .Select}}<td></td>{{end}}
+<td class="col-name" colspan="{{.Span}}"><span class="tree">
+  {{- range .M.Guides}}<span class="tree-g {{.}}" aria-hidden="true"></span>{{end}}
+  {{- if .M.Guides}}<span class="twisty twisty-leaf" aria-hidden="true"></span>{{end -}}
+  <a href="{{.M.URL}}" data-load-more>{{T "list.more"}}</a> <span class="muted small">{{T "list.more.count" .M.Shown .M.Total}}</span></span></td><td></td></tr>
 {{end}}
