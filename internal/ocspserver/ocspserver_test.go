@@ -369,3 +369,63 @@ func TestIsPath(t *testing.T) {
 		}
 	}
 }
+
+// TestCacheKeptOnIssuance: a certificate from a connector leaves the cached
+// responses alone, and is known at once; a revocation empties the cache.
+func TestCacheKeptOnIssuance(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv(t, ec)
+	goodID := e.issue("good", e.rootID, ec)
+	e.refresh()
+	root, good := e.cert(e.rootID), e.cert(goodID)
+	status := func(c *x509.Certificate) int {
+		t.Helper()
+		req, err := ocsp.NewRequest(crypto.SHA1, root, nil, c.SerialNumber)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, b := e.post(req)
+		r, err := xocsp.ParseResponseForCert(b, c, root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r.Status
+	}
+	update := func() {
+		t.Helper()
+		x, err := e.h.OCSPIndex(ctx, e.kr, e.x[0], time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		e.x = []*store.OCSPIndex{x}
+	}
+	if status(good) != xocsp.Good || len(e.hd.cache) != 1 {
+		t.Fatal("the response is not cached")
+	}
+
+	key, err := pki.GenerateKey(ec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	csr, err := pki.CreateRequest(pki.EmptyName, nil, key, "sha256")
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, _, err := e.h.IssueCSR(ctx, store.CSRIssue{Name: "device", CSR: csr, Subject: []pki.DNAttr{{Name: "CN", Value: "device"}},
+		Ext: pki.ExtSpec{CA: 2, AuthKey: true}, SignerID: e.rootID, NotBefore: time.Now(), NotAfter: time.Now().AddDate(0, 1, 0)}, e.kr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	update()
+	if status(e.cert(id)) != xocsp.Good || len(e.hd.cache) != 2 {
+		t.Errorf("%d cached responses after an issuance, want both", len(e.hd.cache))
+	}
+
+	if err := e.h.Revoke(ctx, goodID, store.Revocation{Reason: 1}); err != nil {
+		t.Fatal(err)
+	}
+	update()
+	if status(good) != xocsp.Revoked || len(e.hd.cache) != 1 {
+		t.Errorf("%d cached responses after a revocation, want the new one", len(e.hd.cache))
+	}
+}

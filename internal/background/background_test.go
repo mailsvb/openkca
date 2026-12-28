@@ -206,6 +206,92 @@ func TestRunSignsCRLs(t *testing.T) {
 	<-done
 }
 
+// TestSignOnChange: new certificates alone do not have every CRL looked at
+// again; other changes and the tick do.
+func TestSignOnChange(t *testing.T) {
+	ctx := context.Background()
+	s := newStore(t, "one")
+	web, err := s.Acquire(ctx, "one")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer web.Release()
+	kr, err := web.Unlock(ctx, []byte("password-one"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rootID, err := web.Issue(ctx, store.IssueParams{Name: "Root", Subject: []pki.DNAttr{{Name: "CN", Value: "Root"}},
+		NewKey: &pki.KeySpec{Type: "EC", Curve: "P-256"}, NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().AddDate(1, 0, 0),
+		Hash: "sha256", Ext: pki.ExtSpec{CA: 1, SubKey: true, KeyUse: 1<<5 | 1<<6}}, kr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, err := pki.GenerateKey(pki.KeySpec{Type: "EC", Curve: "P-256"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	csr, err := pki.CreateRequest(pki.EmptyName, nil, key, "sha256")
+	if err != nil {
+		t.Fatal(err)
+	}
+	issue := func() int64 {
+		t.Helper()
+		id, _, err := web.IssueCSR(ctx, store.CSRIssue{Name: "device", CSR: csr, Subject: []pki.DNAttr{{Name: "CN", Value: "device"}},
+			Ext: pki.ExtSpec{CA: 2, AuthKey: true}, SignerID: rootID, NotBefore: time.Now(), NotAfter: time.Now().AddDate(0, 1, 0)}, kr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	d := &Database{Name: "one", Handle: web}
+	// ran reports whether sign did its work: it then notes the snapshot.
+	ran := func(tick bool) bool {
+		t.Helper()
+		if tick {
+			d.signed = 0
+		}
+		was := d.signed
+		d.sign(ctx, kr, tick)
+		return d.signed != was
+	}
+	ran(true)
+	for ran(false) { // what it signed itself is a change as well
+	}
+	id := issue()
+	if ran(false) {
+		t.Error("a new certificate has the CRLs looked at")
+	}
+	if !ran(true) {
+		t.Error("the tick does not")
+	}
+	if err := web.Revoke(ctx, id, store.Revocation{Reason: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if !ran(false) {
+		t.Error("a revocation does not")
+	}
+	snap, err := web.Snapshot(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range snap.Certs {
+		if c.ID != rootID {
+			continue
+		}
+		dir, err := web.CADir(c.Authority.UUID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		der, err := os.ReadFile(filepath.Join(dir, "crl.der"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if l, err := x509.ParseRevocationList(der); err != nil || len(l.RevokedCertificateEntries) != 1 {
+			t.Error("the revocation is not in the CRL", err)
+		}
+	}
+}
+
 // TestRunOCSP: the background loop issues the responder's certificate on
 // its own, and the index follows a revocation made in a web session.
 func TestRunOCSP(t *testing.T) {

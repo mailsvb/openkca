@@ -33,6 +33,8 @@ type Database struct {
 
 	ocsp atomic.Pointer[store.OCSPIndex] // nil until it was made first
 
+	signed uint64 // the snapshot's Gen when sign last ran (only sign uses it)
+
 	stop context.CancelFunc // ends its work; nil while not running (Holder.mu)
 	done chan struct{}      // closed when its work ended
 }
@@ -257,8 +259,16 @@ func (h *Holder) start(d *Database) {
 }
 
 // sign does the CA work that is due: CRLs, and the certificates that sign
-// OCSP responses.
-func (d *Database) sign(ctx context.Context, kr *vault.Keyring) {
+// OCSP responses. New certificates alone make nothing due, so between two
+// ticks they do not have it look at every CRL again.
+func (d *Database) sign(ctx context.Context, kr *vault.Keyring, tick bool) {
+	snap, err := d.Handle.Snapshot(ctx)
+	if err == nil {
+		if !tick && snap.Gen == d.signed {
+			return
+		}
+		d.signed = snap.Gen
+	}
 	if _, err := d.Handle.RenewOCSPResponders(ctx, kr, time.Now()); err != nil && ctx.Err() == nil {
 		slog.Error("background OCSP responder check failed", "db", d.Name, "err", err)
 	}
@@ -267,7 +277,7 @@ func (d *Database) sign(ctx context.Context, kr *vault.Keyring) {
 	}
 }
 
-func (d *Database) updateOCSP(ctx context.Context, kr *vault.Keyring) {
+func (d *Database) updateOCSP(ctx context.Context, kr *vault.Keyring, _ bool) {
 	x, err := d.Handle.OCSPIndex(ctx, kr, d.ocsp.Load(), time.Now())
 	if err != nil {
 		if ctx.Err() == nil {
@@ -279,21 +289,24 @@ func (d *Database) updateOCSP(ctx context.Context, kr *vault.Keyring) {
 }
 
 // follow calls do at once, after every change to the database and every
-// TickInterval until ctx ends.
-func (d *Database) follow(ctx context.Context, do func(ctx context.Context, kr *vault.Keyring)) {
+// TickInterval until ctx ends; tick says that it is not for a change.
+func (d *Database) follow(ctx context.Context, do func(ctx context.Context, kr *vault.Keyring, tick bool)) {
 	changed := d.Handle.Watch()
 	defer d.Handle.Unwatch(changed)
 	t := time.NewTicker(TickInterval)
 	defer t.Stop()
+	tick := true
 	for {
 		if kr := d.Keyring(); kr != nil {
-			do(ctx, kr)
+			do(ctx, kr, tick)
 		}
+		tick = false
 		select {
 		case <-ctx.Done():
 			return
 		case <-changed:
 		case <-t.C:
+			tick = true
 		}
 	}
 }

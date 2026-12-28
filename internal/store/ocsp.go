@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"slices"
 	"sort"
+	"sync"
 	"time"
 
 	"github.com/mailsvb/openkca/internal/db"
@@ -304,24 +305,64 @@ type OCSPIssuer struct {
 	Key       crypto.Signer
 
 	responder int64 // its row
-	issued    map[string]bool
 	revoked   map[string]*db.Revocation
+
+	mu     sync.RWMutex
+	issued map[string]bool // grows while the index is in use (mu)
+}
+
+func (i *OCSPIssuer) add(serial string) {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	i.issued[serial] = true
 }
 
 // Status returns whether the CA issued a certificate with this serial
 // number (pki.SerialHex) and its revocation, nil if there is none.
 func (i *OCSPIssuer) Status(serial string) (issued bool, rev *db.Revocation) {
 	rev = i.revoked[serial]
+	i.mu.RLock()
+	defer i.mu.RUnlock()
 	return i.issued[serial] || rev != nil, rev
 }
 
 // OCSPIndex holds what is needed to answer the OCSP requests for the CAs
-// of a database without asking the database. It does not change.
+// of a database without asking the database. All that changes in it is that
+// certificates are added which were unknown before: what it said of any
+// other certificate stays true.
 type OCSPIndex struct {
-	stamp   int64
 	until   time.Time // when a responder or CA in it expires
 	issuers map[string]*OCSPIssuer
 	list    []*OCSPIssuer
+
+	// For extend, which only OCSPIndex calls:
+	gen    uint64                // of the snapshot it was made from
+	certs  int                   // how many certificates of it are in the index
+	byItem map[int64]*OCSPIssuer // by CA certificate, nil for a CA not answered here
+}
+
+// extend adds the certificates that are new in snap; false when the index
+// has to be made again.
+func (x *OCSPIndex) extend(snap *db.Snapshot, now time.Time) bool {
+	if x == nil || x.gen != snap.Gen || !now.Before(x.until) {
+		return false
+	}
+	added := snap.Certs[x.certs:]
+	if len(x.list) > 0 {
+		for _, c := range added {
+			// Without a known issuer, its signature has to be checked.
+			if _, ok := x.byItem[c.IssuerID]; !ok {
+				return false
+			}
+		}
+		for _, c := range added {
+			if i := x.byItem[c.IssuerID]; i != nil {
+				i.add(c.Serial)
+			}
+		}
+	}
+	x.certs = len(snap.Certs)
+	return true
 }
 
 // Issuer returns the CA that a request names (ocsp.CertID.Key), nil if it
@@ -341,14 +382,15 @@ func (x *OCSPIndex) Issuers() []*OCSPIssuer {
 	return x.list
 }
 
-// OCSPIndex returns the current index; prev itself when nothing changed
-// since it was made.
+// OCSPIndex returns the current index: prev itself, extended if need be,
+// when nothing but new certificates came since it was made. Only one call
+// at a time may use the same prev.
 func (h *Handle) OCSPIndex(ctx context.Context, kr *vault.Keyring, prev *OCSPIndex, now time.Time) (*OCSPIndex, error) {
 	snap, err := h.Snapshot(ctx)
 	if err != nil {
 		return nil, err
 	}
-	if prev != nil && prev.stamp == snap.Stamp && now.Before(prev.until) {
+	if prev.extend(snap, now) {
 		return prev, nil
 	}
 	rows, err := h.DB.OCSPResponders(ctx)
@@ -359,7 +401,7 @@ func (h *Handle) OCSPIndex(ctx context.Context, kr *vault.Keyring, prev *OCSPInd
 	for _, r := range rows {
 		private[r.ID] = r.Private
 	}
-	x := &OCSPIndex{stamp: snap.Stamp, until: now.AddDate(1, 0, 0), issuers: map[string]*OCSPIssuer{}}
+	x := &OCSPIndex{gen: snap.Gen, certs: len(snap.Certs), until: now.AddDate(1, 0, 0), issuers: map[string]*OCSPIssuer{}}
 	soon := func(t time.Time) {
 		if t.After(now) && t.Before(x.until) {
 			x.until = t
@@ -412,20 +454,18 @@ func (h *Handle) OCSPIndex(ctx context.Context, kr *vault.Keyring, prev *OCSPInd
 	}
 	// By item: CAs in the trash too, which certificates may still be
 	// linked to.
-	byItem, isCA := map[int64]*OCSPIssuer{}, map[int64]bool{}
+	x.byItem = map[int64]*OCSPIssuer{}
 	for _, c := range certs {
 		if c.CA {
-			isCA[c.ID] = true
-			byItem[c.ID] = byIdentity[c.Subject+"\x00"+c.Key]
+			x.byItem[c.ID] = byIdentity[c.Subject+"\x00"+c.Key]
 		}
 	}
 	for _, c := range certs {
-		if i := byItem[c.IssuerID]; i != nil {
-			i.issued[c.Serial] = true
-			continue
-		}
-		if isCA[c.IssuerID] {
-			continue // another CA's
+		if i, ok := x.byItem[c.IssuerID]; ok {
+			if i != nil {
+				i.issued[c.Serial] = true
+			}
+			continue // nil: another CA's
 		}
 		// Not linked, but issued under the name of a CA here: its
 		// signature tells by which.
@@ -440,7 +480,7 @@ func (h *Handle) OCSPIndex(ctx context.Context, kr *vault.Keyring, prev *OCSPInd
 		}
 	}
 	for _, r := range snap.Revocations {
-		i := byItem[r.CAID]
+		i := x.byItem[r.CAID]
 		if i == nil {
 			continue
 		}

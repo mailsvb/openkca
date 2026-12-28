@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/x509"
 	"errors"
+	"maps"
 	"strings"
 	"testing"
 	"time"
@@ -249,6 +250,81 @@ func TestOCSPIndex(t *testing.T) {
 	}
 	if rep, err := h.VerifyAudit(ctx); err != nil || !rep.OK() {
 		t.Errorf("audit log %+v %v", rep, err)
+	}
+}
+
+// TestOCSPIndexExtended: certificates a connector issues are added to the
+// index, which then knows the same as one made from scratch; a revocation
+// makes a new one.
+func TestOCSPIndexExtended(t *testing.T) {
+	ctx := context.Background()
+	h, rootID, leafID := ocspDB(t)
+	kr := krOf(t, h)
+	other, err := h.Issue(ctx, params("Other", 0), kr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.RenewOCSPResponders(ctx, kr, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.SetOCSPMode(ctx, other, db.OCSPOff); err != nil {
+		t.Fatal(err)
+	}
+	x, err := h.OCSPIndex(ctx, kr, nil, time.Now())
+	if err != nil || len(x.Issuers()) != 1 {
+		t.Fatal(x, err)
+	}
+	next := func() *OCSPIndex {
+		t.Helper()
+		n, err := h.OCSPIndex(ctx, kr, x, time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		fresh, err := h.OCSPIndex(ctx, kr, nil, time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		a, b := n.Issuers()[0], fresh.Issuers()[0]
+		if !maps.Equal(a.issued, b.issued) || len(a.revoked) != len(b.revoked) {
+			t.Errorf("%d certificates and %d revocations, want %d and %d", len(a.issued), len(a.revoked), len(b.issued), len(b.revoked))
+		}
+		return n
+	}
+	var id int64
+	for range 3 {
+		if id, _, err = h.IssueCSR(ctx, csrIssue(t, rootID, 0), kr); err != nil {
+			t.Fatal(err)
+		}
+		if next() != x {
+			t.Error("the index was made again for a new certificate")
+		}
+	}
+	if _, _, err := h.IssueCSR(ctx, csrIssue(t, other, 0), kr); err != nil {
+		t.Fatal(err)
+	}
+	if next() != x {
+		t.Error("the index was made again for the certificate of a CA without OCSP")
+	}
+	serial := certOf(t, h, id).Serial
+	if ok, rev := x.Issuers()[0].Status(serial); !ok || rev != nil {
+		t.Error("a new certificate is not good")
+	}
+	for _, id := range []int64{id, leafID} {
+		if err := h.Revoke(ctx, id, Revocation{Reason: 1}); err != nil {
+			t.Fatal(err)
+		}
+		n := next()
+		if n == x {
+			t.Error("the index does not follow a revocation")
+		}
+		x = n
+		if _, rev := x.Issuers()[0].Status(certOf(t, h, id).Serial); rev == nil {
+			t.Error("a revoked certificate is good")
+		}
+	}
+	// Time alone ends an index as well.
+	if x.extend(mustSnap(t, h), x.until) {
+		t.Error("the index outlives a responder or CA")
 	}
 }
 

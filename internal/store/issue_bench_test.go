@@ -22,39 +22,7 @@ func BenchmarkIssueCSR(b *testing.B) {
 	for _, stored := range []int{10, 1000, 4000, 50000} {
 		b.Run(fmt.Sprintf("stored=%d", stored), func(b *testing.B) {
 			ctx := context.Background()
-			s, err := New(b.TempDir())
-			if err != nil {
-				b.Fatal(err)
-			}
-			if err := s.Create(ctx, "bench", testPassword, vault.Default); err != nil {
-				b.Fatal(err)
-			}
-			h, err := s.Acquire(ctx, "bench")
-			if err != nil {
-				b.Fatal(err)
-			}
-			defer h.Release()
-			kr, err := h.Unlock(ctx, testPassword)
-			if err != nil {
-				b.Fatal(err)
-			}
-			rootID, err := h.Issue(ctx, params("Root", 0), kr)
-			if err != nil {
-				b.Fatal(err)
-			}
-			key, err := pki.GenerateKey(pki.KeySpec{Type: "EC", Curve: "P-256"})
-			if err != nil {
-				b.Fatal(err)
-			}
-			csr, err := pki.CreateRequest(pki.EmptyName, nil, key, "sha256")
-			if err != nil {
-				b.Fatal(err)
-			}
-			fillCerts(b, h, kr, rootID, key, stored)
-			now := time.Now()
-			p := CSRIssue{Name: "device", CSR: csr, Subject: []pki.DNAttr{{Name: "CN", Value: "device.internal"}},
-				Ext:      pki.ExtSpec{CA: 2, SubKey: true, AuthKey: true, KeyUse: 1, EKU: []string{"clientAuth"}, SubAltName: "DNS:device.internal"},
-				SignerID: rootID, NotBefore: now, NotAfter: now.AddDate(0, 1, 0)}
+			h, kr, p := benchDB(b, stored)
 			for b.Loop() {
 				if _, _, err := h.IssueCSR(ctx, p, kr); err != nil {
 					b.Fatal(err)
@@ -62,6 +30,78 @@ func BenchmarkIssueCSR(b *testing.B) {
 			}
 		})
 	}
+}
+
+// BenchmarkOCSPUpdate measures what the background work does for OCSP after
+// an enrollment.
+func BenchmarkOCSPUpdate(b *testing.B) {
+	for _, stored := range []int{1000, 50000} {
+		b.Run(fmt.Sprintf("stored=%d", stored), func(b *testing.B) {
+			ctx := context.Background()
+			h, kr, p := benchDB(b, stored)
+			h.store.OCSP, h.store.BaseURLs = true, []string{"http://ca.example"}
+			if err := h.SetOCSPMode(ctx, p.SignerID, db.OCSPUnknown); err != nil {
+				b.Fatal(err)
+			}
+			if _, err := h.RenewOCSPResponders(ctx, kr, time.Now()); err != nil {
+				b.Fatal(err)
+			}
+			x, err := h.OCSPIndex(ctx, kr, nil, time.Now())
+			if err != nil || len(x.Issuers()) != 1 {
+				b.Fatal(x, err)
+			}
+			for b.Loop() {
+				b.StopTimer()
+				if _, _, err := h.IssueCSR(ctx, p, kr); err != nil {
+					b.Fatal(err)
+				}
+				b.StartTimer()
+				if x, err = h.OCSPIndex(ctx, kr, x, time.Now()); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+}
+
+// benchDB returns an open database whose CA has issued n certificates, and
+// what a connector issues from it.
+func benchDB(b *testing.B, n int) (*Handle, *vault.Keyring, CSRIssue) {
+	b.Helper()
+	ctx := context.Background()
+	s, err := New(b.TempDir())
+	if err != nil {
+		b.Fatal(err)
+	}
+	if err := s.Create(ctx, "bench", testPassword, vault.Default); err != nil {
+		b.Fatal(err)
+	}
+	h, err := s.Acquire(ctx, "bench")
+	if err != nil {
+		b.Fatal(err)
+	}
+	b.Cleanup(h.Release)
+	kr, err := h.Unlock(ctx, testPassword)
+	if err != nil {
+		b.Fatal(err)
+	}
+	rootID, err := h.Issue(ctx, params("Root", 0), kr)
+	if err != nil {
+		b.Fatal(err)
+	}
+	key, err := pki.GenerateKey(pki.KeySpec{Type: "EC", Curve: "P-256"})
+	if err != nil {
+		b.Fatal(err)
+	}
+	csr, err := pki.CreateRequest(pki.EmptyName, nil, key, "sha256")
+	if err != nil {
+		b.Fatal(err)
+	}
+	fillCerts(b, h, kr, rootID, key, n)
+	now := time.Now()
+	return h, kr, CSRIssue{Name: "device", CSR: csr, Subject: []pki.DNAttr{{Name: "CN", Value: "device.internal"}},
+		Ext:      pki.ExtSpec{CA: 2, SubKey: true, AuthKey: true, KeyUse: 1, EKU: []string{"clientAuth"}, SubAltName: "DNS:device.internal"},
+		SignerID: rootID, NotBefore: now, NotAfter: now.AddDate(0, 1, 0)}
 }
 
 // fillCerts stores n certificates signed by the CA caID in one
