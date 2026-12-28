@@ -42,7 +42,8 @@ RUN mkdir -p /rootfs/tmp /rootfs/var/lib/openkca \
 FROM scratch
 COPY --from=build /rootfs/ /
 COPY --from=build --chmod=0755 /out/openkca /usr/bin/openkca
-COPY --chmod=0644 LICENSE THIRD_PARTY_LICENSES /usr/share/licenses/openkca/
+# without --chmod, which would apply to the new folders as well
+COPY LICENSE THIRD_PARTY_LICENSES /usr/share/licenses/openkca/
 USER 1000:1000
 EXPOSE 9080 9081
 VOLUME ["/var/lib/openkca"]
