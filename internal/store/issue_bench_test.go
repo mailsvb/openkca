@@ -106,7 +106,7 @@ func benchDB(b *testing.B, n int) (*Handle, *vault.Keyring, CSRIssue) {
 
 // fillCerts stores n certificates signed by the CA caID in one
 // transaction, much faster than issuing them one by one.
-func fillCerts(b *testing.B, h *Handle, kr *vault.Keyring, caID int64, key crypto.Signer, n int) {
+func fillCerts(b testing.TB, h *Handle, kr *vault.Keyring, caID int64, key crypto.Signer, n int) {
 	b.Helper()
 	ctx := context.Background()
 	snap, err := h.Snapshot(ctx)

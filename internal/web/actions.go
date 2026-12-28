@@ -188,8 +188,9 @@ func (s *Server) deleteItems(w http.ResponseWriter, r *http.Request) {
 	}
 	ds := dbSession(r)
 	n, failed := 0, 0
-	for _, id := range ids {
-		if err := ds.Handle.Delete(r.Context(), id); err != nil {
+	for i, err := range ds.Handle.DeleteItems(r.Context(), ids) {
+		id := ids[i]
+		if err != nil {
 			s.log.Warn("delete failed", "db", ds.DBName, "id", id, "err", err)
 			failed++
 			continue

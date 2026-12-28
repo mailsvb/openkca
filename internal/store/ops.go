@@ -576,14 +576,24 @@ func (h *Handle) Rename(ctx context.Context, id int64, name, comment string) err
 
 // Delete moves an item to the trash.
 func (h *Handle) Delete(ctx context.Context, id int64) error {
-	err := h.DB.Write(ctx, func(tx *db.Tx) error {
-		if err := tx.Audit(ctx, "item.trash", id, ""); err != nil {
-			return err
-		}
-		return tx.Trash(ctx, id)
-	})
+	return h.DeleteItems(ctx, []int64{id})[0]
+}
+
+// DeleteItems moves items to the trash, each on its own: one that fails
+// does not keep the others. It returns the result of each, and reads the
+// database again only once.
+func (h *Handle) DeleteItems(ctx context.Context, ids []int64) []error {
+	errs := make([]error, len(ids))
+	for i, id := range ids {
+		errs[i] = h.DB.Write(ctx, func(tx *db.Tx) error {
+			if err := tx.Audit(ctx, "item.trash", id, ""); err != nil {
+				return err
+			}
+			return tx.Trash(ctx, id)
+		})
+	}
 	h.changed(ctx)
-	return err
+	return errs
 }
 
 // Trash lists the items in the trash.

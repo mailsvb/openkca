@@ -179,3 +179,36 @@ func TestSnapshotParallel(t *testing.T) {
 		t.Errorf("%d certificates, want 42", n)
 	}
 }
+
+// TestDeleteItems: an item that fails does not keep the others, and the
+// database is read again once.
+func TestDeleteItems(t *testing.T) {
+	ctx := context.Background()
+	h, rootID, a := ocspDB(t)
+	b, c := issueLeaf(t, h, rootID), issueLeaf(t, h, rootID)
+	gen := mustSnap(t, h).Gen
+	errs := h.DeleteItems(ctx, []int64{a, 99999, b})
+	if len(errs) != 3 || errs[0] != nil || errs[1] == nil || errs[2] != nil {
+		t.Fatalf("results %v", errs)
+	}
+	snap := checkSnapshot(t, h, "deleting")
+	if findCert(snap, a) != nil || findCert(snap, b) != nil || findCert(snap, c) == nil || findCert(snap, rootID) == nil {
+		t.Error("the wrong items are in the trash")
+	}
+	if snap.Gen != gen+1 {
+		t.Errorf("read the database %d times, want once", snap.Gen-gen)
+	}
+	l, err := h.AuditLog(ctx, 0, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	for _, e := range l {
+		if e.Action == "item.trash" {
+			n++
+		}
+	}
+	if n != 2 {
+		t.Errorf("%d audit entries, want one for each item deleted", n)
+	}
+}

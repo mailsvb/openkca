@@ -5,7 +5,6 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
-	"slices"
 	"time"
 
 	"github.com/mailsvb/openkca/internal/db"
@@ -434,50 +433,79 @@ func (h *Handle) ExpireACMEOrders(ctx context.Context) (n int, err error) {
 	return n, err
 }
 
-// cleanBatch limits the certificates one cleanup moves to the trash, so
-// that a long backlog does not block the database.
-const cleanBatch = 200
+// A cleanup moves at most cleanBatch certificates to the trash at a time,
+// so that a long backlog does not block the database, and cleanBatches
+// times that in one run. Tests lower them.
+var (
+	cleanBatch   = 200
+	cleanBatches = 25
+)
 
 // CleanACME deletes a connector's orders that finished, and names proven in
-// advance that expired, more than orderDays ago and moves the certificates it issued to the trash that expired more
-// than certDays ago; 0 leaves either alone.
+// advance that expired, more than orderDays ago and moves the certificates
+// it issued to the trash that expired more than certDays ago; 0 leaves
+// either alone. With an error it returns what was done before it.
 func (h *Handle) CleanACME(ctx context.Context, c *db.Connector, orderDays, certDays int) (orders, certs int, err error) {
 	now := time.Now()
-	err = h.DB.Write(ctx, func(tx *db.Tx) error {
-		if orderDays > 0 {
-			if orders, err = tx.ACME().DeleteOldOrders(ctx, c.ID, now.AddDate(0, 0, -orderDays), now); err != nil {
-				return err
-			}
-			// After the orders: they keep the proofs they used.
-			n, err := tx.ACME().DeleteOldAuthorizations(ctx, c.ID, now.AddDate(0, 0, -orderDays))
+	if orderDays > 0 {
+		var n int
+		err := h.DB.Write(ctx, func(tx *db.Tx) error {
+			before := now.AddDate(0, 0, -orderDays)
+			done, err := tx.ACME().DeleteOldOrders(ctx, c.ID, before, now)
 			if err != nil {
 				return err
 			}
-			orders += n
-		}
-		if certDays <= 0 {
-			return nil
-		}
-		ids, err := tx.ACME().ExpiredCerts(ctx, c.ID, now.AddDate(0, 0, -certDays), cleanBatch)
+			// After the orders: they keep the proofs they used.
+			proofs, err := tx.ACME().DeleteOldAuthorizations(ctx, c.ID, before)
+			n = done + proofs
+			return err
+		})
 		if err != nil {
+			return 0, 0, err
+		}
+		orders = n
+	}
+	if certDays <= 0 {
+		return orders, 0, nil
+	}
+	defer func() {
+		if certs > 0 {
+			h.changed(ctx)
+		}
+	}()
+	for range cleanBatches {
+		n, err := h.trashExpired(ctx, c, now.AddDate(0, 0, -certDays))
+		if err != nil {
+			return orders, certs, err
+		}
+		certs += n
+		if n < cleanBatch {
+			break
+		}
+	}
+	return orders, certs, nil
+}
+
+// trashExpired moves up to cleanBatch certificates of a connector that
+// expired before the given time to the trash. The caller reloads.
+func (h *Handle) trashExpired(ctx context.Context, c *db.Connector, before time.Time) (int, error) {
+	var ids []int64
+	err := h.DB.Write(ctx, func(tx *db.Tx) (err error) {
+		if ids, err = tx.ACME().ExpiredCerts(ctx, c.ID, before, cleanBatch); err != nil {
 			return err
 		}
-		for _, id := range slices.Compact(ids) {
+		for _, id := range ids {
 			if err := tx.Audit(ctx, "item.trash", id, "expired, connector "+c.Label); err != nil {
 				return err
 			}
 			if err := tx.Trash(ctx, id); err != nil {
 				return err
 			}
-			certs++
 		}
 		return nil
 	})
 	if err != nil {
-		return 0, 0, err
+		return 0, err
 	}
-	if certs > 0 {
-		h.changed(ctx)
-	}
-	return orders, certs, nil
+	return len(ids), nil
 }

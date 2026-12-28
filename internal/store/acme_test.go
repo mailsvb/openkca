@@ -359,6 +359,35 @@ func TestACMEOrders(t *testing.T) {
 	}
 }
 
+// TestACMECleanupBacklog: one run works through more certificates than one
+// transaction takes, up to its limit, and the next goes on.
+func TestACMECleanupBacklog(t *testing.T) {
+	ctx := context.Background()
+	f := newACME(t)
+	key, err := pki.GenerateKey(pki.KeySpec{Type: "EC", Curve: "P-256"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func(b, n int) { cleanBatch, cleanBatches = b, n }(cleanBatch, cleanBatches)
+	cleanBatch, cleanBatches = 10, 3
+	most := cleanBatch * cleanBatches
+	fillCerts(t, f.h, f.kr, f.root, key, most+cleanBatch+5)
+	f.exec("UPDATE certs SET connector=?, not_after='2020-01-01T00:00:00Z' WHERE item<>?", f.c.ID, f.root)
+	gen := mustSnap(t, f.h).Gen
+	for _, want := range []int{most, cleanBatch + 5, 0} {
+		if _, n, err := f.h.CleanACME(ctx, f.c, 0, 30); err != nil || n != want {
+			t.Errorf("%d certificates, %v; want %d", n, err, want)
+		}
+	}
+	snap := mustSnap(t, f.h)
+	if len(snap.Certs) != 1 || snap.Certs[0].ID != f.root {
+		t.Errorf("%d certificates left, want the CA's", len(snap.Certs))
+	}
+	if snap.Gen != gen+2 {
+		t.Errorf("read the database %d times, want once for each run that did something", snap.Gen-gen)
+	}
+}
+
 func TestACMECleanup(t *testing.T) {
 	ctx := context.Background()
 	f := newACME(t)

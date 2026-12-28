@@ -154,11 +154,11 @@ func (h *Handler) clean(ctx context.Context) {
 				continue
 			}
 			orders, certs, err := d.Handle.CleanACME(ctx, c, cfg.CleanOrders, cfg.CleanCerts)
-			if err != nil {
-				return err
-			}
 			if orders+certs > 0 {
 				h.opt.Log.Info("ACME clean-up", "db", d.Name, "label", c.Label, "orders_deleted", orders, "certificates_trashed", certs)
+			}
+			if err != nil {
+				return err
 			}
 		}
 		return nil
