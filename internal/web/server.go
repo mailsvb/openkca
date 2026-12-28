@@ -353,6 +353,7 @@ func (s *Server) routes() {
 	m.HandleFunc("POST /db/{name}/item/{id}/to-template", s.requireServer(s.requireDB(s.toTemplate)))
 	m.HandleFunc("POST /db/{name}/item/{id}/unrevoke", s.requireServer(s.requireDB(s.unrevokeCert)))
 	m.HandleFunc("POST /db/{name}/item/{id}/ca-properties", s.requireServer(s.requireDB(s.caProperties)))
+	m.HandleFunc("POST /db/{name}/item/{id}/ocsp", s.requireServer(s.requireDB(s.ocspResponder)))
 	m.HandleFunc("GET /db/{name}/item/{id}/revocations", s.requireServer(s.requireDB(s.revocationsPage)))
 	m.HandleFunc("POST /db/{name}/item/{id}/revocations", s.requireServer(s.requireDB(s.revocationsSubmit)))
 	m.HandleFunc("GET /db/{name}/item/{id}/crl", s.requireServer(s.requireDB(s.crlPage)))

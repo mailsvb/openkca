@@ -108,6 +108,7 @@ type quickForm struct {
 	KeyID, FromReq int64
 	NeedPass       bool
 	PubCDP, PubAIA bool // the issuer's published CRL and certificate
+	PubOCSP        bool // OpenKCA's OCSP responder
 }
 
 func parseQuick(r *http.Request, p *profile, snap *db.Snapshot) *quickForm {
@@ -116,7 +117,7 @@ func parseQuick(r *http.Request, p *profile, snap *db.Snapshot) *quickForm {
 		Issuer: g("issuer"), Validity: g("validity"), KeyMode: g("keymode"), NewKey: g("newkey")}
 	q.KeyID, _ = strconv.ParseInt(g("keyid"), 10, 64)
 	q.FromReq, _ = strconv.ParseInt(g("fromreq"), 10, 64)
-	q.PubCDP, q.PubAIA = g("pubcdp") != "", g("pubaia") != ""
+	q.PubCDP, q.PubAIA, q.PubOCSP = g("pubcdp") != "", g("pubaia") != "", g("pubocsp") != ""
 	q.normalize(snap)
 	return q
 }
@@ -179,7 +180,7 @@ func (q *quickForm) editor(snap *db.Snapshot, strict bool) (*editorForm, string)
 	v, _ := parseValidity(q.Validity)
 	f.ValidN, f.ValidUnit = v.N, v.Unit
 	f.Ext = p.ext(q.keyAlgorithm(snap))
-	f.Ext.PubCDP, f.Ext.PubAIA = q.PubCDP, q.PubAIA
+	f.Ext.PubCDP, f.Ext.PubAIA, f.Ext.PubOCSP = q.PubCDP, q.PubAIA, q.PubOCSP
 	switch q.KeyMode {
 	case "existing":
 		f.KeyMode, f.KeyID = "existing", q.KeyID
@@ -368,6 +369,9 @@ func (s *Server) certSummary(r *http.Request, snap *db.Snapshot, f *editorForm) 
 		if info := pki.DescribeCert(signerCert.DER); !info.NoExpiry && (f.NoExpiry || info.NotAfter.Before(na)) {
 			out.Warnings = append(out.Warnings, pr.T("summary.warn.outlives", info.NotAfter.UTC().Format("2006-01-02")))
 		}
+		if f.Ext.PubOCSP && !s.answersOCSP(dbSession(r).DBName, snap, signerCert.ID) {
+			out.Warnings = append(out.Warnings, pr.T("summary.warn.ocsp"))
+		}
 	}
 	return out
 }
@@ -468,6 +472,7 @@ func (s *Server) profilePage(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	q.PubOCSP = s.answersOCSP(dbSession(r).DBName, snap, atoi64(q.Issuer))
 	q.normalize(snap)
 	s.renderQuick(w, r, http.StatusOK, snap, q, nil, "")
 }
@@ -528,7 +533,7 @@ func (s *Server) renderQuick(w http.ResponseWriter, r *http.Request, status int,
 		"Picker": newKeyPicker("newkey", q.NewKey, snap.Settings, store.Expert(snap)),
 		"Hosts":  q.Profile.has(fieldHosts), "CN": q.Profile.has(fieldCN), "Email": q.Profile.has(fieldEmail),
 		"Org": q.Profile.has(fieldOrg), "SelfOnly": q.Profile.Issuer == "self", "CAOnly": q.Profile.Issuer == "ca",
-		"Published": s.published(), "Back": chooserBack(r, ds.DBName),
+		"Published": s.published(), "OCSP": len(s.store.OCSPURLs()) > 0, "Back": chooserBack(r, ds.DBName),
 		"Confirm": confirm, "ConfirmForm": "quick",
 	}}
 	if len(errArgs) > 0 {

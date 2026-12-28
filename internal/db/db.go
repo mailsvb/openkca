@@ -184,6 +184,7 @@ type Authority struct {
 	CRLNo      int64
 	CRLDays    int
 	DNPolicy   string
+	OCSP       string // what its OCSP responder says of unknown certificates (OCSPModes)
 }
 
 // Cert is a certificate.
@@ -239,7 +240,8 @@ type Snapshot struct {
 	Revocations []*Revocation
 	PGP         []*PGPCert
 	Connectors  []*Connector
-	Trashed     int // items in the trash, not listed
+	Responders  []*OCSPResponder // without their keys
+	Trashed     int              // items in the trash, not listed
 }
 
 // DB wraps an open OpenKCA database.
@@ -308,7 +310,7 @@ func (d *DB) Load(ctx context.Context) (*Snapshot, error) {
 	defer tx.Rollback()
 	s := &Snapshot{Schema: Schema, Settings: map[string]string{}}
 	steps := []func(context.Context, *sql.Tx, *Snapshot) error{
-		loadSettings, loadKeys, loadRequests, loadCerts, loadCRLs, loadTemplates, loadRevocations, loadPGP, loadConnectors, loadMeta,
+		loadSettings, loadKeys, loadRequests, loadCerts, loadCRLs, loadTemplates, loadRevocations, loadPGP, loadConnectors, loadResponders, loadMeta,
 	}
 	for _, f := range steps {
 		if err := f(ctx, tx, s); err != nil {
@@ -316,6 +318,14 @@ func (d *DB) Load(ctx context.Context) (*Snapshot, error) {
 		}
 	}
 	return s, nil
+}
+
+func loadResponders(ctx context.Context, tx *sql.Tx, s *Snapshot) error {
+	rs, err := ocspResponders(ctx, tx, "NULL")
+	for i := range rs {
+		s.Responders = append(s.Responders, &rs[i])
+	}
+	return err
 }
 
 const itemCols = "i.id, i.uuid, i.name, i.type, i.source, i.created, i.comment, i.stamp, i.trashed"
@@ -402,7 +412,7 @@ func loadRequests(ctx context.Context, tx *sql.Tx, s *Snapshot) error {
 
 func loadCerts(ctx context.Context, tx *sql.Tx, s *Snapshot) error {
 	rows, err := tx.QueryContext(ctx, `SELECT `+itemCols+`, c.serial, li.id, c.ca, c.der, lk.id,
-		a.cert IS NOT NULL, a.uuid, lt.id, a.crl_next, a.crl_number, a.crl_days, a.dn_policy, c.connector,
+		a.cert IS NOT NULL, a.uuid, lt.id, a.crl_next, a.crl_number, a.crl_days, a.dn_policy, a.ocsp, c.connector,
 		c.subject, c.not_before, c.not_after
 		FROM certs c JOIN items i ON i.id = c.item
 		`+live("li", "c.issuer")+` `+live("lk", "c.key")+`
@@ -414,11 +424,11 @@ func loadCerts(ctx context.Context, tx *sql.Tx, s *Snapshot) error {
 	defer rows.Close()
 	for rows.Next() {
 		c := &Cert{}
-		var typ, source, created, trashed, authUUID, crlNext, dnPolicy, notBefore, notAfter sql.NullString
+		var typ, source, created, trashed, authUUID, crlNext, dnPolicy, ocsp, notBefore, notAfter sql.NullString
 		var issuer, key, tmplID, crlNo, crlDays, conn sql.NullInt64
 		var hasAuth bool
 		dest := append(itemDest(&c.Item, &typ, &source, &created, &trashed), &c.Serial, &issuer, &c.CA, &c.DER, &key,
-			&hasAuth, &authUUID, &tmplID, &crlNext, &crlNo, &crlDays, &dnPolicy, &conn,
+			&hasAuth, &authUUID, &tmplID, &crlNext, &crlNo, &crlDays, &dnPolicy, &ocsp, &conn,
 			&c.Subject, &notBefore, &notAfter)
 		if err := rows.Scan(dest...); err != nil {
 			return err
@@ -428,7 +438,7 @@ func loadCerts(ctx context.Context, tx *sql.Tx, s *Snapshot) error {
 		c.NotBefore, c.NotAfter = parseTime(notBefore), parseTime(notAfter)
 		if hasAuth {
 			c.Authority = &Authority{UUID: authUUID.String, TemplateID: tmplID.Int64, CRLExpire: parseTime(crlNext), CRLNo: crlNo.Int64,
-				CRLDays: int(crlDays.Int64), DNPolicy: dnPolicy.String}
+				CRLDays: int(crlDays.Int64), DNPolicy: dnPolicy.String, OCSP: ocsp.String}
 		}
 		s.Certs = append(s.Certs, c)
 	}

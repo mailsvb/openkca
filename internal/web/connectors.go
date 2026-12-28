@@ -580,7 +580,7 @@ func (s *Server) renderConnectorForm(w http.ResponseWriter, r *http.Request, sta
 		"CF": f, "F": ef, "Action": action, "CAs": cas, "Modes": ruleModes, "Templates": templates, "Profiles": profileIDs,
 		"Curves": curveNames(), "EdDSA": []string{"Ed25519", "Ed448"}, "MLDSA": mldsaNames(), "SLHDSA": slhdsaNames(), "Composite": compositeNames(),
 		"Hashes": []string{"SHA-256", "SHA-384", "SHA-512"}, "Problems": problems, "Served": s.est.Served(dbSession(r).DBName),
-		"Challenges": acme.ChallengeTypes, "Published": s.published(), "BaseURLs": s.store.BaseURLs, "KU": pki.KeyUsageNames, "EKU": pki.EKUNames,
+		"Challenges": acme.ChallengeTypes, "Published": s.published(), "OCSP": len(s.store.OCSPURLs()) > 0, "BaseURLs": s.store.BaseURLs, "KU": pki.KeyUsageNames, "EKU": pki.EKUNames,
 		"NS": pki.NSCertTypeNames, "NoNetscape": snap.Settings["disable_netscape"] == "yes", "Expert": expert,
 		"Sum": ef.summaries(pr.T, snap), "ExpertUsed": ef.expertUsed(pr.T, snap), "Folds": foldState(r, expert),
 		"SANRows": sanRows, "NewRule": blank, "Keys": keys,

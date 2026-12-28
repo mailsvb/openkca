@@ -48,6 +48,7 @@
     <span>{{T "editor.published"}}</span>
     <label class="toggle"><input type="checkbox" name="pubcdp" value="1"{{if $q.PubCDP}} checked{{end}}><span class="toggle-track" aria-hidden="true"></span><span>{{T "editor.pubcdp"}}</span></label>
     <label class="toggle"><input type="checkbox" name="pubaia" value="1"{{if $q.PubAIA}} checked{{end}}><span class="toggle-track" aria-hidden="true"></span><span>{{T "editor.pubaia"}}</span></label>
+    {{if .Data.OCSP}}<label class="toggle"><input type="checkbox" name="pubocsp" value="1"{{if $q.PubOCSP}} checked{{end}}><span class="toggle-track" aria-hidden="true"></span><span>{{T "editor.pubocsp"}}</span></label>{{end}}
   </div>
   {{end}}
   {{end}}

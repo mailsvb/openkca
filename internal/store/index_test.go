@@ -4,17 +4,17 @@ import (
 	"context"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
+	"github.com/mailsvb/openkca/internal/cadir"
 	"github.com/mailsvb/openkca/internal/db"
 	"github.com/mailsvb/openkca/internal/index"
 	"github.com/mailsvb/openkca/internal/pki"
 	"github.com/mailsvb/openkca/internal/vault"
 )
 
-// TestIndexFromColumns checks that the index, written from the stored
+// TestIndexFromColumns checks that an index line, made from the stored
 // subject and validity, is what the certificates themselves say.
 func TestIndexFromColumns(t *testing.T) {
 	ctx := context.Background()
@@ -26,21 +26,6 @@ func TestIndexFromColumns(t *testing.T) {
 			t.Fatal(err)
 		}
 		now := time.Now()
-		files := map[int64]string{}
-		for _, c := range snap.Certs {
-			if c.Authority == nil {
-				continue
-			}
-			dir, err := h.CADir(c.Authority.UUID)
-			if err != nil {
-				t.Fatal(err)
-			}
-			b, err := os.ReadFile(filepath.Join(dir, "index.txt"))
-			if err != nil {
-				t.Fatal(err)
-			}
-			files[c.ID] = string(b)
-		}
 		for _, c := range snap.Certs {
 			info := pki.DescribeCert(c.DER)
 			subject, err := pki.RawSubject(c.DER)
@@ -56,11 +41,8 @@ func TestIndexFromColumns(t *testing.T) {
 			if !c.NotBefore.Equal(info.NotBefore) || c.NotAfter.Equal(pki.NoExpiry) != info.NoExpiry {
 				t.Errorf("%s: %s: validity %s to %s", h.Name, c.Name, c.NotBefore, c.NotAfter)
 			}
-			if f, ok := files[c.IssuerID]; ok && c.IssuerID != c.ID {
+			if c.IssuerID != 0 && c.IssuerID != c.ID {
 				lines++
-				if !strings.Contains("\n"+f, "\n"+want) {
-					t.Errorf("%s: %s is not in its CA's index", h.Name, c.Name)
-				}
 			}
 		}
 		return lines
@@ -108,20 +90,35 @@ func TestIndexFromColumns(t *testing.T) {
 	if n == 0 {
 		t.Error("no index lines in the imported databases")
 	}
+}
 
-	// Without a change the files are left alone.
-	snap, _ = h.Snapshot(ctx)
-	dir, err := h.CADir(findCert(snap, rootID).Authority.UUID)
+// TestIndexFilesRemoved: the index files of an earlier version go when the
+// database is opened; everything else in the CA folders stays.
+func TestIndexFilesRemoved(t *testing.T) {
+	ctx := context.Background()
+	s, err := New(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	file := filepath.Join(dir, "index.txt")
-	before, err := os.Stat(file)
+	if err := s.Create(ctx, "old", testPassword, testKDF); err != nil {
+		t.Fatal(err)
+	}
+	base := cadir.Base(s.Dir, "old")
+	const ca, gone = "01890000-0000-7000-8000-000000000001", "01890000-0000-7000-8000-000000000002"
+	for _, f := range []string{ca + "/index.txt", ca + "/index.txt.attr", ca + "/ca.crt", gone + "/index.txt", "notes/index.txt"} {
+		os.MkdirAll(filepath.Dir(filepath.Join(base, f)), 0o700)
+		if err := os.WriteFile(filepath.Join(base, f), []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h, err := s.Acquire(ctx, "old")
 	if err != nil {
 		t.Fatal(err)
 	}
-	h.changed(ctx)
-	if after, err := os.Stat(file); err != nil || !os.SameFile(before, after) {
-		t.Errorf("index.txt rewritten without a change: %v", err)
+	h.Release()
+	for f, want := range map[string]bool{ca + "/index.txt": false, ca + "/index.txt.attr": false, ca + "/ca.crt": true, gone: false, "notes/index.txt": true} {
+		if _, err := os.Stat(filepath.Join(base, f)); (err == nil) != want {
+			t.Errorf("%s: %v", f, err)
+		}
 	}
 }

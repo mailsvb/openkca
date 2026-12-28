@@ -279,8 +279,8 @@ func (t *Tx) InsertCert(ctx context.Context, n NewCert) (int64, error) {
 }
 
 // takeOver: another CA certificate with the same name and key that expires
-// no later than the new one hands over its issued certificates and its
-// revocations (a renewed CA).
+// no later than the new one hands over its issued certificates, its
+// revocations and its OCSP responder (a renewed CA).
 //
 // The new CA also takes over the authority ID (the CA folder) of the one
 // valid longest among them. A CA that hands over its authority ID and is
@@ -320,6 +320,10 @@ func (t *Tx) takeOver(ctx context.Context, newID int64, c *x509.Certificate) err
 			ON CONFLICT (ca, serial) DO NOTHING`, newID, o.id); err != nil {
 			return err
 		}
+		// Its OCSP responder's certificate fits: it names the key.
+		if _, err := t.ExecContext(ctx, "UPDATE ocsp_responders SET ca=? WHERE ca=?", newID, o.id); err != nil {
+			return err
+		}
 	}
 	if from == nil {
 		return nil
@@ -334,13 +338,14 @@ func (t *Tx) takeOver(ctx context.Context, newID int64, c *x509.Certificate) err
 	if _, err := t.ExecContext(ctx, "UPDATE authorities SET uuid=? WHERE cert=?", auth, newID); err != nil {
 		return err
 	}
-	// The renewal is the same CA: it keeps the CRL interval and default
-	// template, and its CRL numbers continue.
+	// The renewal is the same CA: it keeps the CRL interval, default
+	// template and OCSP setting, and its CRL numbers continue.
 	if _, err := t.ExecContext(ctx, `UPDATE authorities SET
 		crl_days = (SELECT crl_days FROM authorities WHERE cert=?),
 		crl_number = MAX(crl_number, (SELECT crl_number FROM authorities WHERE cert=?)),
-		template = COALESCE(template, (SELECT template FROM authorities WHERE cert=?))
-		WHERE cert=?`, from.id, from.id, from.id, newID); err != nil {
+		template = COALESCE(template, (SELECT template FROM authorities WHERE cert=?)),
+		ocsp = (SELECT ocsp FROM authorities WHERE cert=?)
+		WHERE cert=?`, from.id, from.id, from.id, from.id, newID); err != nil {
 		return err
 	}
 	// Every other CA with this authority ID (the one renewed, and CAs it

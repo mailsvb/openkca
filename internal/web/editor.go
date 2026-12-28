@@ -283,7 +283,7 @@ func parseEditor(r *http.Request, kind string, snap *db.Snapshot) *editorForm {
 	e.EKUCrit = on("ekucritical")
 	e.SubAltName, e.IssAltName, e.CRLDist = parseSANRows(r), g("ian"), g("crldist")
 	e.AuthInfAcc, e.NameCons, e.OCSPStaple = g("aia"), g("namecons"), on("ocspstaple")
-	e.PubCDP, e.PubAIA = on("pubcdp"), on("pubaia")
+	e.PubCDP, e.PubAIA, e.PubOCSP = on("pubcdp"), on("pubaia"), on("pubocsp")
 	e.NSCertType = bitsFromForm(r, "ns.", len(pki.NSCertTypeNames))
 	e.NSComment = g("nscomment")
 	e.NSBaseURL, e.NSRevocationURL, e.NSCARevocationURL = g("nsbaseurl"), g("nsrevurl"), g("nscarevurl")
@@ -515,9 +515,9 @@ func similar(f *editorForm, snap *db.Snapshot, id int64) {
 	var keyType string
 	if c, err := pki.ParseCertificate(der); err == nil {
 		subject = c.RawSubject
-		pubCDP, pubAIA := f.Ext.PubCDP, f.Ext.PubAIA
+		pubCDP, pubAIA, pubOCSP := f.Ext.PubCDP, f.Ext.PubAIA, f.Ext.PubOCSP
 		f.Ext = pki.SpecWithAdvanced(c.Extensions)
-		f.Ext.PubCDP, f.Ext.PubAIA = pubCDP, pubAIA
+		f.Ext.PubCDP, f.Ext.PubAIA, f.Ext.PubOCSP = pubCDP, pubAIA, pubOCSP
 		f.Hash = pki.HashChoice(c.Raw)
 		days := int(c.NotAfter.Sub(c.NotBefore).Hours()/24 + 0.5)
 		f.ValidN, f.ValidUnit = days, "d"
@@ -556,10 +556,11 @@ func (s *Server) editorPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	f := defaultEditor(kind, snap)
-	// The issuer's published CRL and certificate are offered, checked;
-	// a template applied below decides for itself.
-	f.Ext.PubCDP, f.Ext.PubAIA = s.published(), s.published()
 	q := r.URL.Query()
+	// The issuer's published CRL and certificate and the OCSP responder are
+	// offered, checked; a template applied below decides for itself.
+	f.Ext.PubCDP, f.Ext.PubAIA = s.published(), s.published()
+	f.Ext.PubOCSP = s.answersOCSP(ds.DBName, snap, atoi64(q.Get("signer")))
 	if p := profileByID(q.Get("profile")); p != nil && p.Link == "" {
 		f.applyProfile(p, snap)
 	}
@@ -670,7 +671,7 @@ func (s *Server) renderEditor(w http.ResponseWriter, r *http.Request, status int
 	}
 	p := &page{Title: title, Tab: tab, Error: errKey, ExpertForm: "editor", Data: map[string]any{
 		"Back": back, "BackT": backT, "Origin": origin,
-		"Published": s.published(), "BaseURLs": s.store.BaseURLs,
+		"Published": s.published(), "OCSP": len(s.store.OCSPURLs()) > 0, "BaseURLs": s.store.BaseURLs,
 		"F": f, "C": choices(snap), "Hashes": pki.HashChoices, "SubjectRows": newSubjectRows(f.Subject, subjectKeys),
 		"Confirm": f.confirm, "ConfirmForm": "editor",
 		"KU": pki.KeyUsageNames, "EKU": pki.EKUNames, "NS": pki.NSCertTypeNames,
@@ -710,6 +711,19 @@ func foldState(r *http.Request, expert bool) map[string]bool {
 // published reports whether CRLs and CA certificates are published (base
 // URLs configured), so that CDP and AIA can point there.
 func (s *Server) published() bool { return len(s.store.BaseURLs) > 0 }
+
+// answersOCSP reports whether OCSP requests for certificates of the CA
+// caID are answered, or for those of any CA when it is 0: only then do new
+// certificates name the responder by default.
+func (s *Server) answersOCSP(dbName string, snap *db.Snapshot, caID int64) bool {
+	if len(s.store.OCSPURLs()) == 0 || !s.store.ServesOCSP(dbName) {
+		return false
+	}
+	now := time.Now()
+	return slices.ContainsFunc(snap.Certs, func(c *db.Cert) bool {
+		return c.CA && (caID == 0 || c.ID == caID) && store.OCSPStatusOf(snap, c, now).Answers()
+	})
+}
 
 func keyPasswords(r *http.Request, snap *db.Snapshot) store.KeyPasswords {
 	pw := r.PostFormValue("keypass")

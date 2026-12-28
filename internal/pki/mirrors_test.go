@@ -101,7 +101,7 @@ func TestReplacePublished(t *testing.T) {
 		t.Fatal(err)
 	}
 	crl, cert := PublishedURLs([]string{"http://new.example", "http://int.lan"}, id)
-	exts, err := ReplacePublished(old, id, crl, cert, true, true)
+	exts, err := ReplacePublished(old, id, Published{CRL: crl, Cert: cert})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -118,7 +118,7 @@ func TestReplacePublished(t *testing.T) {
 		}
 	}
 	// Only AIA: the CDP stays as it was.
-	exts, _ = ReplacePublished(old, id, crl, cert, false, true)
+	exts, _ = ReplacePublished(old, id, Published{Cert: cert})
 	for i, e := range exts {
 		if e.Id.Equal(oidCRLDP) && string(e.Value) != string(old[i].Value) {
 			t.Fatal("CDP changed")
@@ -127,12 +127,12 @@ func TestReplacePublished(t *testing.T) {
 	// Without base URLs, the published entries are removed; with nothing
 	// left, the extension goes.
 	onlyPub, _ := BuildExtensions(ExtSpec{CRLMirrors: []string{"http://old.example/" + id + ".crl"}}, ExtContext{})
-	exts, _ = ReplacePublished(onlyPub, id, nil, nil, true, true)
+	exts, _ = ReplacePublished(onlyPub, id, Published{CRL: []string{}, Cert: []string{}})
 	if len(exts) != 0 {
 		t.Fatalf("left %v", exts)
 	}
 	// A certificate without CDP/AIA gets them.
-	exts, _ = ReplacePublished(nil, id, crl, cert, true, true)
+	exts, _ = ReplacePublished(nil, id, Published{CRL: crl, Cert: cert})
 	if len(exts) != 2 {
 		t.Fatalf("added %d", len(exts))
 	}

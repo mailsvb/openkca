@@ -41,14 +41,15 @@ general:
     # origins:                 # default: https://<rp_id> and https://<rp_id>:<port of listen>
     #   - https://ca.example.org:9443
 
-# Publication of CRLs and CA certificates.
+# Publication of CRLs and CA certificates, and the OCSP responder.
 crl:
   # Plain HTTP address serving /<authority ID>.crl, .crt and .pem for every
-  # CA; "" turns the server off.
+  # CA, and OCSP at /ocsp for those of databases with a password below; ""
+  # turns the server off.
   listen: ":9081"
   # Where that server is reachable, as clients should try it: offered (and
-  # checked by default) as CRL distribution point and CA issuer (AIA) when
-  # certificates are created, signed or renewed. Every URL is written into
+  # checked by default) as CRL distribution point, CA issuer and OCSP
+  # responder (AIA) when certificates are created, signed or renewed. Every URL is written into
   # those certificates and cannot change for them later. Without base URLs
   # nothing is offered.
   base_urls:

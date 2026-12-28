@@ -1,5 +1,5 @@
 // Package cadir lays out the folders in which OpenKCA keeps a CA's files on
-// disk (its OpenSSL index and any other per-CA data):
+// disk (package publish):
 //
 //	<data-dir>/ca/<database>/<authority ID>/
 //

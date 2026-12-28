@@ -646,17 +646,9 @@ func TestCAPages(t *testing.T) {
 	if m == nil || !strings.HasPrefix(html.UnescapeString(m[1]), filepath.Join(srv.store.Dir, "ca", "sample")) {
 		t.Fatalf("CA folder not shown: %v", m)
 	}
-	idx, err := os.ReadFile(filepath.Join(html.UnescapeString(m[1]), "index.txt"))
-	if err != nil || strings.Count(string(idx), "\nR\t")+boolInt(strings.HasPrefix(string(idx), "R\t")) != 3 {
-		t.Fatalf("index file:\n%s %v", idx, err)
+	if _, err := os.Stat(filepath.Join(html.UnescapeString(m[1]), "ca.crt")); err != nil {
+		t.Fatal(err)
 	}
-}
-
-func boolInt(b bool) int {
-	if b {
-		return 1
-	}
-	return 0
 }
 
 func TestTemplatePages(t *testing.T) {

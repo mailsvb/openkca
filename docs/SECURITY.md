@@ -134,6 +134,25 @@
   re-encrypted and after items are deleted from the trash, so replaced or
   deleted key blobs do not stay in the file.
 
+## OCSP
+
+- The key in memory that signs OCSP responses is that of a responder
+  certificate, which can do nothing else. Someone who takes it can call
+  revoked certificates of its CA good until it expires (30 days; a year for
+  one issued by hand), but not issue any. Clients do not check whether the
+  responder's certificate itself was revoked ("no check"). Its private key
+  is stored sealed with the data key.
+- Responses are not encrypted and travel over plain HTTP, as is usual; the
+  signature protects them. Who sees the traffic sees which certificates are
+  asked about.
+- Without a nonce, a response can be replayed until its `nextUpdate`, 12
+  hours at most. Clients that cannot accept this send a nonce.
+- Requests are limited to 16 KiB and 50 certificates. The number of
+  signatures made at the same time is limited to the number of processors;
+  a client that waits longer than 3 seconds is told to try later. Answers
+  without a nonce are made once and kept.
+- A certificate that the database does not know is `unknown`, not `good`.
+
 ## Audit log
 
 Every database has an audit log in its own file, and the server has one in

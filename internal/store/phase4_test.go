@@ -3,10 +3,7 @@ package store
 import (
 	"context"
 	"crypto/x509"
-	"encoding/pem"
 	"errors"
-	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -150,29 +147,17 @@ func TestCAOperations(t *testing.T) {
 	if want := filepath.Join(s.Dir, "ca", "ca", subAuth); subDir != want {
 		t.Fatalf("CA folder %s, want %s", subDir, want)
 	}
-	idx, err := os.ReadFile(filepath.Join(subDir, "index.txt"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	lines := strings.Split(strings.TrimSpace(string(idx)), "\n")
-	if len(lines) != 3 {
-		t.Fatalf("index:\n%s", idx)
-	}
 	leaf := findCert(snap, leafID)
-	var revLine string
-	for _, ln := range lines {
-		if strings.Contains(ln, "\t"+leaf.Serial+"\t") {
-			revLine = ln
-		}
+	s.OCSP = true
+	if issued, err := h.RenewOCSPResponders(ctx, krOf(t, h), time.Now()); err != nil || len(issued) != 2 {
+		t.Fatalf("OCSP responders issued for %v: %v", issued, err)
 	}
-	if !strings.HasPrefix(revLine, "R\t") || !strings.Contains(revLine, ",keyCompromise\t") || !strings.HasSuffix(revLine, "/C=DE/O=Test/CN=leaf") {
-		t.Fatalf("index line %q", revLine)
+	if rev := ocspStatus(t, h, subID, leaf.Serial); rev == nil || rev.ReasonBit != 1 {
+		t.Fatalf("OCSP: %+v for the revoked leaf", rev)
 	}
-	if b, _ := os.ReadFile(filepath.Join(subDir, "index.txt.attr")); string(b) != "unique_subject = no\n" {
-		t.Fatal("index.txt.attr")
+	if rev := ocspStatus(t, h, subID, findCert(snap, leaf2ID).Serial); rev != nil {
+		t.Fatalf("OCSP: %+v for a good leaf", rev)
 	}
-	ocspCheck(t, h, s, snap, subID, leaf.Serial, "revoked")
-	ocspCheck(t, h, s, snap, subID, findCert(snap, leaf2ID).Serial, "good")
 
 	// Renew the leaf, revoking the old one
 	newLeaf, err := h.Renew(ctx, leaf2ID, RenewOptions{NotBefore: time.Now(), NotAfter: time.Now().AddDate(2, 0, 0),
@@ -218,49 +203,33 @@ func TestCAOperations(t *testing.T) {
 	if c := findCert(snap, newSub); c.UUID == subAuth || c.Authority.UUID != subAuth {
 		t.Fatalf("renewed CA: uuid %s, authority %s", c.UUID, c.Authority.UUID)
 	}
-	if b, err := os.ReadFile(filepath.Join(subDir, "index.txt")); err != nil || strings.Count("\n"+string(b), "\nR\t") != 3 ||
-		!strings.Contains(string(b), "\t"+nl.Serial+"\t") {
-		t.Fatalf("index of the renewed CA: %q %v", b, err)
+	// Its OCSP responder keeps answering, for old and new certificates.
+	if ocspStatus(t, h, newSub, leaf.Serial) == nil || ocspStatus(t, h, newSub, ol.Serial) == nil ||
+		ocspStatus(t, h, newSub, nl.Serial) != nil {
+		t.Fatal("OCSP of the renewed CA")
 	}
 	if err := h.Restore(ctx, subID); !errors.Is(err, db.ErrAuthorityInUse) {
 		t.Fatalf("restored the replaced CA: %v", err)
 	}
 }
 
-// ocspCheck asks "openssl ocsp -index" about a serial and expects status.
-func ocspCheck(t *testing.T, h *Handle, s *Store, snap interface{}, caID int64, serial, status string) {
+// ocspStatus asks a CA's OCSP index about a serial number the CA issued.
+func ocspStatus(t *testing.T, h *Handle, caID int64, serial string) *db.Revocation {
 	t.Helper()
-	if _, err := exec.LookPath("openssl"); err != nil {
-		t.Skip("openssl not installed")
-	}
-	sn, _ := h.Snapshot(context.Background())
-	ca := findCert(sn, caID)
-	k := findKey(sn, ca.KeyID)
-	key, err := h.unlock(context.Background(), k.ID, k.KeyType, krOf(t, h), nil)
+	x, err := h.OCSPIndex(context.Background(), krOf(t, h), nil, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
-	der, _ := pki.MarshalPKCS8(key)
-	dir := t.TempDir()
-	caPEM, keyPEM := filepath.Join(dir, "ca.pem"), filepath.Join(dir, "ca.key")
-	os.WriteFile(caPEM, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: ca.DER}), 0o644)
-	os.WriteFile(keyPEM, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}), 0o600)
-	run := func(args ...string) string {
-		out, err := exec.Command("openssl", append([]string{"ocsp"}, args...)...).CombinedOutput()
-		if err != nil {
-			t.Fatalf("openssl ocsp %v: %v\n%s", args, err, out)
+	id := caIdentity(findCert(mustSnap(t, h), caID))
+	for _, i := range x.Issuers() {
+		if i.Identity == id {
+			issued, rev := i.Status(serial)
+			if !issued {
+				t.Fatalf("OCSP does not know %s", serial)
+			}
+			return rev
 		}
-		return string(out)
 	}
-	req, resp := filepath.Join(dir, "req.der"), filepath.Join(dir, "resp.der")
-	run("-issuer", caPEM, "-serial", "0x"+serial, "-reqout", req, "-no_nonce")
-	caDir, err := h.CADir(ca.Authority.UUID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	run("-index", filepath.Join(caDir, "index.txt"), "-rsigner", caPEM, "-rkey", keyPEM,
-		"-CA", caPEM, "-reqin", req, "-respout", resp)
-	if out := run("-respin", resp, "-resp_text", "-noverify"); !strings.Contains(out, "Cert Status: "+status) {
-		t.Fatalf("OCSP status for %s is not %s:\n%s", serial, status, out)
-	}
+	t.Fatal("OCSP does not answer for the CA")
+	return nil
 }

@@ -299,7 +299,8 @@ authority ID, which survives renaming and renewing with the same key:
 | `/<authority ID>.crt`      | the CA certificate (DER, `application/pkix-cert`) |
 | `/<authority ID>.pem`      | the CA certificate (PEM)                       |
 
-The plain HTTP server (`crl.listen`) answers only these, with ETag,
+The plain HTTP server (`crl.listen`) answers only these and
+[OCSP requests](#ocsp), with ETag,
 Last-Modified and a 5 minute `max-age`, for the CAs of all databases,
 open or not; anything else is 404. Only the last path element counts, so
 a base URL may have a path (`http://host/pki`) whether or not a proxy
@@ -311,7 +312,8 @@ as RFC 5280 recommends, which avoids a validation loop.
 
 The CA page lists its URLs below every base URL. With base URLs
 configured, the editor, the purpose profiles and the renew dialog offer
-"CRL distribution point" and "CA issuer (AIA)", checked by default:
+"CRL distribution point" and "CA issuer (AIA)", checked by default, and
+"OCSP responder (AIA)" ([below](#ocsp)):
 
 - **CDP:** all base URLs, as mirrors of one CRL in one distribution point,
   which clients try in order. Put first the address most clients reach.
@@ -356,6 +358,65 @@ before the next update of a 7-day CRL, and an error once the next update
 has passed, and shows the same on the databases page. Automatically
 signed CRLs are renewed at half their validity, so they never warn. An
 expired CRL makes many clients reject every certificate below that CA.
+
+## OCSP
+
+The same plain HTTP server is an OCSP responder (RFC 6960) at
+`<base URL>/ocsp`, one address for every CA: a request names its CA by
+hashes of the CA's name and key. It answers POST and GET, SHA-1 to SHA-512
+issuer hashes, up to 50 certificates per request, and returns a nonce of up
+to 128 bytes. Try it with
+
+```sh
+openssl ocsp -issuer ca.pem -CAfile root.pem -cert server.pem \
+  -url http://pki.example.org/ocsp
+```
+
+**Which CAs.** Those of databases [kept open in the background](#databases);
+for all others the answer is `unauthorized`. There is nothing to configure
+besides `crl.listen` and `crl.base_urls`. The CA page says whether requests
+are answered, and what is missing if not.
+
+**Responder certificates.** Every CA has a certificate that signs its
+responses (extended key usage OCSP signing, with "no check"), so the CA key
+is not used for them. It has a P-256 key, or for a post-quantum CA a
+post-quantum one, is valid for 30 days, and is replaced after 15. It is not
+in the list of certificates; the audit log records each one. A CA key with
+its own password cannot issue it alone: the CA page's "Issue OCSP
+responder" asks for the password and makes one that is valid for a year.
+OpenKCA then answers with the CA key locked, and shows a notice in the
+database when 80% of that time has passed.
+
+**Answers.** `good`, `revoked` with date and reason, or `unknown` for a
+serial number that the CA has not issued as far as the database knows.
+Certificates in the trash count as issued; a good one purged from the trash
+is unknown from then on, a revoked one stays revoked. "CA properties"
+changes what is said of unknown ones: `revoked` (as RFC 6960 allows for
+certificates that were never issued), no answer (`unauthorized`), or OCSP
+off for this CA.
+
+**How fresh.** A revocation counts within moments. A response may be used
+for 12 hours (`nextUpdate`), so that servers which staple it get over an
+outage; HTTP caches may keep one for 5 minutes, and do not keep those with a
+nonce or about unknown certificates.
+
+**In certificates.** With base URLs, "OCSP responder (AIA)" is offered when
+certificates are created, by templates and connectors, and when renewing. It
+is checked by default only if the CA is answered for: a certificate that
+names a silent responder makes strict clients wait or refuse it. The review
+warns about that. Certificates issued before get the address when they are
+renewed. For a connector or a template that already exists, check the box
+once.
+
+**Behind a proxy**, pass `/ocsp` and everything below it on unchanged: the
+request in a GET is base64 and may contain `//`, which nginx joins unless
+`merge_slashes off;` is set. Clients must reach it over plain HTTP.
+
+Single requests are not in the audit log.
+
+Earlier versions kept an OpenSSL index (`index.txt`) in every CA's folder
+for `openssl ocsp -index`. OpenKCA deletes these files when it opens the
+database; the certificate export has the same index as a file.
 
 ## EST connectors
 
@@ -800,7 +861,6 @@ the syslog server.
     ├── audit.db          the server's audit log
     └── backup/           <name>.<yyyyMMddHHmmss>.okca
 /srv/xca/ca/<database>/<authority ID>/   per-CA folder:
-    index.txt, index.txt.attr             certificate index (openssl ocsp -index)
     ca.crt, crl.der                       published CA certificate and newest CRL
 ```
 

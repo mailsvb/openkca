@@ -19,10 +19,12 @@ var Keys = []string{"nameCons", "subAltName", "issAltName", "crlDist", "authInfA
 
 // OpenKCA's own keys, kept in its database but not in XCA's export form:
 // whether a certificate made from the template gets the issuer's published
-// CRL (CDP) and certificate (AIA caIssuers).
+// CRL (CDP) and certificate (AIA caIssuers) and the address of OpenKCA's
+// OCSP responder (AIA OCSP).
 const (
-	KeyPubCDP = "okca.pubCDP"
-	KeyPubAIA = "okca.pubAIA"
+	KeyPubCDP  = "okca.pubCDP"
+	KeyPubAIA  = "okca.pubAIA"
+	KeyPubOCSP = "okca.pubOCSP"
 )
 
 // IsOwnKey reports whether a settings key is OpenKCA's own (XCA knows no
@@ -117,7 +119,7 @@ func (t *Template) Spec() pki.ExtSpec {
 		NSCertType: atoi(s["nsCertType"]), NSComment: s["nsComment"], NSBaseURL: s["nsBaseUrl"],
 		NSRevocationURL: s["nsRevocationUrl"], NSCARevocationURL: s["nsCARevocationUrl"],
 		NSRenewalURL: s["nsRenewalUrl"], NSCAPolicyURL: s["nsCaPolicyUrl"], NSSSLServerName: s["nsSslServerName"],
-		AdvExt: s["adv_ext"], PubCDP: on(s[KeyPubCDP]), PubAIA: on(s[KeyPubAIA]),
+		AdvExt: s["adv_ext"], PubCDP: on(s[KeyPubCDP]), PubAIA: on(s[KeyPubAIA]), PubOCSP: on(s[KeyPubOCSP]),
 	}
 	for _, e := range strings.Split(s["eKeyUse"], ",") {
 		if e = strings.TrimSpace(e); e != "" {
@@ -154,7 +156,7 @@ func New(subject []byte, spec pki.ExtSpec, v Validity) *Template {
 	s["nsBaseUrl"], s["nsRevocationUrl"], s["nsCARevocationUrl"] = spec.NSBaseURL, spec.NSRevocationURL, spec.NSCARevocationURL
 	s["nsRenewalUrl"], s["nsCaPolicyUrl"], s["nsSslServerName"] = spec.NSRenewalURL, spec.NSCAPolicyURL, spec.NSSSLServerName
 	s["adv_ext"] = spec.AdvExt
-	s[KeyPubCDP], s[KeyPubAIA] = bit(spec.PubCDP), bit(spec.PubAIA)
+	s[KeyPubCDP], s[KeyPubAIA], s[KeyPubOCSP] = bit(spec.PubCDP), bit(spec.PubAIA), bit(spec.PubOCSP)
 	s["validN"], s["validM"] = strconv.Itoa(v.N), strconv.Itoa(v.Unit)
 	s["validMidn"], s["noWellDefinedExpDate"] = bit(v.Midnight), bit(v.NoExpiry)
 	return &Template{Subject: subject, Settings: s}

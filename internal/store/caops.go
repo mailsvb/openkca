@@ -268,6 +268,7 @@ type RenewOptions struct {
 	// published CRL and certificate (replacing earlier published URLs);
 	// unset, the extensions stay as they were. Not for self-signed ones.
 	PubCDP, PubAIA bool
+	PubOCSP        bool // likewise the address of OpenKCA's OCSP responder
 }
 
 // Renew issues a renewed copy of a certificate.
@@ -326,9 +327,19 @@ func (h *Handle) Renew(ctx context.Context, certID int64, o RenewOptions, kr *va
 	if o.NoExpiry {
 		na = pki.NoExpiry
 	}
-	if !self && (o.PubCDP || o.PubAIA) && len(h.store.BaseURLs) > 0 && signer.Authority != nil {
+	if !self && (o.PubCDP || o.PubAIA || o.PubOCSP) && len(h.store.BaseURLs) > 0 && signer.Authority != nil {
 		crl, cert := h.store.PublishedURLs(signer)
-		exts, err := pki.ReplacePublished(oc.Extensions, signer.Authority.UUID, crl, cert, o.PubCDP, o.PubAIA)
+		var pub pki.Published
+		if o.PubCDP {
+			pub.CRL = crl
+		}
+		if o.PubAIA {
+			pub.Cert = cert
+		}
+		if o.PubOCSP {
+			pub.OCSP = h.store.OCSPURLs()
+		}
+		exts, err := pki.ReplacePublished(oc.Extensions, signer.Authority.UUID, pub)
 		if err != nil {
 			return 0, err
 		}
