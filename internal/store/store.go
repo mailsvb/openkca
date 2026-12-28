@@ -467,6 +467,7 @@ type Handle struct {
 
 	mu       sync.Mutex
 	snap     *db.Snapshot
+	gen      uint64 // of the last full load (db.Snapshot.Gen)
 	watchers []chan struct{}
 
 	crlMu     sync.Mutex       // CRLs signed with the CA's defaults, one at a time
@@ -559,7 +560,8 @@ func (h *Handle) Release() {
 }
 
 // Snapshot returns the cached objects, reloading them when MAX(stamp)
-// changed.
+// changed. Certificates that were only added are read alone: a connector
+// issues them one by one, into a database that may hold very many.
 func (h *Handle) Snapshot(ctx context.Context) (*db.Snapshot, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -570,10 +572,22 @@ func (h *Handle) Snapshot(ctx context.Context) (*db.Snapshot, error) {
 	if h.snap != nil && h.snap.Stamp == stamp {
 		return h.snap, nil
 	}
+	if h.snap != nil {
+		snap, err := h.DB.LoadNew(ctx, h.snap)
+		if err != nil {
+			return nil, err
+		}
+		if snap != nil {
+			h.snap = snap // nothing to publish: no CA and no CRL changed
+			return snap, nil
+		}
+	}
 	snap, err := h.DB.Load(ctx)
 	if err != nil {
 		return nil, err
 	}
+	h.gen++
+	snap.Gen = h.gen
 	h.snap = snap
 	// Every reload means something changed: keep the published CA
 	// certificates and CRLs current.
@@ -643,6 +657,15 @@ func (h *Handle) changed(ctx context.Context) {
 	h.Invalidate()
 	if _, err := h.Snapshot(ctx); err != nil {
 		slog.Error("reload after change failed", "db", h.Name, "err", err)
+	}
+	h.notify()
+}
+
+// issued is changed after a write that only added certificates (and
+// perhaps used a connector): the cached snapshot is extended.
+func (h *Handle) issued(ctx context.Context) {
+	if _, err := h.Snapshot(ctx); err != nil {
+		slog.Error("reload after issuing failed", "db", h.Name, "err", err)
 	}
 	h.notify()
 }

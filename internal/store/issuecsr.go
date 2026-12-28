@@ -113,9 +113,10 @@ func (h *Handle) IssueCSR(ctx context.Context, p CSRIssue, kr *vault.Keyring) (i
 		}
 		return tx.Record(ctx, db.AuditEntry{Action: action, ItemID: id, Detail: p.Detail, Data: certData(der, ca)})
 	})
-	h.changed(ctx)
 	if err != nil {
+		h.changed(ctx)
 		return 0, nil, err
 	}
+	h.issued(ctx)
 	return id, der, nil
 }

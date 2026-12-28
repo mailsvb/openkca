@@ -19,7 +19,7 @@ import (
 // BenchmarkIssueCSR measures a connector's enrollment in a database that
 // already holds many certificates of the same CA.
 func BenchmarkIssueCSR(b *testing.B) {
-	for _, stored := range []int{10, 1000, 4000} {
+	for _, stored := range []int{10, 1000, 4000, 50000} {
 		b.Run(fmt.Sprintf("stored=%d", stored), func(b *testing.B) {
 			ctx := context.Background()
 			s, err := New(b.TempDir())

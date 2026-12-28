@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -229,7 +230,12 @@ type Template struct {
 
 // Snapshot is everything listed in the UI, read in one transaction.
 type Snapshot struct {
-	Stamp       int64
+	Stamp int64
+	MaxID int64 // the highest item ID, also of items in the trash
+	// Gen numbers the full loads of an open database (package store): two
+	// snapshots with the same Gen differ in nothing but certificates that
+	// were added at the end (LoadNew) and the connectors' last use.
+	Gen         uint64
 	Schema      int
 	Settings    map[string]string
 	Keys        []*Key
@@ -318,6 +324,39 @@ func (d *DB) Load(ctx context.Context) (*Snapshot, error) {
 		}
 	}
 	return s, nil
+}
+
+// LoadNew returns s with the certificates added since it was read, or nil
+// when that is not all that changed: then Load has to read everything. s
+// itself stays as it is.
+//
+// Every write stamps the items it changes, so whatever has a higher stamp
+// than s must be new, live and not a CA. A CA may take over certificates
+// from another one, and is published.
+func (d *DB) LoadNew(ctx context.Context, s *Snapshot) (*Snapshot, error) {
+	tx, err := d.SQL.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	var changed, added int
+	var stamp, id sql.NullInt64
+	err = tx.QueryRowContext(ctx, `SELECT COUNT(*), COUNT(CASE WHEN i.id>? AND i.trashed IS NULL AND c.ca=0 THEN 1 END),
+		MAX(i.stamp), MAX(i.id) FROM items i LEFT JOIN certs c ON c.item = i.id WHERE i.stamp>?`, s.MaxID, s.Stamp).
+		Scan(&changed, &added, &stamp, &id)
+	if err != nil || changed == 0 || changed != added {
+		return nil, err
+	}
+	n := *s
+	n.Stamp, n.MaxID = stamp.Int64, id.Int64
+	n.Certs, n.Connectors = slices.Clone(s.Certs), nil
+	if err := loadCertsWhere(ctx, tx, &n, "i.id>?", s.MaxID); err != nil {
+		return nil, err
+	}
+	if err := loadConnectors(ctx, tx, &n); err != nil {
+		return nil, err
+	}
+	return &n, nil
 }
 
 func loadResponders(ctx context.Context, tx *sql.Tx, s *Snapshot) error {
@@ -411,13 +450,19 @@ func loadRequests(ctx context.Context, tx *sql.Tx, s *Snapshot) error {
 }
 
 func loadCerts(ctx context.Context, tx *sql.Tx, s *Snapshot) error {
+	return loadCertsWhere(ctx, tx, s, "1=1")
+}
+
+// loadCertsWhere appends the live certificates that match a condition on
+// items i and certs c.
+func loadCertsWhere(ctx context.Context, tx *sql.Tx, s *Snapshot, cond string, args ...any) error {
 	rows, err := tx.QueryContext(ctx, `SELECT `+itemCols+`, c.serial, li.id, c.ca, c.der, lk.id,
 		a.cert IS NOT NULL, a.uuid, lt.id, a.crl_next, a.crl_number, a.crl_days, a.dn_policy, a.ocsp, c.connector,
 		c.subject, c.not_before, c.not_after
 		FROM certs c JOIN items i ON i.id = c.item
 		`+live("li", "c.issuer")+` `+live("lk", "c.key")+`
 		LEFT JOIN authorities a ON a.cert = c.item `+live("lt", "a.template")+`
-		WHERE i.trashed IS NULL ORDER BY i.id`)
+		WHERE i.trashed IS NULL AND `+cond+` ORDER BY i.id`, args...)
 	if err != nil {
 		return err
 	}
@@ -519,6 +564,9 @@ func loadRevocations(ctx context.Context, tx *sql.Tx, s *Snapshot) error {
 
 func loadMeta(ctx context.Context, tx *sql.Tx, s *Snapshot) error {
 	if err := tx.QueryRowContext(ctx, "SELECT COALESCE(MAX(stamp), 0) FROM items").Scan(&s.Stamp); err != nil {
+		return err
+	}
+	if err := tx.QueryRowContext(ctx, "SELECT COALESCE(MAX(id), 0) FROM items").Scan(&s.MaxID); err != nil {
 		return err
 	}
 	return tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM items WHERE trashed IS NOT NULL").Scan(&s.Trashed)

@@ -9,6 +9,7 @@ import (
 	"encoding/asn1"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"time"
 
@@ -232,21 +233,12 @@ func mergeReqExt(snap *db.Snapshot, reqID int64, exts []pkix.Extension) []pkix.E
 	return exts
 }
 
-// usedSerials returns the serials a CA must not reuse: its own, those of
-// certificates it issued and its revocations (getUniqueSerial).
-func usedSerials(snap *db.Snapshot, ca *db.Cert) map[string]bool {
-	used := map[string]bool{ca.Serial: true}
-	for _, c := range snap.Certs {
-		if c.IssuerID == ca.ID {
-			used[c.Serial] = true
-		}
-	}
-	for _, r := range snap.Revocations {
-		if r.CAID == ca.ID {
-			used[r.Serial] = true
-		}
-	}
-	return used
+// serialUsed reports whether a CA must not use a serial (again): its own,
+// those of certificates it issued and its revocations (getUniqueSerial).
+func serialUsed(snap *db.Snapshot, ca *db.Cert, serial string) bool {
+	return ca.Serial == serial ||
+		slices.ContainsFunc(snap.Certs, func(c *db.Cert) bool { return c.IssuerID == ca.ID && c.Serial == serial }) ||
+		slices.ContainsFunc(snap.Revocations, func(r *db.Revocation) bool { return r.CAID == ca.ID && r.Serial == serial })
 }
 
 // Issue creates a certificate or CSR as the editor describes and stores it
@@ -367,9 +359,7 @@ func (h *Handle) Issue(ctx context.Context, p IssueParams, kr *vault.Keyring) (i
 // key when ca is not nil, else with cr.SignerKey (self-signed).
 func (h *Handle) signCert(ctx context.Context, snap *db.Snapshot, ca *db.Cert, cr *pki.CertRequest,
 	kr *vault.Keyring, kp KeyPasswords) ([]byte, error) {
-	used := map[string]bool{}
 	if ca != nil {
-		used = usedSerials(snap, ca)
 		cak := findKey(snap, ca.KeyID)
 		if ca.KeyID == 0 || cak == nil || !cak.HasPrivate {
 			return nil, errors.New("the private key of the CA is not in the database")
@@ -391,7 +381,7 @@ func (h *Handle) signCert(ctx context.Context, snap *db.Snapshot, ca *db.Cert, c
 		if cr.Serial, err = pki.RandomSerial(serialLen); err != nil {
 			return nil, err
 		}
-		if !used[pki.SerialHex(cr.Serial)] {
+		if ca == nil || !serialUsed(snap, ca, pki.SerialHex(cr.Serial)) {
 			break
 		}
 	}

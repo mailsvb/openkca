@@ -309,7 +309,6 @@ func (h *Handle) Renew(ctx context.Context, certID int64, o RenewOptions, kr *va
 	}
 	serial := oc.SerialNumber
 	if !o.KeepSerial {
-		used := usedSerials(snap, signer)
 		serialLen := SerialLen(snap)
 		for i := 0; ; i++ {
 			if i > 100 {
@@ -318,7 +317,7 @@ func (h *Handle) Renew(ctx context.Context, certID int64, o RenewOptions, kr *va
 			if serial, err = pki.RandomSerial(serialLen); err != nil {
 				return 0, err
 			}
-			if !used[pki.SerialHex(serial)] {
+			if !serialUsed(snap, signer, pki.SerialHex(serial)) {
 				break
 			}
 		}
