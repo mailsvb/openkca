@@ -81,7 +81,11 @@ ports later. Every setting is explained in `config.example.yaml`.
 
 ## License
 
-Bundles [htmx](https://htmx.org) (0BSD),
-[ProtonMail/go-crypto](https://github.com/ProtonMail/go-crypto) and
-[cloudflare/circl](https://github.com/cloudflare/circl) (both BSD-3-Clause);
-details in [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md#third-party-code).
+OpenKCA is under the [BSD 3-Clause License](LICENSE).
+
+It is a new implementation in Go modeled on
+[XCA](https://github.com/chris2511/xca) by Christian Hohnstädt, from which
+it took over some texts, names and formats (BSD 3-Clause License as well);
+it is an independent project. The licenses of XCA and of all other
+software in the binaries are in
+[THIRD_PARTY_LICENSES](THIRD_PARTY_LICENSES).

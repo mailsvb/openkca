@@ -79,10 +79,10 @@
         <File Source="$(RepoDir)\config.example.yaml" />
       </Component>
       <Component>
-        <File Source="$(RepoDir)\internal\web\static\htmx.LICENSE" />
+        <File Name="LICENSE.txt" Source="$(RepoDir)\LICENSE" />
       </Component>
       <Component>
-        <File Source="$(RepoDir)\internal\web\static\fonts\Inter.LICENSE" />
+        <File Name="THIRD_PARTY_LICENSES.txt" Source="$(RepoDir)\THIRD_PARTY_LICENSES" />
       </Component>
       <Component Directory="DOCSFOLDER">
         <File Source="$(RepoDir)\docs\CONFIGURATION.md" />

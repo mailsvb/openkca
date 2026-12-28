@@ -45,9 +45,9 @@ expanded at run time):
   public once under the package's settings.
 
 The image holds only the static binary, an empty `/tmp`, the data volume
-`/var/lib/openkca` (owned by 1000:1000) and the htmx license. `.dockerignore`
-lets only `go.mod`, `go.sum`, `cmd/` and `internal/` (without tests) into
-the build. Build it locally with BuildKit (`docker buildx`):
+`/var/lib/openkca` (owned by 1000:1000) and the licenses. `.dockerignore`
+lets only `go.mod`, `go.sum`, `cmd/`, `internal/` (without tests) and the
+licenses into the build. Build it locally with BuildKit (`docker buildx`):
 
 ```sh
 docker build --build-arg VERSION=$(cat VERSION) -t openkca .
@@ -120,14 +120,24 @@ OpenKCA databases. Regenerate them with `testdata/gen/gen-fixtures.sh` (needs
 and lets the XCA command line import each file, except OpenKCA's own SSH
 and OpenPGP formats.
 
-## Third-party code
+## Licenses
 
-Third-party code: [htmx](https://htmx.org) 2.0.11 (BSD Zero Clause License,
-`internal/web/static/htmx.LICENSE`);
-the [Inter](https://github.com/rsms/inter) 4.1 font (SIL Open Font License 1.1,
-`internal/web/static/fonts/Inter.LICENSE`);
-[ProtonMail/go-crypto](https://github.com/ProtonMail/go-crypto) for
-OpenPGP and [cloudflare/circl](https://github.com/cloudflare/circl), which
-it uses (both BSD 3-Clause License);
-[go-webauthn/webauthn](https://github.com/go-webauthn/webauthn) for security
-keys and passkeys (BSD 3-Clause License).
+OpenKCA is under the BSD 3-Clause License (`LICENSE`), as is
+[XCA](https://github.com/chris2511/xca), which it is modeled on.
+`THIRD_PARTY_LICENSES` holds the notices and licenses of everything else in
+the binaries: what came from XCA, [htmx](https://htmx.org), the
+[Inter](https://github.com/rsms/inter) font, the RC2 cipher, Go and all Go
+modules. The archives, the rpm, the MSI and the container image contain
+both files.
+
+After changing a dependency or the Go version, write it anew; a test fails
+while it is out of date:
+
+```sh
+go run ./packaging/licenses
+```
+
+Code or files copied from elsewhere go into the `bundled` list of
+`packaging/licenses/main.go`. New dependencies need a license that allows
+distribution under these terms, such as BSD, MIT, ISC or Apache 2.0, not
+the GPL.
