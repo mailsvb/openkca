@@ -28,6 +28,8 @@ import (
 	"fmt"
 	"slices"
 	"strconv"
+
+	"github.com/mailsvb/openkca/internal/audit"
 )
 
 // ApplicationID is SQLite's application_id of an OpenKCA database ("okc1").
@@ -44,8 +46,9 @@ const ApplicationID = 0x6f6b6331
 // random secret in the configuration file that OpenKCA opens the database
 // with on its own); schema 5 ACME connectors with their accounts, EAB keys,
 // orders, authorizations and challenges; schema 6 authorizations before an
-// order (newAuthz) and the rounds in which challenges are checked.
-const Schema = 6
+// order (newAuthz) and the rounds in which challenges are checked; schema
+// 7 the audit log's outcome, actor, data and hash chain (package audit).
+const Schema = 7
 
 var ddl = []string{
 	`CREATE TABLE settings (
@@ -146,16 +149,6 @@ var ddl = []string{
 		fingerprint TEXT NOT NULL,
 		cert        BLOB NOT NULL
 	)`,
-	`CREATE TABLE audit (
-		id        INTEGER PRIMARY KEY AUTOINCREMENT,
-		at        TEXT NOT NULL,
-		action    TEXT NOT NULL,
-		item      INTEGER,
-		item_uuid TEXT NOT NULL DEFAULT '',
-		item_name TEXT NOT NULL DEFAULT '',
-		detail    TEXT NOT NULL DEFAULT '',
-		client    TEXT NOT NULL DEFAULT ''
-	)`,
 	// One row per way to unlock the database: each wraps the data key
 	// (package vault). At most one backup code.
 	unlockMethodsDDL("unlock_methods"),
@@ -164,13 +157,8 @@ var ddl = []string{
 	// A method's UUID is bound into its wrapped data key.
 	unlockMethodsUUIDFixed,
 	connectorsDDL("connectors"),
-	`CREATE INDEX audit_item ON audit (item)`,
-	`CREATE INDEX audit_item_uuid ON audit (item_uuid)`,
 	// An item's UUID never changes.
 	`CREATE TRIGGER items_uuid_fixed BEFORE UPDATE OF uuid ON items BEGIN SELECT RAISE(ABORT, 'an item''s uuid never changes'); END`,
-	// The log is append-only.
-	`CREATE TRIGGER audit_no_update BEFORE UPDATE ON audit BEGIN SELECT RAISE(ABORT, 'the audit log is append-only'); END`,
-	`CREATE TRIGGER audit_no_delete BEFORE DELETE ON audit BEGIN SELECT RAISE(ABORT, 'the audit log is append-only'); END`,
 }
 
 // Create writes the schema, the given settings and the first unlock
@@ -182,7 +170,7 @@ func Create(ctx context.Context, db *sql.DB, settings map[string]string, methods
 		return err
 	}
 	defer sqlTx.Rollback()
-	for _, stmt := range slices.Concat(ddl, acmeDDL, acmeAuthzDDL) {
+	for _, stmt := range slices.Concat(ddl, audit.DDL, acmeDDL, acmeAuthzDDL) {
 		if _, err := sqlTx.ExecContext(ctx, stmt); err != nil {
 			return fmt.Errorf("db: create: %w", err)
 		}
@@ -210,7 +198,7 @@ func Create(ctx context.Context, db *sql.DB, settings map[string]string, methods
 	if _, err := sqlTx.ExecContext(ctx, "PRAGMA defer_foreign_keys = ON"); err != nil {
 		return err
 	}
-	return commitWrite(ctx, sqlTx, func(t *Tx) error {
+	return commitWrite(ctx, &Tx{Tx: sqlTx}, func(t *Tx) error {
 		if err := fn(t); err != nil {
 			return err
 		}
@@ -543,7 +531,7 @@ type step func(ctx context.Context, t *Tx) error
 // steps upgrade schema MinMigratable+i to MinMigratable+i+1. Append a
 // step for every schema change (and raise Schema to match); a reset before
 // the first release empties the list again.
-var steps = []step{migrateConnectors, migrateServerPasskey, migrateBackground, migrateACME, migrateProofs}
+var steps = []step{migrateConnectors, migrateServerPasskey, migrateBackground, migrateACME, migrateProofs, migrateAudit}
 
 // MinMigratable is the oldest OpenKCA schema Migrate upgrades.
 const MinMigratable = 1

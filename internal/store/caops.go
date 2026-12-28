@@ -34,7 +34,37 @@ func (h *Handle) issuerOf(snap *db.Snapshot, certID int64) (*db.Cert, *db.Cert, 
 }
 
 // Revoke records the revocation of a certificate at its issuer.
-func (h *Handle) Revoke(ctx context.Context, certID int64, r Revocation) error {
+func (h *Handle) Revoke(ctx context.Context, certID int64, r Revocation) (err error) {
+	action := r.Action
+	if action == "" {
+		action = "cert.revoke"
+	}
+	defer h.failed(ctx, &err, action, certID)
+	snap, err := h.Snapshot(ctx)
+	if err != nil {
+		return err
+	}
+	c, ca, err := h.issuerOf(snap, certID)
+	if err != nil {
+		return err
+	}
+	detail := fmt.Sprintf("serial %s, reason %d", c.Serial, r.Reason)
+	if r.Detail != "" {
+		detail += ", " + r.Detail
+	}
+	err = h.DB.Write(ctx, func(tx *db.Tx) error {
+		if err := tx.Revoke(ctx, ca.ID, db.RevocationRow{Serial: c.Serial, Date: time.Now(), InvalDate: r.InvalDate, Reason: r.Reason}); err != nil {
+			return err
+		}
+		return tx.Record(ctx, db.AuditEntry{Action: action, ItemID: certID, Detail: detail, Data: revocationData(c.Serial, r.Reason)})
+	})
+	h.changed(ctx)
+	return err
+}
+
+// Unrevoke removes a certificate's revocation.
+func (h *Handle) Unrevoke(ctx context.Context, certID int64) (err error) {
+	defer h.failed(ctx, &err, "cert.unrevoke", certID)
 	snap, err := h.Snapshot(ctx)
 	if err != nil {
 		return err
@@ -44,33 +74,13 @@ func (h *Handle) Revoke(ctx context.Context, certID int64, r Revocation) error {
 		return err
 	}
 	err = h.DB.Write(ctx, func(tx *db.Tx) error {
-		return tx.Revoke(ctx, ca.ID, db.RevocationRow{Serial: c.Serial, Date: time.Now(), InvalDate: r.InvalDate, Reason: r.Reason})
+		if err := tx.Unrevoke(ctx, ca.ID, c.Serial); err != nil {
+			return err
+		}
+		return tx.Record(ctx, db.AuditEntry{Action: "cert.unrevoke", ItemID: certID, Detail: "serial " + c.Serial,
+			Data: map[string]any{"serial": c.Serial}})
 	})
 	h.changed(ctx)
-	action, detail := r.Action, fmt.Sprintf("serial %s, reason %d", c.Serial, r.Reason)
-	if action == "" {
-		action = "cert.revoke"
-	}
-	if r.Detail != "" {
-		detail += ", " + r.Detail
-	}
-	h.auditIf(ctx, err, action, certID, "%s", detail)
-	return err
-}
-
-// Unrevoke removes a certificate's revocation.
-func (h *Handle) Unrevoke(ctx context.Context, certID int64) error {
-	snap, err := h.Snapshot(ctx)
-	if err != nil {
-		return err
-	}
-	c, ca, err := h.issuerOf(snap, certID)
-	if err != nil {
-		return err
-	}
-	err = h.DB.Write(ctx, func(tx *db.Tx) error { return tx.Unrevoke(ctx, ca.ID, c.Serial) })
-	h.changed(ctx)
-	h.auditIf(ctx, err, "cert.unrevoke", certID, "serial %s", c.Serial)
 	return err
 }
 
@@ -101,18 +111,26 @@ func (h *Handle) SetRevocation(ctx context.Context, caID int64, serial string, r
 		return errors.New("not a CA certificate")
 	}
 	err = h.DB.Write(ctx, func(tx *db.Tx) error {
-		return tx.Revoke(ctx, caID, db.RevocationRow{Serial: serial, Date: time.Now(), InvalDate: r.InvalDate, Reason: r.Reason})
+		if err := tx.Revoke(ctx, caID, db.RevocationRow{Serial: serial, Date: time.Now(), InvalDate: r.InvalDate, Reason: r.Reason}); err != nil {
+			return err
+		}
+		return tx.Record(ctx, db.AuditEntry{Action: "ca.revocation", ItemID: caID,
+			Detail: fmt.Sprintf("serial %s, reason %d", serial, r.Reason), Data: revocationData(serial, r.Reason)})
 	})
 	h.changed(ctx)
-	h.auditIf(ctx, err, "ca.revocation", caID, "serial %s, reason %d", serial, r.Reason)
 	return err
 }
 
 // DeleteRevocation removes a revocation entry of a CA.
 func (h *Handle) DeleteRevocation(ctx context.Context, caID int64, serial string) error {
-	err := h.DB.Write(ctx, func(tx *db.Tx) error { return tx.Unrevoke(ctx, caID, serial) })
+	err := h.DB.Write(ctx, func(tx *db.Tx) error {
+		if err := tx.Unrevoke(ctx, caID, serial); err != nil {
+			return err
+		}
+		return tx.Record(ctx, db.AuditEntry{Action: "ca.revocation_delete", ItemID: caID, Detail: "serial " + serial,
+			Data: map[string]any{"serial": serial}})
+	})
 	h.changed(ctx)
-	h.auditIf(ctx, err, "ca.revocation_delete", caID, "serial %s", serial)
 	return err
 }
 
@@ -121,9 +139,13 @@ func (h *Handle) SetCAProperties(ctx context.Context, caID int64, crlDays int, t
 	if crlDays < 1 || crlDays > 36500 {
 		return errors.New("the CRL interval must be between 1 and 36500 days")
 	}
-	err := h.DB.Write(ctx, func(tx *db.Tx) error { return tx.SetCAProperties(ctx, caID, crlDays, templateID) })
+	err := h.DB.Write(ctx, func(tx *db.Tx) error {
+		if err := tx.SetCAProperties(ctx, caID, crlDays, templateID); err != nil {
+			return err
+		}
+		return tx.Audit(ctx, "ca.properties", caID, fmt.Sprintf("CRL days %d, template %d", crlDays, templateID))
+	})
 	h.changed(ctx)
-	h.auditIf(ctx, err, "ca.properties", caID, "CRL days %d, template %d", crlDays, templateID)
 	return err
 }
 
@@ -157,7 +179,12 @@ func DefaultCRLOptions(snap *db.Snapshot, ca *db.Cert) CRLOptions {
 }
 
 // GenerateCRL signs a CRL over all revocations of the CA and stores it.
-func (h *Handle) GenerateCRL(ctx context.Context, caID int64, o CRLOptions, kr *vault.Keyring, kp KeyPasswords) (int64, error) {
+func (h *Handle) GenerateCRL(ctx context.Context, caID int64, o CRLOptions, kr *vault.Keyring, kp KeyPasswords) (id int64, err error) {
+	defer h.failed(ctx, &err, "crl.generate", caID)
+	return h.generateCRL(ctx, caID, o, kr, kp)
+}
+
+func (h *Handle) generateCRL(ctx context.Context, caID int64, o CRLOptions, kr *vault.Keyring, kp KeyPasswords) (int64, error) {
 	snap, err := h.Snapshot(ctx)
 	if err != nil {
 		return 0, err
@@ -217,10 +244,15 @@ func (h *Handle) GenerateCRL(ctx context.Context, caID int64, o CRLOptions, kr *
 			num = o.Number
 		}
 		id, replaced, err = tx.InsertCRL(ctx, db.NewCRL{Name: name, Source: db.SourceGenerated, DER: der, CAID: caID, Number: num, NextTime: o.NextUpdate})
-		return err
+		if err != nil {
+			return err
+		}
+		return tx.Record(ctx, db.AuditEntry{Action: "crl.generate", ItemID: id,
+			Detail: fmt.Sprintf("by CA %d, %d entries, replaces %d", caID, len(p.Revoked), replaced),
+			Data: map[string]any{"ca_uuid": ca.UUID, "ca_name": ca.Name, "number": num, "entries": len(p.Revoked),
+				"next_update": o.NextUpdate.UTC().Format(time.RFC3339)}})
 	})
 	h.changed(ctx)
-	h.auditIf(ctx, err, "crl.generate", id, "by CA %d, %d entries, replaces %d", caID, len(p.Revoked), replaced)
 	return id, err
 }
 
@@ -239,7 +271,8 @@ type RenewOptions struct {
 }
 
 // Renew issues a renewed copy of a certificate.
-func (h *Handle) Renew(ctx context.Context, certID int64, o RenewOptions, kr *vault.Keyring, kp KeyPasswords) (int64, error) {
+func (h *Handle) Renew(ctx context.Context, certID int64, o RenewOptions, kr *vault.Keyring, kp KeyPasswords) (id int64, err error) {
+	defer h.failed(ctx, &err, "cert.renew", certID)
 	snap, err := h.Snapshot(ctx)
 	if err != nil {
 		return 0, err
@@ -307,7 +340,6 @@ func (h *Handle) Renew(ctx context.Context, certID int64, o RenewOptions, kr *va
 	if err != nil {
 		return 0, err
 	}
-	var id int64
 	err = h.DB.Write(ctx, func(tx *db.Tx) error {
 		if id, err = tx.InsertCert(ctx, db.NewCert{Name: old.Name, Comment: old.Comment, Source: 6, DER: der}); err != nil {
 			return err
@@ -317,13 +349,27 @@ func (h *Handle) Renew(ctx context.Context, certID int64, o RenewOptions, kr *va
 				InvalDate: o.Revoke.InvalDate, Reason: o.Revoke.Reason}); err != nil {
 				return err
 			}
+			if err := tx.Record(ctx, db.AuditEntry{Action: "cert.revoke", ItemID: old.ID,
+				Detail: fmt.Sprintf("serial %s, reason %d, renewed as %d", old.Serial, o.Revoke.Reason, id),
+				Data:   revocationData(old.Serial, o.Revoke.Reason)}); err != nil {
+				return err
+			}
 		}
 		if o.Replace {
-			return tx.Trash(ctx, old.ID)
+			if err := tx.Audit(ctx, "item.trash", old.ID, fmt.Sprintf("renewed as %d", id)); err != nil {
+				return err
+			}
+			if err := tx.Trash(ctx, old.ID); err != nil {
+				return err
+			}
 		}
-		return nil
+		var ca *db.Cert
+		if !self {
+			ca = signer
+		}
+		return tx.Record(ctx, db.AuditEntry{Action: "cert.renew", ItemID: id, Detail: fmt.Sprintf("renewal of %d", certID),
+			Data: certData(der, ca)})
 	})
 	h.changed(ctx)
-	h.auditIf(ctx, err, "cert.renew", id, "renewal of %d", certID)
 	return id, err
 }

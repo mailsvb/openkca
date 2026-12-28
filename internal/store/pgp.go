@@ -7,6 +7,7 @@ import (
 	"crypto"
 	"crypto/dsa" //nolint:staticcheck // DSA keys exist in old OpenPGP keyrings
 	"errors"
+	"fmt"
 	"path"
 	"strings"
 	"time"
@@ -126,10 +127,12 @@ func (h *Handle) GeneratePGPKey(ctx context.Context, name, comment string, spec 
 		if id, err = insertGenerated(ctx, tx, name, comment, primary, kr); err != nil {
 			return err
 		}
-		return certifyPGP(ctx, tx, id, primary, subs, keys, p, kr)
+		if err := certifyPGP(ctx, tx, id, primary, subs, keys, p, kr); err != nil {
+			return err
+		}
+		return tx.Audit(ctx, "pgp.generate", id, fmt.Sprintf("%s, version %d", keySpecText(spec), p.Version))
 	})
 	h.changed(ctx)
-	h.auditIf(ctx, err, "pgp.generate", id, "%s, version %d", keySpecText(spec), p.Version)
 	return id, err
 }
 
@@ -159,10 +162,12 @@ func (h *Handle) CreatePGP(ctx context.Context, keyID int64, subs []PGPSubkey, p
 		p.Created = time.Now()
 	}
 	err = h.DB.Write(ctx, func(tx *db.Tx) error {
-		return certifyPGP(ctx, tx, keyID, primary, subs, keys, p, kr)
+		if err := certifyPGP(ctx, tx, keyID, primary, subs, keys, p, kr); err != nil {
+			return err
+		}
+		return tx.Audit(ctx, "pgp.create", keyID, fmt.Sprintf("version %d", p.Version))
 	})
 	h.changed(ctx)
-	h.auditIf(ctx, err, "pgp.create", keyID, "version %d", p.Version)
 	return err
 }
 
@@ -260,18 +265,24 @@ func (h *Handle) AddPGPSubkey(ctx context.Context, primaryID int64, sub PGPSubke
 				return err
 			}
 		}
-		return setPGPCert(ctx, tx, primaryID, cert)
+		if err := setPGPCert(ctx, tx, primaryID, cert); err != nil {
+			return err
+		}
+		return tx.Audit(ctx, "pgp.subkey", primaryID, "")
 	})
 	h.changed(ctx)
-	h.auditIf(ctx, err, "pgp.subkey", primaryID, "")
 	return err
 }
 
 // DeletePGP removes the OpenPGP certificate of a key; the keys stay.
 func (h *Handle) DeletePGP(ctx context.Context, keyID int64) error {
-	err := h.DB.Write(ctx, func(tx *db.Tx) error { return tx.DeletePGPCert(ctx, keyID) })
+	err := h.DB.Write(ctx, func(tx *db.Tx) error {
+		if err := tx.DeletePGPCert(ctx, keyID); err != nil {
+			return err
+		}
+		return tx.Audit(ctx, "pgp.remove", keyID, "")
+	})
 	h.changed(ctx)
-	h.auditIf(ctx, err, "pgp.remove", keyID, "")
 	return err
 }
 

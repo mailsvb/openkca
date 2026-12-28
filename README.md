@@ -21,7 +21,7 @@ the box. Coming from [XCA](https://github.com/chris2511/xca)? Drop in your
   JWK and more, both in and out.
 - **Locked down.** Argon2id and AES-256-GCM encrypted databases that open
   with passwords, YubiKeys, passkeys or a one-time backup code, a trash can
-  and an append-only audit log.
+  and a tamper-evident audit log.
 
 ## Get it
 

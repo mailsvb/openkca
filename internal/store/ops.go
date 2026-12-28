@@ -9,6 +9,7 @@ import (
 	"encoding/asn1"
 	"errors"
 	"fmt"
+	"strconv"
 	"time"
 
 	"github.com/mailsvb/openkca/internal/db"
@@ -52,18 +53,19 @@ func findRequest(snap *db.Snapshot, id int64) *db.Request {
 }
 
 // GenerateKey creates a key with a comment, sealed with the database's DEK.
-func (h *Handle) GenerateKey(ctx context.Context, name, comment string, spec pki.KeySpec, kr *vault.Keyring) (int64, error) {
+func (h *Handle) GenerateKey(ctx context.Context, name, comment string, spec pki.KeySpec, kr *vault.Keyring) (id int64, err error) {
+	defer h.failed(ctx, &err, "key.generate", 0)
 	key, err := pki.GenerateKey(spec)
 	if err != nil {
 		return 0, err
 	}
-	var id int64
 	err = h.DB.Write(ctx, func(tx *db.Tx) error {
-		id, err = insertGenerated(ctx, tx, name, comment, key, kr)
-		return err
+		if id, err = insertGenerated(ctx, tx, name, comment, key, kr); err != nil {
+			return err
+		}
+		return tx.Audit(ctx, "key.generate", id, keySpecText(spec))
 	})
 	h.changed(ctx)
-	h.auditIf(ctx, err, "key.generate", id, "%s", keySpecText(spec))
 	return id, err
 }
 
@@ -249,7 +251,8 @@ func usedSerials(snap *db.Snapshot, ca *db.Cert) map[string]bool {
 
 // Issue creates a certificate or CSR as the editor describes and stores it
 // (with a generated key, if requested) in one transaction.
-func (h *Handle) Issue(ctx context.Context, p IssueParams, kr *vault.Keyring) (int64, error) {
+func (h *Handle) Issue(ctx context.Context, p IssueParams, kr *vault.Keyring) (id int64, err error) {
+	defer h.failed(ctx, &err, issueAction(p), 0)
 	snap, err := h.Snapshot(ctx)
 	if err != nil {
 		return 0, err
@@ -325,7 +328,6 @@ func (h *Handle) Issue(ctx context.Context, p IssueParams, kr *vault.Keyring) (i
 	if source == 0 {
 		source = 2
 	}
-	var id int64
 	err = h.DB.Write(ctx, func(tx *db.Tx) error {
 		if generated != nil {
 			if _, err := insertGenerated(ctx, tx, p.Name, "", generated, kr); err != nil {
@@ -333,8 +335,10 @@ func (h *Handle) Issue(ctx context.Context, p IssueParams, kr *vault.Keyring) (i
 			}
 		}
 		if p.Request {
-			id, err = tx.InsertRequest(ctx, db.NewRequest{Name: p.Name, Comment: p.Comment, Source: source, DER: der})
-			return err
+			if id, err = tx.InsertRequest(ctx, db.NewRequest{Name: p.Name, Comment: p.Comment, Source: source, DER: der}); err != nil {
+				return err
+			}
+			return tx.Audit(ctx, issueAction(p), id, issueDetail(p))
 		}
 		if id, err = tx.InsertCert(ctx, db.NewCert{Name: p.Name, Comment: p.Comment, Source: source, DER: der}); err != nil {
 			return err
@@ -353,10 +357,9 @@ func (h *Handle) Issue(ctx context.Context, p IssueParams, kr *vault.Keyring) (i
 				return err
 			}
 		}
-		return nil
+		return tx.Record(ctx, db.AuditEntry{Action: issueAction(p), ItemID: id, Detail: issueDetail(p), Data: certData(der, ca)})
 	})
 	h.changed(ctx)
-	h.auditIf(ctx, err, issueAction(p), id, "%s", issueDetail(p))
 	return id, err
 }
 
@@ -467,10 +470,12 @@ func (h *Handle) ExtractPublicKey(ctx context.Context, id int64) (int64, error) 
 	err = h.DB.Write(ctx, func(tx *db.Tx) error {
 		kid, err = tx.InsertKey(ctx, db.NewKey{Name: name, Source: 3, KeyType: typ, Len: bits, SPKI: spki,
 			Comment: db.AppendComment("", fmt.Sprintf("Extracted from %s '%s'", kind, name))})
-		return err
+		if err != nil {
+			return err
+		}
+		return tx.Audit(ctx, "key.extract", kid, fmt.Sprintf("from item %d", id))
 	})
 	h.changed(ctx)
-	h.auditIf(ctx, err, "key.extract", kid, "from item %d", id)
 	return kid, err
 }
 
@@ -509,31 +514,30 @@ func (h *Handle) CertToRequest(ctx context.Context, id int64, kr *vault.Keyring,
 	}
 	var rid int64
 	err = h.DB.Write(ctx, func(tx *db.Tx) error {
-		rid, err = tx.InsertRequest(ctx, db.NewRequest{Name: c.Name, Source: 3, DER: der})
-		return err
+		if rid, err = tx.InsertRequest(ctx, db.NewRequest{Name: c.Name, Source: 3, DER: der}); err != nil {
+			return err
+		}
+		return tx.Audit(ctx, "request.create", rid, fmt.Sprintf("from certificate %d", id))
 	})
 	h.changed(ctx)
-	h.auditIf(ctx, err, "request.create", rid, "from certificate %d", id)
 	return rid, err
 }
 
 // SetKeyPassword gives a key its own password (ownPass = 1), sealed with
 // the database's Argon2id cost.
 func (h *Handle) SetKeyPassword(ctx context.Context, keyID int64, kr *vault.Keyring, kp KeyPasswords, newPass []byte) error {
-	err := h.rekey(ctx, keyID, kr, kp, newPass)
-	h.auditIf(ctx, err, "key.password_set", keyID, "")
-	return err
+	return h.rekey(ctx, keyID, kr, kp, newPass, "key.password_set")
 }
 
 // ResetKeyPassword protects a key with the database's DEK again.
 func (h *Handle) ResetKeyPassword(ctx context.Context, keyID int64, kr *vault.Keyring, kp KeyPasswords) error {
-	err := h.rekey(ctx, keyID, kr, kp, nil)
-	h.auditIf(ctx, err, "key.password_reset", keyID, "")
-	return err
+	return h.rekey(ctx, keyID, kr, kp, nil, "key.password_reset")
 }
 
-// rekey seals a key under newPass, or under the DEK when newPass is nil.
-func (h *Handle) rekey(ctx context.Context, keyID int64, kr *vault.Keyring, kp KeyPasswords, newPass []byte) error {
+// rekey seals a key under newPass, or under the DEK when newPass is nil,
+// and records that as action.
+func (h *Handle) rekey(ctx context.Context, keyID int64, kr *vault.Keyring, kp KeyPasswords, newPass []byte, action string) (err error) {
+	defer h.failed(ctx, &err, action, keyID)
 	snap, err := h.Snapshot(ctx)
 	if err != nil {
 		return err
@@ -558,16 +562,25 @@ func (h *Handle) rekey(ctx context.Context, keyID int64, kr *vault.Keyring, kp K
 	if err != nil {
 		return err
 	}
-	err = h.DB.Write(ctx, func(tx *db.Tx) error { return tx.UpdatePrivateKey(ctx, keyID, blob, own) })
+	err = h.DB.Write(ctx, func(tx *db.Tx) error {
+		if err := tx.UpdatePrivateKey(ctx, keyID, blob, own); err != nil {
+			return err
+		}
+		return tx.Audit(ctx, action, keyID, "")
+	})
 	h.changed(ctx)
 	return err
 }
 
 // Rename, Delete and MarkSigned wrap the single-statement writes.
 func (h *Handle) Rename(ctx context.Context, id int64, name, comment string) error {
-	err := h.DB.Write(ctx, func(tx *db.Tx) error { return tx.Rename(ctx, id, name, comment) })
+	err := h.DB.Write(ctx, func(tx *db.Tx) error {
+		if err := tx.Rename(ctx, id, name, comment); err != nil {
+			return err
+		}
+		return tx.Audit(ctx, "item.rename", id, name)
+	})
 	h.changed(ctx)
-	h.auditIf(ctx, err, "item.rename", id, "%s", name)
 	return err
 }
 
@@ -632,24 +645,33 @@ func (h *Handle) Purge(ctx context.Context, ids []int64) (int, error) {
 }
 
 func (h *Handle) MarkSigned(ctx context.Context, id int64, signed bool) error {
-	err := h.DB.Write(ctx, func(tx *db.Tx) error { return tx.MarkSigned(ctx, id, signed) })
+	err := h.DB.Write(ctx, func(tx *db.Tx) error {
+		if err := tx.MarkSigned(ctx, id, signed); err != nil {
+			return err
+		}
+		return tx.Audit(ctx, "request.signed", id, strconv.FormatBool(signed))
+	})
 	h.changed(ctx)
-	h.auditIf(ctx, err, "request.signed", id, "%v", signed)
 	return err
 }
 
 // SetSettings writes options shared with XCA.
 func (h *Handle) SetSettings(ctx context.Context, values map[string]string) error {
 	err := h.DB.Write(ctx, func(tx *db.Tx) error {
+		data := map[string]any{}
 		for k, v := range values {
+			old, err := tx.Setting(ctx, k)
+			if err != nil {
+				return err
+			}
 			if err := tx.SetSetting(ctx, k, v); err != nil {
 				return err
 			}
+			data[k] = map[string]string{"old": old, "new": v}
 		}
-		return nil
+		return tx.Record(ctx, db.AuditEntry{Action: "database.options", Detail: settingsText(values), Data: data})
 	})
 	h.changed(ctx)
-	h.auditIf(ctx, err, "database.options", 0, "%s", settingsText(values))
 	return err
 }
 

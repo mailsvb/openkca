@@ -1,24 +1,87 @@
 {{template "head" .}}
-{{$db := .DB.Name}}
-{{if .Data.Entries}}
-{{template "auditrows" .Data.Entries}}
-{{if .Data.Next}}<p><a href="/db/{{$db}}/audit?before={{.Data.Next}}">{{T "audit.older"}}</a></p>{{end}}
+{{$d := .Data}}
+{{with $d.Report}}
+{{if .OK}}
+<section class="card auditreport" role="status">
+  <p class="ok"><strong>{{T "audit.verify.ok" .Entries}}</strong></p>
+  {{if $d.Server}}<p class="muted small">{{T "audit.verify.server"}}</p>
+  {{else}}<p class="muted small">{{T "audit.verify.sealed" .SealedFrom (stamp .SealedSince)}}{{if gt .SealedFrom 1}} {{T "audit.verify.before"}}{{end}}</p>{{end}}
+</section>
 {{else}}
-<p class="muted">{{T "audit.none"}}</p>
+<section class="card auditreport" role="alert">
+  <p class="error"><strong>{{T "audit.verify.bad"}}</strong></p>
+  <p>{{if eq .Problem "key"}}{{T "audit.problem.key"}}{{else}}{{T (print "audit.problem." .Problem) .ProblemID}}{{end}}</p>
+</section>
+{{end}}
+{{end}}
+{{if $d.Server}}<p class="muted">{{T "audit.server.intro"}}</p>{{end}}
+<div class="toolbar auditbar">
+  <form class="filters" method="get" action="{{$d.Base}}">
+    <label class="sr-only" for="q">{{T "list.search"}}</label>
+    <input type="search" id="q" name="q" value="{{$d.F.Text}}" placeholder="{{T "list.search"}}">
+    <label class="sr-only" for="af-cat">{{T "audit.category"}}</label>
+    <select id="af-cat" name="category">
+      <option value="">{{T "audit.category.all"}}</option>
+      {{range $d.Categories}}<option value="{{.}}"{{if eq . $d.F.Category}} selected{{end}}>{{T (print "audit.category." .)}}</option>{{end}}
+    </select>
+    <label class="sr-only" for="af-out">{{T "audit.col.outcome"}}</label>
+    <select id="af-out" name="outcome">
+      <option value="">{{T "audit.outcome.all"}}</option>
+      <option value="success"{{if eq $d.F.Outcome "success"}} selected{{end}}>{{T "audit.outcome.success"}}</option>
+      <option value="failure"{{if eq $d.F.Outcome "failure"}} selected{{end}}>{{T "audit.outcome.failure"}}</option>
+    </select>
+    <label for="af-from">{{T "audit.from"}}</label>
+    <input type="date" id="af-from" name="from" value="{{$d.F.From}}">
+    <label for="af-to">{{T "audit.to"}}</label>
+    <input type="date" id="af-to" name="to" value="{{$d.F.To}}">
+    <button type="submit" class="secondary">{{T "audit.filter"}}</button>
+    {{if $d.Filtered}}<a href="{{$d.Base}}">{{T "audit.reset"}}</a>{{end}}
+  </form>
+  <div class="newbuttons">
+    <form method="post" action="{{$d.Base}}/verify" class="inline">
+      <input type="hidden" name="csrf" value="{{.CSRF}}">
+      <button type="submit" class="secondary">{{T "audit.verify"}}</button>
+    </form>
+    <details class="menu">
+      <summary class="button secondary">{{T "audit.export"}}</summary>
+      <div class="menu-panel">
+        <form method="post" action="{{$d.Base}}/export">
+          <input type="hidden" name="csrf" value="{{.CSRF}}">
+          <input type="hidden" name="q" value="{{$d.F.Text}}">
+          <input type="hidden" name="category" value="{{$d.F.Category}}">
+          <input type="hidden" name="outcome" value="{{$d.F.Outcome}}">
+          <input type="hidden" name="from" value="{{$d.F.From}}">
+          <input type="hidden" name="to" value="{{$d.F.To}}">
+          <button type="submit" class="menu-item" name="format" value="csv">{{T "audit.export.csv"}}</button>
+          <button type="submit" class="menu-item" name="format" value="jsonl">{{T "audit.export.jsonl"}}</button>
+        </form>
+      </div>
+    </details>
+  </div>
+</div>
+{{if $d.Entries}}
+{{template "auditrows" (dict "Rows" $d.Entries "Server" $d.Server)}}
+{{if $d.Older}}<p><a href="{{$d.Older}}">{{T "audit.older"}}</a></p>{{end}}
+{{else}}
+<p class="muted">{{if $d.Filtered}}{{T "audit.nomatch"}}{{else}}{{T "audit.none"}}{{end}}</p>
 {{end}}
 {{template "foot" .}}
 
+{{/* auditrows: the entries Rows of an audit log; Server leaves out the
+     item column. */}}
 {{define "auditrows"}}
+{{$server := .Server}}
 <div class="tablewrap">
 <table class="list audit">
-  <thead><tr><th>{{T "audit.col.at"}}</th><th>{{T "audit.col.action"}}</th><th>{{T "audit.col.item"}}</th><th>{{T "audit.col.detail"}}</th><th>{{T "audit.col.client"}}</th></tr></thead>
+  <thead><tr><th>{{T "audit.col.at"}}</th><th>{{T "audit.col.action"}}</th>{{if not $server}}<th>{{T "audit.col.item"}}</th>{{end}}<th>{{T "audit.col.detail"}}</th><th>{{T "audit.col.actor"}}</th><th>{{T "audit.col.client"}}</th></tr></thead>
   <tbody>
-  {{range .}}
-  <tr>
-    <td>{{time .At}}</td>
-    <td>{{T (print "audit.action." .Action)}}</td>
-    <td>{{if .ItemID}}{{.ItemName}} <span class="muted"{{with .ItemUUID}} title="{{.}}"{{end}}>#{{.ItemID}}</span>{{end}}</td>
-    <td class="small">{{.Detail}}</td>
+  {{range .Rows}}
+  <tr{{if .Failed}} class="failure"{{end}}>
+    <td class="nowrap" title="#{{.ID}}">{{stamp .At}}</td>
+    <td>{{T (print "audit.action." .Action)}}{{if .Failed}} <span class="badge badge-failure">{{T "audit.outcome.failure"}}</span>{{end}}</td>
+    {{if not $server}}<td>{{if .ItemID}}{{.ItemName}} <span class="muted"{{with .ItemUUID}} title="{{.}}"{{end}}>#{{.ItemID}}</span>{{end}}</td>{{end}}
+    <td class="small">{{.Detail}}{{with .Pairs}}<details class="auditdata"><summary>{{T "audit.data"}}</summary><dl>{{range .}}<dt>{{.Key}}</dt><dd class="mono">{{.Value}}</dd>{{end}}</dl></details>{{end}}</td>
+    <td class="small">{{.Actor}}</td>
     <td class="mono small">{{.Client}}</td>
   </tr>
   {{end}}

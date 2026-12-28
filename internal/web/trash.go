@@ -6,7 +6,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/mailsvb/openkca/internal/db"
 )
@@ -182,24 +181,4 @@ func (s *Server) purgeItems(w http.ResponseWriter, r *http.Request) {
 	}
 	s.log.Info("purged", "db", ds.DBName, "count", n)
 	s.toTrash(w, r, "notice=purged&n="+strconv.Itoa(n))
-}
-
-const auditPageSize = 100
-
-// auditPage shows the database's audit log, newest first, a page at a time.
-func (s *Server) auditPage(w http.ResponseWriter, r *http.Request) {
-	ds := dbSession(r)
-	before, _ := strconv.ParseInt(r.URL.Query().Get("before"), 10, 64)
-	entries, err := ds.Handle.AuditLog(r.Context(), 0, before, auditPageSize+1)
-	if err != nil {
-		s.fail(w, r, err)
-		return
-	}
-	var next int64
-	if len(entries) > auditPageSize {
-		entries = entries[:auditPageSize]
-		next = entries[len(entries)-1].ID
-	}
-	s.render(w, r, http.StatusOK, "audit", &page{Title: "audit.title", Tab: "audit",
-		Data: map[string]any{"Entries": entries, "Next": next, "Now": time.Now()}})
 }

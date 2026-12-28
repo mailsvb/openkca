@@ -105,6 +105,9 @@ func entryKey(serial string, date time.Time, reason int, inval time.Time) string
 func (h *Handle) SignDueCRLs(ctx context.Context, kr *vault.Keyring, now time.Time) ([]int64, error) {
 	h.crlMu.Lock()
 	defer h.crlMu.Unlock()
+	if h.crlFailed == nil {
+		h.crlFailed = map[int64]string{}
+	}
 	snap, err := h.Snapshot(ctx)
 	if err != nil {
 		return nil, err
@@ -129,11 +132,17 @@ func (h *Handle) SignDueCRLs(ctx context.Context, kr *vault.Keyring, now time.Ti
 			return signed, err
 		}
 		o := DefaultCRLOptions(cur, findCert(cur, ca.ID))
-		if _, err := h.GenerateCRL(ctx, ca.ID, o, kr, nil); err != nil {
+		if _, err := h.generateCRL(ctx, ca.ID, o, kr, nil); err != nil {
 			slog.Error("automatic CRL failed", "db", h.Name, "ca", ca.Name, "err", err)
-			h.Audit(ctx, "crl.auto_failed", ca.ID, err.Error())
+			// It is tried again every minute: only the first failure of a
+			// kind is recorded.
+			if h.crlFailed[ca.ID] != err.Error() {
+				h.AuditFailure(ctx, "crl.auto_failed", ca.ID, err.Error())
+				h.crlFailed[ca.ID] = err.Error()
+			}
 			continue
 		}
+		delete(h.crlFailed, ca.ID)
 		slog.Info("CRL signed automatically", "db", h.Name, "ca", ca.Name, "reason", why, "number", o.Number,
 			"next_update", o.NextUpdate.Format(time.RFC3339))
 		signed = append(signed, ca.ID)

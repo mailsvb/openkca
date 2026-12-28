@@ -99,7 +99,7 @@ func (s *Server) addBackground(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
-	ds.Handle.Audit(ctx, "database.background_on", 0, "kept open in the background, secret in "+s.cfg.ConfigFile)
+	ds.Handle.Audit(ctx, "database.background_on", 0, "kept open in the background, secret in "+s.cfg.ConfigFile) // AddBackground is recorded already
 	s.log.Info("database kept open in the background", "db", ds.DBName, "config", s.cfg.ConfigFile, "ip", clientIP(r))
 	s.methodsBack(w, r, "notice=background_on")
 }

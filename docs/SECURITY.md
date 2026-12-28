@@ -133,3 +133,42 @@
 - SQLite's `secure_delete` is on, and the file is vacuumed after keys are
   re-encrypted and after items are deleted from the trash, so replaced or
   deleted key blobs do not stay in the file.
+
+## Audit log
+
+Every database has an audit log in its own file, and the server has one in
+`data/.openkca/audit.db` for what happens outside the databases. SQLite
+triggers refuse to change or delete entries; that stops mistakes, not
+someone who can write the file. Against them:
+
+- **Chain.** Every entry holds the SHA-256 hash of its fields and of the
+  entry before it, with consecutive numbers. A changed, removed or inserted
+  entry breaks the chain.
+- **Seal.** A chain can be computed anew, so every entry of a database is
+  also sealed with an HMAC (SHA-256). Its key is random, stored sealed with
+  the data key, and in memory only while the database is unlocked.
+  "Replace the data key" makes a new one and seals the log again; seals
+  that did not fit are kept, so tampering stays visible. Entries written
+  while the database is locked (a wrong password) have no seal of their
+  own; the next sealed entry covers them through the chain. Entries from
+  before 0.24 are covered by the chain only.
+- **No action without its entry.** A change and its entry are one
+  transaction. A login, an export or a dump goes ahead only once it is
+  recorded. When the log cannot be written, for instance because the disk
+  is full, these actions are refused. Failures and refusals are recorded as
+  well as possible, since there is nothing left to stop.
+
+What "Check integrity" cannot show:
+
+- entries cut off the end together with everything that counts them, or a
+  whole file replaced by an older copy;
+- changes to the server's log, or to a database, by someone who has the
+  key: whoever can unlock a database, or read the background secret in
+  `config.yaml`, can seal entries. The server's log has no seal at all,
+  since nothing is unlocked while the server runs.
+
+Send the events to a [syslog server](CONFIGURATION.md#audit-log) on another
+machine to cover these: its copy has every entry's number and hash.
+
+The CSV export puts an apostrophe before text that a spreadsheet would run
+as a formula; JSON Lines has every value unchanged.

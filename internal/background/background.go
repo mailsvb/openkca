@@ -156,7 +156,7 @@ func open(ctx context.Context, st *store.Store, name, label string, secret []byt
 	kr, m, err := hd.UnlockConfigured(ctx, secret)
 	if err != nil {
 		if errors.Is(err, pki.ErrWrongPassword) {
-			hd.Audit(ctx, "database.unlock_failed", 0, "background")
+			hd.AuditFailure(ctx, "database.unlock_failed", 0, "background")
 			err = errors.New("the configured password is wrong")
 		}
 		hd.Release()
@@ -165,7 +165,12 @@ func open(ctx context.Context, st *store.Store, name, label string, secret []byt
 	// That slot must keep working while the database is open in the
 	// background.
 	hd.SetConfiguredMethod(m.UUID)
-	hd.Audit(ctx, "database.unlock", 0, fmt.Sprintf("background, %s %q", m.Type, m.Label))
+	if err := hd.Audit(ctx, "database.unlock", 0, fmt.Sprintf("background, %s %q", m.Type, m.Label)); err != nil {
+		hd.SetConfiguredMethod("")
+		kr.Wipe()
+		hd.Release()
+		return nil, fmt.Errorf("writing the audit log: %w", err)
+	}
 	return &Database{Name: name, Label: label, Handle: hd, kr: kr}, nil
 }
 

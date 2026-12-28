@@ -5,8 +5,8 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"strings"
-	"time"
+
+	"github.com/mailsvb/openkca/internal/audit"
 )
 
 // Tx is a write transaction that bumps items.stamp on commit; the snapshot
@@ -15,6 +15,11 @@ type Tx struct {
 	*sql.Tx
 	touched   []int64
 	displaced []int64 // CAs whose authority ID a renewal took over
+
+	db       *DB           // nil while a database is created or migrated
+	auditKey []byte        // seals the audit entries, nil while locked
+	rekeyed  bool          // auditKey becomes the database's with the commit
+	events   []audit.Event // the entries written, for the sink after the commit
 }
 
 // Touch marks an item as changed in this transaction.
@@ -28,11 +33,22 @@ func (d *DB) Write(ctx context.Context, fn func(*Tx) error) error {
 		return err
 	}
 	defer sqlTx.Rollback()
-	return commitWrite(ctx, sqlTx, fn)
+	// The key is read inside the transaction: nobody else writes until it
+	// ends, so an entry never gets the seal of a key replaced meanwhile.
+	tx := &Tx{Tx: sqlTx, db: d, auditKey: d.auditKey()}
+	if err := commitWrite(ctx, tx, fn); err != nil {
+		return err
+	}
+	if d.OnAudit != nil {
+		for _, e := range tx.events {
+			d.OnAudit(e)
+		}
+	}
+	return nil
 }
 
-func commitWrite(ctx context.Context, sqlTx *sql.Tx, fn func(*Tx) error) error {
-	tx := &Tx{Tx: sqlTx}
+func commitWrite(ctx context.Context, tx *Tx, fn func(*Tx) error) error {
+	sqlTx := tx.Tx
 	if err := fn(tx); err != nil {
 		return err
 	}
@@ -51,7 +67,16 @@ func commitWrite(ctx context.Context, sqlTx *sql.Tx, fn func(*Tx) error) error {
 			return err
 		}
 	}
-	return sqlTx.Commit()
+	if !tx.rekeyed || tx.db == nil {
+		return sqlTx.Commit()
+	}
+	// The next transaction begins as soon as this one is committed.
+	old := tx.db.swapAuditKey(tx.auditKey)
+	err := sqlTx.Commit()
+	if err != nil {
+		tx.db.swapAuditKey(old)
+	}
+	return err
 }
 
 // settle gives CAs whose authority ID a renewal took over and that are
@@ -104,6 +129,12 @@ func (t *Tx) UpdatePrivateKey(ctx context.Context, id int64, blob []byte, protec
 	return nil
 }
 
+// Setting returns one settings value ("" when absent) inside the
+// transaction.
+func (t *Tx) Setting(ctx context.Context, key string) (string, error) {
+	return querySetting(ctx, t, key)
+}
+
 // SetSetting writes a settings value inside the transaction.
 func (t *Tx) SetSetting(ctx context.Context, key, value string) error {
 	_, err := t.ExecContext(ctx, "INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value=excluded.value",
@@ -115,80 +146,4 @@ func (t *Tx) SetSetting(ctx context.Context, key, value string) error {
 func (t *Tx) DeleteSetting(ctx context.Context, key string) error {
 	_, err := t.ExecContext(ctx, "DELETE FROM settings WHERE key=?", key)
 	return err
-}
-
-type clientKey struct{}
-
-// WithClient records who acts (the client address) for the audit log.
-func WithClient(ctx context.Context, client string) context.Context {
-	return context.WithValue(ctx, clientKey{}, client)
-}
-
-// AuditEntry is one row of the audit log.
-type AuditEntry struct {
-	ID       int64
-	At       time.Time
-	Action   string // e.g. "key.generate", "cert.revoke"
-	ItemID   int64  // 0 = the database itself
-	ItemUUID string // "" = the database itself
-	ItemName string
-	Detail   string // short, never secret
-	Client   string
-}
-
-// Audit appends an entry to the audit log in the transaction. The item's
-// UUID and name are copied into the entry, so it stays readable and can be
-// matched to the item after the item has been purged.
-func (t *Tx) Audit(ctx context.Context, action string, itemID int64, detail string) error {
-	client, _ := ctx.Value(clientKey{}).(string)
-	var item sql.NullInt64
-	uid, name := "", ""
-	if itemID != 0 {
-		item = sql.NullInt64{Int64: itemID, Valid: true}
-		t.QueryRowContext(ctx, "SELECT uuid, name FROM items WHERE id=?", itemID).Scan(&uid, &name)
-	}
-	_, err := t.ExecContext(ctx, `INSERT INTO audit (at, action, item, item_uuid, item_name, detail, client)
-		VALUES (?, ?, ?, ?, ?, ?, ?)`,
-		time.Now().UTC().Format(time.RFC3339Nano), action, item, uid, name, strings.TrimSpace(detail), client)
-	return err
-}
-
-// Audit appends one entry in a transaction of its own.
-func (d *DB) Audit(ctx context.Context, action string, itemID int64, detail string) error {
-	return d.Write(ctx, func(tx *Tx) error { return tx.Audit(ctx, action, itemID, detail) })
-}
-
-// AuditLog returns entries newest first: all of them (itemID 0) or those
-// of one item, at most limit, older than the entry before (0 = newest).
-func (d *DB) AuditLog(ctx context.Context, itemID int64, before int64, limit int) ([]AuditEntry, error) {
-	q := "SELECT id, at, action, item, item_uuid, item_name, detail, client FROM audit WHERE 1=1"
-	var args []any
-	if itemID != 0 {
-		q += " AND item=?"
-		args = append(args, itemID)
-	}
-	if before > 0 {
-		q += " AND id<?"
-		args = append(args, before)
-	}
-	q += " ORDER BY id DESC LIMIT ?"
-	args = append(args, limit)
-	rows, err := d.SQL.QueryContext(ctx, q, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []AuditEntry
-	for rows.Next() {
-		var e AuditEntry
-		var at string
-		var item sql.NullInt64
-		if err := rows.Scan(&e.ID, &at, &e.Action, &item, &e.ItemUUID, &e.ItemName, &e.Detail, &e.Client); err != nil {
-			return nil, err
-		}
-		e.At, _ = time.Parse(time.RFC3339Nano, at)
-		e.ItemID = item.Int64
-		out = append(out, e)
-	}
-	return out, rows.Err()
 }

@@ -72,10 +72,23 @@
   boxes with "select all" in the header and a Delete button that acts on
   the selection after a confirmation (connectors have no trash and are
   deleted for good).
-- An append-only audit log records every change (keys generated, imported
+- An audit log ("Events") records every change (keys generated, imported
   and exported, certificates issued, renewed and revoked, CRLs, options,
-  unlock method changes, trash, failed and successful logins) with time and
-  client address, never secrets. It is shown per database and per item.
+  unlock method changes, trash) and every successful or failed login, never
+  secrets: when, what, on which item, who (the server password, a passkey
+  by name, a connector or OpenKCA itself), from which address and with
+  which result, plus the details for programs (serial numbers, reasons,
+  old and new values). It is shown per database and per item, can be
+  filtered by text, category, result and day, and exported as CSV or JSON
+  Lines. A change and its entry are stored together or not at all, and a
+  private key is exported only once that is recorded. Entries form a chain
+  of hashes, sealed with a key only the unlocked database has; "Check
+  integrity" tells whether any was changed or removed
+  ([details](SECURITY.md#audit-log)).
+- The server has a log of its own (account menu → Server events): sign-ins,
+  passkeys, server starts, new and uploaded databases. Every event of all
+  logs can also go to a syslog server
+  ([details](CONFIGURATION.md#audit-log)).
 - Private keys are stored with envelope encryption. A random 256-bit data
   key seals every private key with AES-256-GCM, bound to the key's public
   key. Each unlock method wraps that data key with AES-256-GCM under its
@@ -321,8 +334,8 @@
 
 | Database                                | OpenKCA                                       |
 | --------------------------------------- | --------------------------------------------- |
-| OpenKCA `.okca` (schema 6)              | supported                                     |
-| older OpenKCA `.okca` schema (1 to 5)   | upgraded in place when opened, after a backup |
+| OpenKCA `.okca` (schema 7)              | supported                                     |
+| older OpenKCA `.okca` schema (1 to 6)   | upgraded in place when opened, after a backup |
 | XCA schema 5 to 8 (XCA 2.x and later)   | imported into a new `.okca` on first login    |
 | XCA schema below 5, pre-2.0 format      | refused                                       |
 | newer XCA or OpenKCA schema             | refused until supported                       |
@@ -334,7 +347,8 @@ from XCA. From schema 1 on, every schema change comes with a migration step
 opened. Schema 2 added connectors (EST); schema 3 the `server_passkey`
 unlock method; schema 4 the `background` unlock method; schema 5 ACME
 connectors with their accounts and orders; schema 6 pre-authorizations and
-repeated checks of ACME clients. An older OpenKCA refuses a database migrated
+repeated checks of ACME clients; schema 7 the audit log's result, actor,
+data and chain of hashes (older entries are taken over). An older OpenKCA refuses a database migrated
 to a newer schema; the backup taken before the migration still opens with it.
 
 An OpenKCA database is an SQLite file with its own schema (`internal/db`)

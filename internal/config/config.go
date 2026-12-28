@@ -25,6 +25,9 @@
 //	  client_cert_header: ""        # e.g. X-SSL-Client-Cert: client certificate from a trusted proxy
 //	acme:
 //	  base_url: ""                  # e.g. https://ca.example.org: the address ACME clients use; "" = the request's host
+//	audit:
+//	  syslog: ""                    # e.g. tls://syslog.example.org: a copy of every audit event
+//	  syslog_ca: ""                 # PEM; what a TLS syslog server's certificate is checked against
 //	databases:
 //	  - name: Home Lab CA           # shown in the web UI
 //	    type: file
@@ -58,6 +61,8 @@ import (
 	"time"
 
 	"go.yaml.in/yaml/v3"
+
+	"github.com/mailsvb/openkca/internal/audit"
 )
 
 // FileName is the configuration file looked for next to the executable.
@@ -155,6 +160,35 @@ func (a *ACME) check() error {
 	return nil
 }
 
+// Audit configures where the audit logs' events are sent besides the logs
+// themselves.
+type Audit struct {
+	// Syslog is a syslog server: udp://host[:514], tcp://host[:514] or
+	// tls://host[:6514]; "" = none.
+	Syslog string `yaml:"syslog"`
+	// SyslogCA is a PEM file with the certificates a TLS server's
+	// certificate is checked against; "" = the system's.
+	SyslogCA string `yaml:"syslog_ca"`
+}
+
+func (a *Audit) check(base string) error {
+	a.Syslog, a.SyslogCA = strings.TrimSpace(a.Syslog), strings.TrimSpace(a.SyslogCA)
+	network := ""
+	if a.Syslog != "" {
+		var err error
+		if network, _, err = audit.ParseSyslog(a.Syslog); err != nil {
+			return fmt.Errorf("audit.syslog: %w", err)
+		}
+	}
+	if a.SyslogCA != "" {
+		if network != "tls" {
+			return errors.New("audit.syslog_ca needs a tls:// address in audit.syslog")
+		}
+		a.SyslogCA = resolve(base, a.SyslogCA)
+	}
+	return nil
+}
+
 // General holds the server settings.
 type General struct {
 	// DataDir is the data folder, DataDirName next to the configuration
@@ -216,6 +250,7 @@ type Config struct {
 	CRL       CRL
 	EST       EST
 	ACME      ACME
+	Audit     Audit
 	Databases []Database
 }
 
@@ -272,6 +307,7 @@ func Parse(b []byte, base string) (*Config, error) {
 		CRL       CRL        `yaml:"crl"`
 		EST       EST        `yaml:"est"`
 		ACME      ACME       `yaml:"acme"`
+		Audit     Audit      `yaml:"audit"`
 		Databases []Database `yaml:"databases"`
 	}
 	dec := yaml.NewDecoder(bytes.NewReader(b))
@@ -279,7 +315,7 @@ func Parse(b []byte, base string) (*Config, error) {
 	if err := dec.Decode(&raw); err != nil && !errors.Is(err, io.EOF) {
 		return nil, err
 	}
-	c := &Config{General: raw.General, CRL: raw.CRL, EST: raw.EST, ACME: raw.ACME, Databases: raw.Databases}
+	c := &Config{General: raw.General, CRL: raw.CRL, EST: raw.EST, ACME: raw.ACME, Audit: raw.Audit, Databases: raw.Databases}
 	if err := c.check(base); err != nil {
 		return nil, err
 	}
@@ -336,6 +372,9 @@ func (c *Config) check(base string) error {
 		return err
 	}
 	if err := c.ACME.check(); err != nil {
+		return err
+	}
+	if err := c.Audit.check(base); err != nil {
 		return err
 	}
 

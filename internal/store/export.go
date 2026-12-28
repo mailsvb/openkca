@@ -319,11 +319,15 @@ func (e *exporter) password() ([]byte, error) {
 	return e.req.Password, nil
 }
 
-// Export writes the selected items in a format.
-func (h *Handle) Export(ctx context.Context, req ExportRequest) (*ExportResult, error) {
+// Export writes the selected items in a format. Private keys are handed
+// out only once that is in the audit log.
+func (h *Handle) Export(ctx context.Context, req ExportRequest) (_ *ExportResult, err error) {
 	f, ok := codec.FormatByID(req.Format)
 	if !ok {
 		return nil, errors.New("unknown export format")
+	}
+	if f.Flags&codec.FPrivate != 0 && len(req.IDs) > 0 {
+		defer h.failed(ctx, &err, "key.export", req.IDs[0])
 	}
 	snap, err := h.Snapshot(ctx)
 	if err != nil {
@@ -363,8 +367,16 @@ func (h *Handle) Export(ctx context.Context, req ExportRequest) (*ExportResult, 
 		return nil, err
 	}
 	if f.Flags&codec.FPrivate != 0 {
-		for _, r := range refs {
-			h.auditIf(ctx, nil, "key.export", r.item.ID, "%s", f.Label)
+		err := h.DB.Write(ctx, func(tx *db.Tx) error {
+			for _, r := range refs {
+				if err := tx.Audit(ctx, "key.export", r.item.ID, f.Label); err != nil {
+					return err
+				}
+			}
+			return nil
+		})
+		if err != nil {
+			return nil, err
 		}
 	}
 	return &ExportResult{Filename: FileName(refs[0].item.Name) + "." + f.Ext, ContentType: contentType(f), Data: e.out.Bytes(), Text: f.Text()}, nil

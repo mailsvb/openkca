@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/mailsvb/openkca/internal/acme"
+	"github.com/mailsvb/openkca/internal/audit"
 	"github.com/mailsvb/openkca/internal/codec"
 	"github.com/mailsvb/openkca/internal/db"
 	"github.com/mailsvb/openkca/internal/i18n"
@@ -181,8 +182,22 @@ func TestMessageKeys(t *testing.T) {
 		"connector.password", "est.enroll", "est.reenroll", "est.rejected",
 		"acme.account_create", "acme.account_bind", "acme.account_key", "acme.account_disable", "acme.account_enable",
 		"acme.account_deactivate", "acme.account_delete", "acme.eab_create", "acme.eab_delete", "acme.issue", "acme.revoke",
-		"acme.order_accept", "acme.order_reject", "acme.order_delete", "acme.authorization_deactivate"} {
+		"acme.order_accept", "acme.order_reject", "acme.order_delete", "acme.authorization_deactivate",
+		"audit.key", "audit.verify", "audit.export", "crl.auto_failed", "key.unlock_failed", "database.background_on",
+		"database.background_off", "server.start", "server.stop", "server.login", "server.login_failed", "server.logout",
+		"server.passkey_add", "server.passkey_remove", "server.passkey_clone_warning", "server.database_create",
+		"server.database_upload", "server.database_import"} {
+		if audit.Category(a) == "" {
+			t.Errorf("the audit action %s has no category", a)
+		}
 		keys = append(keys, "audit.action."+a)
+	}
+	for _, c := range audit.Categories {
+		keys = append(keys, "audit.category."+c)
+	}
+	for _, p := range []string{audit.ProblemGap, audit.ProblemHash, audit.ProblemSeal, audit.ProblemUnsealed, audit.ProblemTail,
+		store.ProblemAuditKey} {
+		keys = append(keys, "audit.problem."+p)
 	}
 	for _, m := range ruleModes {
 		keys = append(keys, "connector.mode."+m)

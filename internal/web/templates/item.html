@@ -139,7 +139,7 @@
 {{if not (or (eq $d.Kind "key") (eq $d.Kind "cert"))}}{{template "itemdialogs" .}}{{end}}
 {{if $d.History}}<section class="card">
   <h2>{{T "audit.history"}}</h2>
-  {{template "auditrows" $d.History}}
+  {{template "auditrows" (dict "Rows" $d.History "Server" false)}}
 </section>{{end}}
 {{template "foot" .}}
 

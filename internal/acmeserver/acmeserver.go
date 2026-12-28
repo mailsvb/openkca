@@ -13,6 +13,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"mime"
@@ -22,6 +23,7 @@ import (
 	"time"
 
 	"github.com/mailsvb/openkca/internal/acme"
+	"github.com/mailsvb/openkca/internal/audit"
 	"github.com/mailsvb/openkca/internal/auth"
 	"github.com/mailsvb/openkca/internal/background"
 	"github.com/mailsvb/openkca/internal/connector"
@@ -160,7 +162,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	r = r.WithContext(db.WithClient(r.Context(), h.opt.ClientIP(r)))
+	r = r.WithContext(audit.WithActor(audit.WithClient(r.Context(), h.opt.ClientIP(r)), fmt.Sprintf("connector %q", label)))
 	w.Header().Set("Cache-Control", "no-store")
 	q := &request{Request: r, w: w, h: h, path: path, base: h.BaseURL(r) + PathPrefix + label}
 	err := q.serve(label)
