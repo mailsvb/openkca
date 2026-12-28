@@ -19,7 +19,7 @@
 // certificate. Its URL carries a one-time token and is printed to the
 // console and the log. The wizard asks for the server password, HTTPS or
 // plain HTTP and the WebAuthn rp_id, writes the default configuration with
-// them (CRLs on :9081), and the server starts on the same port. Started in
+// them (CRLs and OCSP on :9081), and the server starts on the same port. Started in
 // a terminal with a configuration file without a server password, the
 // server asks for the password.
 package main
@@ -47,6 +47,7 @@ import (
 	"github.com/mailsvb/openkca/internal/background"
 	"github.com/mailsvb/openkca/internal/config"
 	"github.com/mailsvb/openkca/internal/i18n"
+	"github.com/mailsvb/openkca/internal/ocspserver"
 	"github.com/mailsvb/openkca/internal/pubserve"
 	"github.com/mailsvb/openkca/internal/store"
 	"github.com/mailsvb/openkca/internal/web"
@@ -264,6 +265,7 @@ func run(ctx context.Context, cfg *config.Config, log *slog.Logger) error {
 		}
 	}()
 	st.OnAudit = sink
+	st.OCSP = cfg.CRL.ListenAddr() != ""
 	// The CRL alerts follow every newly published CRL at once.
 	monitor := &pubserve.Monitor{Dir: st.Dir, Log: log}
 	st.OnCRLPublished = monitor.Refresh
@@ -320,17 +322,17 @@ func run(ctx context.Context, cfg *config.Config, log *slog.Logger) error {
 	bgDone := make(chan struct{})
 	go func() { bg.Run(ctx); close(bgDone) }()
 
-	// The plain HTTP server for CRLs and CA certificates.
+	// The plain HTTP server for CRLs, CA certificates and OCSP.
 	var pub *http.Server
 	errc := make(chan error, 3)
 	if addr := cfg.CRL.ListenAddr(); addr != "" {
-		pub = pubserve.NewServer(addr, &pubserve.Handler{Dir: st.Dir, Log: log})
+		pub = pubserve.NewServer(addr, &pubserve.Handler{Dir: st.Dir, Log: log, OCSP: ocspserver.New(bg, log)})
 		go func() {
 			if err := pub.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
 				errc <- fmt.Errorf("CRL server: %w", err)
 			}
 		}()
-		log.Info("publishing CRLs and CA certificates over HTTP", "addr", addr, "base_urls", strings.Join(cfg.CRL.BaseURLs, " "))
+		log.Info("publishing CRLs and CA certificates and answering OCSP over HTTP", "addr", addr, "base_urls", strings.Join(cfg.CRL.BaseURLs, " "))
 	}
 
 	// The HTTPS server for EST alone, which asks for client certificates

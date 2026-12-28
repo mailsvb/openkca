@@ -14,14 +14,21 @@ func isPublishedURL(u, authorityID, ext string) bool {
 	return i >= 0 && strings.EqualFold(u[i+1:], authorityID+ext)
 }
 
-// ReplacePublished updates a certificate's extensions to point at the
-// issuer's published CRL (crl, as mirrors in one distribution point) and
-// certificate (cert, as caIssuers entries), for a renewal: distribution
-// points and caIssuers entries that name the issuer's published files
-// under any base URL are dropped, other entries are kept after the new
-// ones. doCDP and doAIA select which extension is updated; with nothing to
-// add and nothing left, the extension goes.
-func ReplacePublished(exts []pkix.Extension, authorityID string, crl, cert []string, doCDP, doAIA bool) ([]pkix.Extension, error) {
+// Published are the addresses of what OpenKCA publishes for an issuer,
+// for ReplacePublished; nil leaves the entries of that kind alone.
+type Published struct {
+	CRL  []string // as mirrors in one distribution point
+	Cert []string // as caIssuers entries
+	OCSP []string // as OCSP entries
+}
+
+// ReplacePublished updates a certificate's extensions to point at what
+// OpenKCA publishes for its issuer, for a renewal: entries that name the
+// same under any base URL are dropped, other entries are kept after the
+// new ones. With nothing to add and nothing left, an extension goes.
+func ReplacePublished(exts []pkix.Extension, authorityID string, p Published) ([]pkix.Extension, error) {
+	crl, doCDP, doAIA := p.CRL, p.CRL != nil, p.Cert != nil || p.OCSP != nil
+	own := ownOCSPURLs(exts, authorityID, p.OCSP)
 	out := make([]pkix.Extension, 0, len(exts)+2)
 	sawCDP, sawAIA := false, false
 	for _, e := range exts {
@@ -37,7 +44,7 @@ func ReplacePublished(exts []pkix.Extension, authorityID string, crl, cert []str
 			}
 		case doAIA && e.Id.Equal(oidAIA):
 			sawAIA = true
-			v, err := replaceAIA(e.Value, authorityID, cert)
+			v, err := replaceAIA(e.Value, authorityID, p, own)
 			if err != nil {
 				return nil, err
 			}
@@ -55,8 +62,8 @@ func ReplacePublished(exts []pkix.Extension, authorityID string, crl, cert []str
 		}
 		out = append(out, pkix.Extension{Id: oidCRLDP, Value: v})
 	}
-	if doAIA && !sawAIA && len(cert) > 0 {
-		v, err := replaceAIA(nil, authorityID, cert)
+	if doAIA && !sawAIA && len(p.Cert)+len(p.OCSP) > 0 {
+		v, err := replaceAIA(nil, authorityID, p, own)
 		if err != nil {
 			return nil, err
 		}
@@ -123,21 +130,23 @@ func publishedDP(dp asn1.RawValue, authorityID string) bool {
 	return n > 0
 }
 
-// replaceAIA returns the AuthorityInfoAccess value with caIssuers entries
-// for urls first and the old entries except the published certificate's;
-// nil when nothing is left.
-func replaceAIA(old []byte, authorityID string, urls []string) ([]byte, error) {
-	type accessDescription struct {
-		Method   asn1.ObjectIdentifier
-		Location asn1.RawValue
-	}
+// replaceAIA returns the AuthorityInfoAccess value with p's OCSP and
+// caIssuers entries first and the old entries except those they replace;
+// nil when nothing is left. own are the addresses of OpenKCA's OCSP
+// responder.
+func replaceAIA(old []byte, authorityID string, p Published, own map[string]bool) ([]byte, error) {
 	var body []byte
-	for _, u := range urls {
-		b, err := asn1.Marshal(accessDescription{oidCAIssuers, uriName(u)})
-		if err != nil {
-			return nil, err
+	for _, l := range []struct {
+		method asn1.ObjectIdentifier
+		urls   []string
+	}{{oidOCSP, p.OCSP}, {oidCAIssuers, p.Cert}} {
+		for _, u := range l.urls {
+			b, err := asn1.Marshal(accessDescription{l.method, uriName(u)})
+			if err != nil {
+				return nil, err
+			}
+			body = append(body, b...)
 		}
-		body = append(body, b...)
 	}
 	if old != nil {
 		var ads []asn1.RawValue
@@ -146,10 +155,13 @@ func replaceAIA(old []byte, authorityID string, urls []string) ([]byte, error) {
 		}
 		for _, raw := range ads {
 			var ad accessDescription
-			if _, err := asn1.Unmarshal(raw.FullBytes, &ad); err == nil && ad.Method.Equal(oidCAIssuers) &&
-				ad.Location.Class == asn1.ClassContextSpecific && ad.Location.Tag == 6 &&
-				isPublishedURL(string(ad.Location.Bytes), authorityID, ".crt") {
-				continue
+			if _, err := asn1.Unmarshal(raw.FullBytes, &ad); err == nil &&
+				ad.Location.Class == asn1.ClassContextSpecific && ad.Location.Tag == 6 {
+				u := string(ad.Location.Bytes)
+				if p.Cert != nil && ad.Method.Equal(oidCAIssuers) && isPublishedURL(u, authorityID, ".crt") ||
+					p.OCSP != nil && ad.Method.Equal(oidOCSP) && own[u] {
+					continue
+				}
 			}
 			body = append(body, raw.FullBytes...)
 		}

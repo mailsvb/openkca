@@ -16,7 +16,7 @@ the box. Coming from [XCA](https://github.com/chris2511/xca)? Drop in your
 - **Post-quantum ready.** ML-DSA, SLH-DSA, ML-KEM and composite keys sit next
   to RSA, ECDSA and EdDSA.
 - **CA work on autopilot.** CRLs are signed and published over HTTP
-  automatically, with an OpenSSL index for OCSP.
+  automatically, and a built-in OCSP responder answers for every CA.
 - **Speaks every format.** PEM, DER, PKCS#7/8/12, OpenSSH, PuTTY, OpenPGP,
   JWK and more, both in and out.
 - **Locked down.** Argon2id and AES-256-GCM encrypted databases that open

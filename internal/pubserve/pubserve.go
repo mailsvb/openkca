@@ -7,6 +7,10 @@
 //	GET /<authority ID>.crt   the CA certificate (DER, application/pkix-cert)
 //	GET /<authority ID>.pem   the CA certificate (PEM)
 //
+// and passes on what goes to the OCSP responder (package ocspserver):
+//
+//	GET, POST /ocsp
+//
 // Any path before the last element is ignored (base URLs may have one).
 // Anything else is 404, methods other than GET and HEAD 405. The server
 // reads the files from disk on every request, so it serves the CAs of all
@@ -33,6 +37,7 @@ import (
 	"time"
 
 	"github.com/mailsvb/openkca/internal/cadir"
+	"github.com/mailsvb/openkca/internal/ocspserver"
 	"github.com/mailsvb/openkca/internal/publish"
 )
 
@@ -42,8 +47,9 @@ const MaxAge = 5 * time.Minute
 
 // Handler serves the published files below a data folder.
 type Handler struct {
-	Dir string // the data folder
-	Log *slog.Logger
+	Dir  string // the data folder
+	Log  *slog.Logger
+	OCSP http.Handler // answers OCSP requests (package ocspserver); nil = none
 }
 
 // find returns the newest file of one CA folder (authority IDs are unique,
@@ -65,6 +71,10 @@ func (h *Handler) find(id, file string) (string, os.FileInfo) {
 }
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if h.OCSP != nil && ocspserver.IsPath(r.URL.EscapedPath()) {
+		h.OCSP.ServeHTTP(w, r)
+		return
+	}
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		w.Header().Set("Allow", "GET, HEAD")

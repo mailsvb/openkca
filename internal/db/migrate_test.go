@@ -127,6 +127,24 @@ var auditDDL6 = []string{
 	`CREATE TRIGGER audit_no_delete BEFORE DELETE ON audit BEGIN SELECT RAISE(ABORT, 'the audit log is append-only'); END`,
 }
 
+// oldDDL is ddl as before schema 7: the old audit log, and no OCSP setting
+// of a CA.
+func oldDDL() []string {
+	out := slices.Clone(ddl)
+	const col = ",\n\t\tocsp       TEXT NOT NULL DEFAULT 'unknown' CHECK (ocsp IN ('unknown', 'revoked', 'unauthorized', 'off'))"
+	n := 0
+	for i := range out {
+		if s := strings.Replace(out[i], col, "", 1); s != out[i] {
+			out[i] = s
+			n++
+		}
+	}
+	if n != 1 {
+		panic("the OCSP setting is not where the tests expect it")
+	}
+	return append(out, auditDDL6...)
+}
+
 // schema1DB creates a database as schema 1 wrote it: without the
 // connectors table and the certificates' connector column.
 func schema1DB(t *testing.T) *sql.DB {
@@ -137,7 +155,7 @@ func schema1DB(t *testing.T) *sql.DB {
 	}
 	db.SetMaxOpenConns(1)
 	t.Cleanup(func() { db.Close() })
-	for _, stmt := range slices.Concat(ddl, auditDDL6) {
+	for _, stmt := range oldDDL() {
 		if stmt == connectorsDDL("connectors") {
 			continue
 		}
@@ -198,7 +216,7 @@ func schema2DB(t *testing.T) *sql.DB {
 	}
 	db.SetMaxOpenConns(1)
 	t.Cleanup(func() { db.Close() })
-	for _, stmt := range slices.Concat(ddl, auditDDL6) {
+	for _, stmt := range oldDDL() {
 		if stmt == unlockMethodsDDL("unlock_methods") {
 			stmt = strings.Replace(stmt, "'passkey', 'server_passkey', 'backup_code', 'background'", "'passkey', 'backup_code'", 1)
 			stmt = strings.Replace(stmt, "('security_key', 'passkey', 'server_passkey')", "('security_key', 'passkey')", 1)
@@ -318,7 +336,7 @@ func schema4DB(t *testing.T) *sql.DB {
 	}
 	db.SetMaxOpenConns(1)
 	t.Cleanup(func() { db.Close() })
-	for _, stmt := range append(slices.Concat(ddl, auditDDL6), fmt.Sprintf("PRAGMA application_id = %d", ApplicationID),
+	for _, stmt := range append(oldDDL(), fmt.Sprintf("PRAGMA application_id = %d", ApplicationID),
 		"INSERT INTO settings (key, value) VALUES ('schema', '4')") {
 		if _, err := db.Exec(estOnly(t, stmt)); err != nil {
 			t.Fatal(err)
@@ -410,7 +428,7 @@ func TestMigrateProofs(t *testing.T) {
 	}
 	sdb.SetMaxOpenConns(1)
 	t.Cleanup(func() { sdb.Close() })
-	for _, stmt := range slices.Concat(ddl, auditDDL6, acmeDDL, acmeAuthzDDL5, []string{
+	for _, stmt := range slices.Concat(oldDDL(), acmeDDL, acmeAuthzDDL5, []string{
 		fmt.Sprintf("PRAGMA application_id = %d", ApplicationID),
 		"INSERT INTO settings (key, value) VALUES ('schema', '5')",
 		`INSERT INTO connectors (id, uuid, type, name, label, enabled, config, created, modified) VALUES
@@ -503,5 +521,40 @@ func TestMigrateAudit(t *testing.T) {
 		if _, err := sdb.Exec(stmt); err == nil {
 			t.Errorf("%s accepted", stmt)
 		}
+	}
+}
+
+// TestMigrateOCSP: a CA of an older file answers "unknown" by default, and
+// a migrated file has the tables, columns and rules of a new one.
+func TestMigrateOCSP(t *testing.T) {
+	ctx := context.Background()
+	old := schema1DB(t)
+	if changed, err := Migrate(ctx, old, func() error { return nil }); err != nil || !changed {
+		t.Fatalf("migrate: %v %v", changed, err)
+	}
+	columns := func(d *sql.DB) string {
+		rows, err := d.Query(`SELECT m.type, m.name, coalesce(c.name, ''), coalesce(c.type, ''), coalesce(c."notnull", 0),
+			coalesce(c.dflt_value, ''), coalesce(c.pk, 0)
+			FROM sqlite_master m LEFT JOIN pragma_table_info(m.name) c ON m.type = 'table' ORDER BY m.type, m.name, c.name`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rows.Close()
+		var out strings.Builder
+		for rows.Next() {
+			var typ, name, col, ct, dflt string
+			var nn, pk int
+			if err := rows.Scan(&typ, &name, &col, &ct, &nn, &dflt, &pk); err != nil {
+				t.Fatal(err)
+			}
+			fmt.Fprintln(&out, typ, name, col, ct, nn, dflt, pk)
+		}
+		return out.String()
+	}
+	if a, b := columns(old), columns(newDB(t)); a != b {
+		t.Errorf("a migrated file differs from a new one:\n%s\n---\n%s", a, b)
+	}
+	if !strings.Contains(columns(old), "table authorities ocsp TEXT 1 'unknown' 0") {
+		t.Error("no OCSP setting")
 	}
 }

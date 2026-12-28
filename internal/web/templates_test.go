@@ -186,11 +186,18 @@ func TestMessageKeys(t *testing.T) {
 		"audit.key", "audit.verify", "audit.export", "crl.auto_failed", "key.unlock_failed", "database.background_on",
 		"database.background_off", "server.start", "server.stop", "server.login", "server.login_failed", "server.logout",
 		"server.passkey_add", "server.passkey_remove", "server.passkey_clone_warning", "server.database_create",
-		"server.database_upload", "server.database_import"} {
+		"server.database_upload", "server.database_import", "ocsp.responder", "ocsp.mode"} {
 		if audit.Category(a) == "" {
 			t.Errorf("the audit action %s has no category", a)
 		}
 		keys = append(keys, "audit.action."+a)
+	}
+	for _, m := range db.OCSPModes {
+		keys = append(keys, "ca.ocsp.mode."+m)
+	}
+	for _, st := range []store.OCSPStatus{store.OCSPReady, store.OCSPPending, store.OCSPOwnPass, store.OCSPNoKey, store.OCSPExpired,
+		store.OCSPOff, "nobg", "nolistener"} {
+		keys = append(keys, "ca.ocsp."+string(st))
 	}
 	for _, c := range audit.Categories {
 		keys = append(keys, "audit.category."+c)

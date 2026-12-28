@@ -1,15 +1,11 @@
-// Package index writes an OpenSSL "ca" style certificate index per CA, as
-// used by "openssl ocsp -index": index.txt and index.txt.attr in the CA's
-// folder, <data-dir>/ca/<database>/<authority ID>/ (package cadir). It is
-// the only package that writes index files.
+// Package index renders certificates as lines of an OpenSSL "ca" style
+// index, as "openssl ocsp -index" reads it, for the export.
 package index
 
 import (
-	"bytes"
 	"fmt"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 	"time"
 
@@ -69,116 +65,34 @@ func Entry(c *db.Cert, rev *db.Revocation, now time.Time) string {
 	return fmt.Sprintf("%s\t%s\t%s\t%s\tunknown\t%s\n", status, indexTime(c.NotAfter), revField, c.Serial, oneline(c.Subject))
 }
 
-// Files are the files this package writes into a CA folder.
-var Files = []string{"index.txt", "index.txt.attr"}
+// files are what OpenKCA kept in every CA's folder (package cadir) before
+// it answered OCSP requests itself.
+var files = []string{"index.txt", "index.txt.attr"}
 
-func isIndexFile(name string) bool {
-	for _, f := range Files {
-		if name == f {
-			return true
-		}
-	}
-	return false
-}
-
-// Write brings the index files of every CA in the snapshot up to date, each
-// in its CA folder (package cadir); a file whose content is the same is left
-// alone. Folders of CAs that are no longer live (in the
-// trash or purged) are removed if they hold nothing but index files;
-// other files there are left alone.
-func Write(dir, dbName string, snap *db.Snapshot) error {
+// RemoveFiles deletes the index files that earlier versions kept current
+// for "openssl ocsp -index", and folders that held nothing else. A stale
+// index would report revoked certificates as valid.
+func RemoveFiles(dir, dbName string) error {
 	base := cadir.Base(dir, dbName)
-	if err := os.MkdirAll(base, 0o700); err != nil {
+	entries, err := os.ReadDir(base)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
 		return err
 	}
-	revs := map[string]*db.Revocation{}
-	for _, r := range snap.Revocations {
-		revs[fmt.Sprint(r.CAID, "/", r.Serial)] = r
-	}
-	var cas []*db.Cert
-	for _, c := range snap.Certs {
-		if c.CA && c.Authority != nil {
-			cas = append(cas, c)
-		}
-	}
-	sort.Slice(cas, func(i, j int) bool { return cas[i].ID < cas[j].ID })
-	live := map[string]bool{}
-	now := time.Now()
-	for _, ca := range cas {
-		folder, err := cadir.Path(dir, dbName, ca.Authority.UUID)
-		if err != nil {
-			return err
-		}
-		live[ca.Authority.UUID] = true
-		var lines []string
-		for _, c := range snap.Certs {
-			if c.IssuerID == ca.ID && c.ID != ca.ID {
-				lines = append(lines, Entry(c, revs[fmt.Sprint(ca.ID, "/", c.Serial)], now))
-			}
-		}
-		// Revocations of certificates that are not live (in the trash, or
-		// purged with their expiry recorded), as long as the CRL lists them
-		known := map[string]bool{}
-		for _, c := range snap.Certs {
-			if c.IssuerID == ca.ID {
-				known[c.Serial] = true
-			}
-		}
-		for _, r := range snap.Revocations {
-			if r.CAID == ca.ID && !known[r.Serial] && r.OnCRL(now) {
-				rf := indexTime(r.Date)
-				if n, ok := opensslReasons[r.ReasonBit]; ok && r.ReasonBit != 0 {
-					rf += "," + n
-				}
-				lines = append(lines, fmt.Sprintf("R\t%s\t%s\t%s\tunknown\t%s\n", indexTime(r.Expires), rf, r.Serial, "/"))
-			}
-		}
-		if err := os.MkdirAll(folder, 0o700); err != nil {
-			return err
-		}
-		if err := writeIfChanged(filepath.Join(folder, "index.txt"), []byte(strings.Join(lines, ""))); err != nil {
-			return err
-		}
-		if err := writeIfChanged(filepath.Join(folder, "index.txt.attr"), []byte("unique_subject = no\n")); err != nil {
-			return err
-		}
-	}
-	entries, _ := os.ReadDir(base)
 	for _, e := range entries {
 		// Only CA folders; anything else in the database's folder is not ours.
-		if !e.IsDir() || !cadir.IsUUID(e.Name()) || live[e.Name()] {
+		if !e.IsDir() || !cadir.IsUUID(e.Name()) {
 			continue
 		}
 		folder := filepath.Join(base, e.Name())
-		files, _ := os.ReadDir(folder)
-		onlyIndex := true
 		for _, f := range files {
-			if !isIndexFile(f.Name()) {
-				onlyIndex = false
+			if err := os.Remove(filepath.Join(folder, f)); err != nil && !os.IsNotExist(err) {
+				return err
 			}
 		}
-		if onlyIndex {
-			os.RemoveAll(folder)
-		}
+		os.Remove(folder) // fails unless it is empty
 	}
 	return nil
-}
-
-func writeIfChanged(path string, data []byte) error {
-	if old, err := os.ReadFile(path); err == nil && bytes.Equal(old, data) {
-		return nil
-	}
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".tmp-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(tmp.Name())
-	if _, err := tmp.Write(data); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	return os.Rename(tmp.Name(), path)
 }

@@ -287,3 +287,20 @@ func asn1Time(t time.Time) asn1.RawValue {
 	b, _ := asn1.MarshalWithParams(t, "generalized")
 	return asn1.RawValue{FullBytes: b}
 }
+
+// SignTBS signs tbs, a DER structure, with key and a hash choice and
+// returns the signature with its algorithm, after checking it.
+func SignTBS(tbs []byte, key crypto.Signer, hash string) (pkix.AlgorithmIdentifier, []byte, error) {
+	s, err := signatureScheme(key, hash)
+	if err != nil {
+		return pkix.AlgorithmIdentifier{}, nil, err
+	}
+	sig, err := s.sign(key, tbs)
+	if err != nil {
+		return pkix.AlgorithmIdentifier{}, nil, err
+	}
+	if err := VerifySignature(key.Public(), s.id, tbs, sig); err != nil {
+		return pkix.AlgorithmIdentifier{}, nil, fmt.Errorf("the signature does not verify: %w", err)
+	}
+	return s.id, sig, nil
+}

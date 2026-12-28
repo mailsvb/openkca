@@ -475,7 +475,11 @@ type detail struct {
 	Templates  []link
 	Reasons    []reasonChoice
 	Now        string
-	CADir      string   // a CA's folder on disk (index files and other data)
+	CADir      string   // a CA's folder on disk (published files)
+	OCSP       string   // whether its OCSP requests are answered: ca.ocsp.<state>
+	OCSPURLs   []string // where, one per base URL
+	OCSPUntil  time.Time
+	OCSPModes  []string
 	AutoCRL    string   // a CA's automatic CRL signing: ca.autocrl.<state>
 	CRLURLs    []string // a CA's published CRL, one per base URL
 	CertURLs   []string // a CA's published certificate, one per base URL
@@ -504,7 +508,7 @@ type usedRow struct {
 // can open.
 var itemDialogs = map[string][]string{
 	"key":      {"export", "rename", "password", "check", "delete"},
-	"cert":     {"export", "rename", "delete", "revoke", "torequest", "crlnow", "caprops"},
+	"cert":     {"export", "rename", "delete", "revoke", "torequest", "crlnow", "ocsp", "caprops"},
 	"request":  {"export", "rename", "delete"},
 	"crl":      {"export", "rename", "delete"},
 	"template": {"export", "rename", "delete"},
@@ -521,7 +525,7 @@ func (d *detail) hasDialog(name string) bool {
 		return d.Key != nil && d.Key.HasPrivate
 	case "torequest":
 		return d.KeyPrivate && d.KeyOwnPass
-	case "crlnow":
+	case "crlnow", "ocsp":
 		return ca && d.KeyPrivate && d.KeyOwnPass
 	case "caprops":
 		return ca
@@ -610,7 +614,7 @@ func (s *Server) itemMenu(w http.ResponseWriter, r *http.Request) {
 // the address it returned to.
 func itemMessages(p *page, q url.Values) {
 	switch n := q.Get("notice"); n {
-	case "created", "saved", "keypw", "revoked", "unrevoked", "crlsigned":
+	case "created", "saved", "keypw", "revoked", "unrevoked", "crlsigned", "ocspissued":
 		p.Notice = "item.notice." + n
 	case "deleted":
 		p.Notice = "list.deleted.notice"
@@ -689,6 +693,13 @@ func (s *Server) itemDetail(w http.ResponseWriter, r *http.Request) (*detail, st
 			if c.CA && c.Authority != nil {
 				d.CADir, _ = ds.Handle.CADir(c.Authority.UUID)
 				d.CRLURLs, d.CertURLs = s.store.PublishedURLs(c)
+				d.OCSP, d.OCSPModes = s.ocspState(ds.DBName, snap, c), db.OCSPModes
+				if d.OCSP == string(store.OCSPReady) || d.OCSP == string(store.OCSPPending) {
+					d.OCSPURLs = s.store.OCSPURLs()
+				}
+				if r := store.OCSPResponderOf(snap, c, time.Now()); r != nil && d.OCSP != string(store.OCSPOff) {
+					d.OCSPUntil = r.NotAfter
+				}
 				d.AutoCRL = "ca.autocrl." + string(store.AutoCRLState(snap, c))
 				if cfg, ok := s.store.ConfiguredDB(ds.DBName); (!ok || !cfg.Background) && d.AutoCRL == "ca.autocrl.on" {
 					d.AutoCRL = "ca.autocrl.nobg"

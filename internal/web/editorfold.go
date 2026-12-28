@@ -50,9 +50,9 @@ func (f *editorForm) applyProfile(p *profile, snap *db.Snapshot) {
 	if f.KeyMode != "existing" && f.FromReq == 0 {
 		f.NewKey = p.newKey(snap.Settings)
 	}
-	san, pubCDP, pubAIA := f.Ext.SubAltName, f.Ext.PubCDP, f.Ext.PubAIA
+	san, pubCDP, pubAIA, pubOCSP := f.Ext.SubAltName, f.Ext.PubCDP, f.Ext.PubAIA, f.Ext.PubOCSP
 	f.Ext = p.ext(f.keyAlgorithm(snap))
-	f.Ext.SubAltName, f.Ext.PubCDP, f.Ext.PubAIA = san, pubCDP, pubAIA
+	f.Ext.SubAltName, f.Ext.PubCDP, f.Ext.PubAIA, f.Ext.PubOCSP = san, pubCDP, pubAIA, pubOCSP
 	v := p.defaultValidity()
 	f.ValidN, f.ValidUnit, f.NotAfter, f.Midnight, f.NoExpiry = v.N, v.Unit, "", false, false
 	f.Hash = store.Hash(snap)
@@ -129,6 +129,9 @@ func (f *editorForm) summaries(t func(string, ...any) string, snap *db.Snapshot)
 	}
 	if e.AuthInfAcc != "" || e.PubAIA && f.Kind != "request" {
 		parts = append(parts, "AIA")
+	}
+	if e.PubOCSP && f.Kind != "request" {
+		parts = append(parts, "OCSP")
 	}
 	s.Ext = strings.Join(parts, " · ")
 	if s.Ext == "" {

@@ -3,6 +3,7 @@ package web
 import (
 	"errors"
 	"net/http"
+	"slices"
 	"strconv"
 	"time"
 
@@ -83,7 +84,8 @@ func (s *Server) caProperties(w http.ResponseWriter, r *http.Request) {
 	}
 	days, err1 := strconv.Atoi(r.PostFormValue("crldays"))
 	tmpl, err2 := strconv.ParseInt(r.PostFormValue("template"), 10, 64)
-	if err1 != nil || err2 != nil {
+	mode := r.PostFormValue("ocsp")
+	if err1 != nil || err2 != nil || mode != "" && !slices.Contains(db.OCSPModes, mode) {
 		s.afterItem(w, r, id, "error=ca.error.properties&dialog=caprops")
 		return
 	}
@@ -91,7 +93,58 @@ func (s *Server) caProperties(w http.ResponseWriter, r *http.Request) {
 		s.afterItem(w, r, id, "error=ca.error.properties&dialog=caprops")
 		return
 	}
+	if mode != "" {
+		if err := dbSession(r).Handle.SetOCSPMode(r.Context(), id, mode); err != nil {
+			s.afterItem(w, r, id, "error=ca.error.properties&dialog=caprops")
+			return
+		}
+	}
 	s.afterItem(w, r, id, "notice=saved")
+}
+
+// ocspResponder issues a new certificate that signs a CA's OCSP responses,
+// by hand: a CA key with its own password needs that.
+func (s *Server) ocspResponder(w http.ResponseWriter, r *http.Request) {
+	snap, ca, ok := s.caFor(w, r)
+	if !ok {
+		return
+	}
+	ds := dbSession(r)
+	if s.keyLimit.Blocked(ds.ID) {
+		s.afterItem(w, r, ca.ID, "error=item.error.ratelimit")
+		return
+	}
+	days := store.OCSPResponderDays
+	if store.AutoCRLState(snap, ca) == store.AutoCRLOwnPass {
+		days = store.OCSPManualResponderDays
+	}
+	err := ds.Handle.IssueOCSPResponder(r.Context(), ca.ID, days, ds.Keyring(), keyPasswords(r, snap))
+	switch {
+	case errors.Is(err, store.ErrNeedKeyPassword), errors.Is(err, pki.ErrWrongPassword):
+		s.keyLimit.Fail(ds.ID)
+		s.afterItem(w, r, ca.ID, "error=item.error.keypass&dialog=ocsp")
+		return
+	case err != nil:
+		s.log.Warn("issuing an OCSP responder certificate failed", "ca", ca.ID, "err", err)
+		s.afterItem(w, r, ca.ID, "error=item.error.ocsp")
+		return
+	}
+	s.log.Info("OCSP responder certificate issued", "db", ds.DBName, "ca", ca.ID)
+	s.afterItem(w, r, ca.ID, "notice=ocspissued")
+}
+
+// ocspState is a CA's OCSP status for display: ca.ocsp.<state>.
+func (s *Server) ocspState(dbName string, snap *db.Snapshot, ca *db.Cert) string {
+	st := store.OCSPStatusOf(snap, ca, time.Now())
+	if st.Answers() || st == store.OCSPOwnPass {
+		switch {
+		case !s.store.OCSP:
+			return "nolistener"
+		case !s.store.ServesOCSP(dbName):
+			return "nobg"
+		}
+	}
+	return string(st)
 }
 
 // caFor loads a CA certificate for the CA pages.
@@ -316,6 +369,7 @@ func (s *Server) renewPage(w http.ResponseWriter, r *http.Request) {
 		"C": c, "Self": c.IssuerID == c.ID, "Reasons": reasonChoices(), "Now": nowLocal(),
 		"NotBefore": now.Format("2006-01-02T15:04"), "NotAfter": now.AddDate(0, 0, days).Format("2006-01-02T15:04"),
 		"NoExpiry": info.NoExpiry, "Published": s.published() && c.IssuerID != c.ID && c.IssuerID != 0,
+		"OCSP": len(s.store.OCSPURLs()) > 0, "AnswersOCSP": c.IssuerID != 0 && s.answersOCSP(dbSession(r).DBName, snap, c.IssuerID),
 	}})
 }
 
@@ -328,7 +382,7 @@ func (s *Server) renewSubmit(w http.ResponseWriter, r *http.Request) {
 	ds := dbSession(r)
 	g := r.PostFormValue
 	o := store.RenewOptions{NoExpiry: g("noexpiry") != "", KeepSerial: g("keepserial") != "", Replace: g("replace") != "",
-		PubCDP: g("pubcdp") != "", PubAIA: g("pubaia") != ""}
+		PubCDP: g("pubcdp") != "", PubAIA: g("pubaia") != "", PubOCSP: g("pubocsp") != ""}
 	var err error
 	if o.NotBefore, err = parseLocal(g("notbefore")); err == nil {
 		o.NotAfter, err = parseLocal(g("notafter"))

@@ -209,6 +209,10 @@ type Store struct {
 	// crl.base_urls); set before the store is used.
 	BaseURLs []string
 
+	// OCSP says that the publication server, and with it the OCSP
+	// responder, runs; set before the store is used.
+	OCSP bool
+
 	// OnCRLPublished, if set, is called after a published CRL file
 	// changed (package publish); set before the store is used.
 	OnCRLPublished func()
@@ -468,6 +472,10 @@ type Handle struct {
 	crlMu     sync.Mutex       // CRLs signed with the CA's defaults, one at a time
 	crlFailed map[int64]string // the last recorded failure of automatic CRLs by CA (crlMu)
 
+	ocspMu     sync.Mutex       // issuing OCSP responders on its own, one at a time
+	ocspFailed map[int64]string // the last recorded failure of that by CA (ocspMu)
+	ocspIssued sync.Map         // "<certificate>/<CA identity>" → whether that CA signed it
+
 	auditMu   sync.Mutex // opening the audit log's key
 	auditOpen bool       // the audit log seals its entries (auditMu)
 
@@ -525,6 +533,9 @@ func (s *Store) Acquire(ctx context.Context, name string) (*Handle, error) {
 		d.OnAudit = func(e db.AuditEntry) { s.OnAudit(name, e) }
 	}
 	s.open[info.Path] = h
+	if err := index.RemoveFiles(s.Dir, name); err != nil {
+		slog.Warn("removing the index files of an earlier version failed", "db", name, "err", err)
+	}
 	return h, nil
 }
 
@@ -564,12 +575,8 @@ func (h *Handle) Snapshot(ctx context.Context) (*db.Snapshot, error) {
 		return nil, err
 	}
 	h.snap = snap
-	// Every reload means something changed: keep the per-CA index files
-	// current.
-	if err := index.Write(h.store.Dir, h.Name, snap); err != nil {
-		slog.Error("writing index files failed", "db", h.Name, "err", err)
-	}
-	// ... and the published CA certificates and CRLs.
+	// Every reload means something changed: keep the published CA
+	// certificates and CRLs current.
 	crlChanged, err := publish.Write(h.store.Dir, h.Name, snap)
 	if err != nil {
 		slog.Error("publishing CA files failed", "db", h.Name, "err", err)
@@ -588,7 +595,7 @@ var ErrNotCurrent = errors.New("database is not of the current schema")
 // password: certificates, requests and public keys are stored in the clear.
 // An open database is read through its handle; any other is read
 // read-only, without the lock, without migrating it and without writing
-// index or publish files. A database of an older schema is ErrNotCurrent.
+// publish files. A database of an older schema is ErrNotCurrent.
 func (s *Store) ReadSnapshot(ctx context.Context, name string) (*db.Snapshot, error) {
 	info, err := s.Lookup(ctx, name)
 	if err != nil {
@@ -624,15 +631,14 @@ func (s *Store) ReadSnapshot(ctx context.Context, name string) (*db.Snapshot, er
 
 // CADir returns the folder of a CA of this database by its authority ID
 // (db.Authority.UUID): <data-dir>/ca/<database>/<authority ID>/. It
-// holds the CA's index files and is the place for any other file OpenKCA
-// keeps per CA; a renewal with the same key keeps it. The folder is not
-// created.
+// holds what OpenKCA publishes for the CA (package publish); a renewal
+// with the same key keeps it. The folder is not created.
 func (h *Handle) CADir(authorityID string) (string, error) {
 	return cadir.Path(h.store.Dir, h.Name, authorityID)
 }
 
 // changed drops the cached snapshot and reloads it at once, which also
-// rewrites the index files.
+// rewrites the published files.
 func (h *Handle) changed(ctx context.Context) {
 	h.Invalidate()
 	if _, err := h.Snapshot(ctx); err != nil {

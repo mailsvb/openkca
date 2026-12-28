@@ -1,6 +1,7 @@
 package store
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"errors"
@@ -93,7 +94,7 @@ func TestItemUUIDs(t *testing.T) {
 	if want := filepath.Join(s.Dir, "ca", "uuids", sub.UUID); dir != want {
 		t.Fatalf("CA folder %s, want %s", dir, want)
 	}
-	if _, err := os.Stat(filepath.Join(dir, "index.txt")); err != nil {
+	if _, err := os.Stat(filepath.Join(dir, "ca.crt")); err != nil {
 		t.Fatal(err)
 	}
 	if err := h.Rename(ctx, p.sub, "Renamed Sub CA / with ../ odd chars", ""); err != nil {
@@ -103,8 +104,8 @@ func TestItemUUIDs(t *testing.T) {
 	if c := findCert(snap, p.sub); c.UUID != sub.UUID {
 		t.Fatal("rename changed the uuid")
 	}
-	if _, err := os.Stat(filepath.Join(dir, "index.txt")); err != nil {
-		t.Fatal("index moved on rename")
+	if _, err := os.Stat(filepath.Join(dir, "ca.crt")); err != nil {
+		t.Fatal("folder moved on rename")
 	}
 	extra := filepath.Join(dir, "serial")
 	if err := os.WriteFile(extra, []byte("01\n"), 0o600); err != nil {
@@ -123,25 +124,18 @@ func TestItemUUIDs(t *testing.T) {
 	if c := findCert(snap, p.sub); c == nil || c.UUID != sub.UUID {
 		t.Fatal("restore changed the uuid")
 	}
-	if _, err := os.Stat(filepath.Join(dir, "index.txt")); err != nil {
-		t.Fatal("index of the restored CA missing")
+	if _, err := os.Stat(filepath.Join(dir, "ca.crt")); err != nil {
+		t.Fatal("folder of the restored CA missing")
 	}
 
-	// A trashed CA keeps its published files; a folder holding only index
-	// files (nothing published) is removed.
+	// A trashed CA keeps its published files.
 	root := findCert(snap, p.root)
 	rootDir, _ := h.CADir(root.Authority.UUID)
-	if _, err := os.Stat(filepath.Join(rootDir, "ca.crt")); err != nil {
-		t.Fatal("CA certificate not published:", err)
-	}
-	if err := os.Remove(filepath.Join(rootDir, "ca.crt")); err != nil {
-		t.Fatal(err)
-	}
 	if err := h.Delete(ctx, p.root); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(rootDir); !os.IsNotExist(err) {
-		t.Fatal("index-only folder of a trashed CA kept")
+	if _, err := os.Stat(filepath.Join(rootDir, "ca.crt")); err != nil {
+		t.Fatal("CA certificate of a trashed CA:", err)
 	}
 
 	// Folders that are not CA folders are not touched.
@@ -212,13 +206,12 @@ func TestAuthorityRenewal(t *testing.T) {
 		t.Fatalf("old CA kept authority ID %s", old)
 	}
 	oldDir, _ := h.CADir(old)
-	if _, err := os.Stat(filepath.Join(oldDir, "index.txt")); err != nil {
+	if _, err := os.Stat(filepath.Join(oldDir, "ca.crt")); err != nil {
 		t.Fatal("folder of the old CA not written")
 	}
 	snap, _ = h.Snapshot(ctx)
-	b, err := os.ReadFile(filepath.Join(dir, "index.txt"))
-	if err != nil || !strings.Contains(string(b), "\t"+findCert(snap, p.leaf).Serial+"\t") {
-		t.Fatalf("index in the taken-over folder: %q %v", b, err)
+	if b, err := os.ReadFile(filepath.Join(dir, "ca.crt")); err != nil || !bytes.Equal(b, findCert(snap, r1).DER) {
+		t.Fatalf("certificate in the taken-over folder: %v", err)
 	}
 	if _, err := os.Stat(extra); err != nil {
 		t.Fatal("file in the CA folder lost")

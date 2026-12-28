@@ -7,7 +7,7 @@
 // outside of it and never changes.
 //
 // A CA certificate's authority row has an authority ID (authorities.uuid)
-// naming the CA's folder for its OpenSSL index and other files OpenKCA keeps
+// naming the CA's folder for its published files, which OpenKCA keeps
 // on disk. A new CA gets its certificate's UUID; a renewal with the same
 // subject and key that takes over the issued certificates takes over the
 // authority ID as well. At most one live CA holds an authority ID: a CA in
@@ -47,8 +47,10 @@ const ApplicationID = 0x6f6b6331
 // with on its own); schema 5 ACME connectors with their accounts, EAB keys,
 // orders, authorizations and challenges; schema 6 authorizations before an
 // order (newAuthz) and the rounds in which challenges are checked; schema
-// 7 the audit log's outcome, actor, data and hash chain (package audit).
-const Schema = 7
+// 7 the audit log's outcome, actor, data and hash chain (package audit);
+// schema 8 the OCSP responders and what a CA answers about unknown
+// certificates.
+const Schema = 8
 
 var ddl = []string{
 	`CREATE TABLE settings (
@@ -121,7 +123,8 @@ var ddl = []string{
 		crl_number INTEGER NOT NULL DEFAULT 0,
 		crl_days   INTEGER NOT NULL DEFAULT 30,
 		crl_next   TEXT,
-		dn_policy  TEXT NOT NULL DEFAULT ''
+		dn_policy  TEXT NOT NULL DEFAULT '',
+		ocsp       TEXT NOT NULL DEFAULT 'unknown' CHECK (ocsp IN ('unknown', 'revoked', 'unauthorized', 'off'))
 	)`,
 	`CREATE INDEX authorities_uuid ON authorities (uuid)`,
 	`CREATE TABLE crls (
@@ -170,7 +173,7 @@ func Create(ctx context.Context, db *sql.DB, settings map[string]string, methods
 		return err
 	}
 	defer sqlTx.Rollback()
-	for _, stmt := range slices.Concat(ddl, audit.DDL, acmeDDL, acmeAuthzDDL) {
+	for _, stmt := range slices.Concat(ddl, audit.DDL, acmeDDL, acmeAuthzDDL, []string{ocspDDL, ocspIndexDDL}) {
 		if _, err := sqlTx.ExecContext(ctx, stmt); err != nil {
 			return fmt.Errorf("db: create: %w", err)
 		}
@@ -531,7 +534,7 @@ type step func(ctx context.Context, t *Tx) error
 // steps upgrade schema MinMigratable+i to MinMigratable+i+1. Append a
 // step for every schema change (and raise Schema to match); a reset before
 // the first release empties the list again.
-var steps = []step{migrateConnectors, migrateServerPasskey, migrateBackground, migrateACME, migrateProofs, migrateAudit}
+var steps = []step{migrateConnectors, migrateServerPasskey, migrateBackground, migrateACME, migrateProofs, migrateAudit, migrateOCSP}
 
 // MinMigratable is the oldest OpenKCA schema Migrate upgrades.
 const MinMigratable = 1

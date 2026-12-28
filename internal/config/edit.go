@@ -231,11 +231,11 @@ general:
   webauthn:
     rp_id: %q
 
-# Publication of CRLs and CA certificates over plain HTTP; "" turns it off.
+# CRLs, CA certificates and OCSP over plain HTTP; "" turns it off.
 crl:
   listen: %q
   # Where that server is reachable, e.g. http://pki.example.org; without
-  # base URLs no CRL distribution point or CA issuer is offered.
+  # base URLs no CRL distribution point, CA issuer or OCSP is offered.
   base_urls: []
 
 # Databases OpenKCA knows by name; the files in data are listed anyway.

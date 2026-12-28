@@ -14,6 +14,7 @@ import (
 	"log/slog"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/mailsvb/openkca/internal/pki"
@@ -30,6 +31,8 @@ type Database struct {
 	mu sync.Mutex
 	kr *vault.Keyring
 
+	ocsp atomic.Pointer[store.OCSPIndex] // nil until it was made first
+
 	stop context.CancelFunc // ends its work; nil while not running (Holder.mu)
 	done chan struct{}      // closed when its work ended
 }
@@ -41,6 +44,11 @@ func (d *Database) Keyring() *vault.Keyring {
 	defer d.mu.Unlock()
 	return d.kr
 }
+
+// OCSP returns what answers OCSP requests for the database's CAs, nil when
+// that is not known yet or the database is closed. It follows every change
+// to the database within moments.
+func (d *Database) OCSP() *store.OCSPIndex { return d.ocsp.Load() }
 
 // Holder holds the background databases. Databases can be added and
 // removed while it runs (the web UI's Background unlock method).
@@ -176,6 +184,7 @@ func open(ctx context.Context, st *store.Store, name, label string, secret []byt
 
 // close wipes the keyring and releases the database.
 func (d *Database) close() {
+	d.ocsp.Store(nil)
 	d.mu.Lock()
 	if d.kr != nil {
 		d.kr.Wipe()
@@ -208,7 +217,8 @@ func (h *Holder) Databases() []*Database {
 }
 
 // TickInterval is how often the background work runs without a change:
-// it catches CRLs whose half validity passed and entries that aged out.
+// it catches CRLs and OCSP responders whose half validity passed and
+// entries that aged out.
 var TickInterval = time.Minute
 
 // Run does the background CA work of every database, including those
@@ -237,20 +247,47 @@ func (h *Holder) start(d *Database) {
 	go func() {
 		defer h.wg.Done()
 		defer close(d.done)
-		d.run(ctx)
+		// On its own, so that a revocation does not wait for CRLs to be
+		// signed.
+		var ocsp sync.WaitGroup
+		ocsp.Go(func() { d.follow(ctx, d.updateOCSP) })
+		d.follow(ctx, d.sign)
+		ocsp.Wait()
 	}()
 }
 
-func (d *Database) run(ctx context.Context) {
+// sign does the CA work that is due: CRLs, and the certificates that sign
+// OCSP responses.
+func (d *Database) sign(ctx context.Context, kr *vault.Keyring) {
+	if _, err := d.Handle.RenewOCSPResponders(ctx, kr, time.Now()); err != nil && ctx.Err() == nil {
+		slog.Error("background OCSP responder check failed", "db", d.Name, "err", err)
+	}
+	if _, err := d.Handle.SignDueCRLs(ctx, kr, time.Now()); err != nil && ctx.Err() == nil {
+		slog.Error("background CRL check failed", "db", d.Name, "err", err)
+	}
+}
+
+func (d *Database) updateOCSP(ctx context.Context, kr *vault.Keyring) {
+	x, err := d.Handle.OCSPIndex(ctx, kr, d.ocsp.Load(), time.Now())
+	if err != nil {
+		if ctx.Err() == nil {
+			slog.Error("reading the certificates for OCSP failed", "db", d.Name, "err", err)
+		}
+		return
+	}
+	d.ocsp.Store(x)
+}
+
+// follow calls do at once, after every change to the database and every
+// TickInterval until ctx ends.
+func (d *Database) follow(ctx context.Context, do func(ctx context.Context, kr *vault.Keyring)) {
 	changed := d.Handle.Watch()
 	defer d.Handle.Unwatch(changed)
 	t := time.NewTicker(TickInterval)
 	defer t.Stop()
 	for {
 		if kr := d.Keyring(); kr != nil {
-			if _, err := d.Handle.SignDueCRLs(ctx, kr, time.Now()); err != nil && ctx.Err() == nil {
-				slog.Error("background CRL check failed", "db", d.Name, "err", err)
-			}
+			do(ctx, kr)
 		}
 		select {
 		case <-ctx.Done():

@@ -636,6 +636,9 @@ func (h *Handle) ReplaceDataKey(ctx context.Context, password []byte) (_ *vault.
 		if err := resealEAB(ctx, tx, old, nk); err != nil {
 			return err
 		}
+		if err := resealOCSP(ctx, tx, old, nk); err != nil {
+			return err
+		}
 		if err := tx.RewrapUnlockMethod(ctx, keep.UUID, kdf, wrapped); err != nil {
 			return err
 		}

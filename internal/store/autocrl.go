@@ -205,9 +205,9 @@ func (s *Store) PublishedURLs(ca *db.Cert) (crl, cert []string) {
 	return pki.PublishedURLs(s.BaseURLs, ca.Authority.UUID)
 }
 
-// withPublished resolves spec.PubCDP and spec.PubAIA for issuer ca (nil
-// for self-signed certificates and requests, which get neither) into
-// CRLMirrors and CAIssuers. Free-text entries naming the same URLs are
+// withPublished resolves spec.PubCDP, spec.PubAIA and spec.PubOCSP for
+// issuer ca (nil for self-signed certificates and requests, which get none)
+// into CRLMirrors, CAIssuers and OCSPServers. Free-text entries naming the same URLs are
 // dropped, so a certificate copied into the editor does not list them
 // twice.
 func (s *Store) withPublished(spec pki.ExtSpec, ca *db.Cert) pki.ExtSpec {
@@ -219,6 +219,10 @@ func (s *Store) withPublished(spec pki.ExtSpec, ca *db.Cert) pki.ExtSpec {
 	if spec.PubAIA && len(cert) > 0 {
 		spec.CAIssuers = cert
 		spec.AuthInfAcc = dropURIs(spec.AuthInfAcc, cert, "caissuers;")
+	}
+	if urls := s.OCSPURLs(); spec.PubOCSP && len(cert) > 0 && len(urls) > 0 {
+		spec.OCSPServers = urls
+		spec.AuthInfAcc = dropURIs(spec.AuthInfAcc, urls, "ocsp;")
 	}
 	return spec
 }

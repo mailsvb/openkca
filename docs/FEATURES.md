@@ -210,10 +210,17 @@
   (see [CRL publishing](CONFIGURATION.md#crl-publishing)). New certificates point to their
   issuer's published CRL and certificate (CDP and AIA) when the user keeps
   the boxes checked.
-- An OpenSSL `ca` style index per CA in
-  `<data-dir>/ca/<database>/<authority ID>/index.txt` (plus `index.txt.attr`),
-  kept current and usable directly with `openssl ocsp -index`. Every item
-  has a UUID that never changes. A CA's folder is named after its authority
+- OCSP responder (RFC 6960, GET and POST) for all CAs of the databases kept
+  open in the background, at one address. A revocation counts within
+  moments. Responses are signed by a short-lived responder certificate per
+  CA, issued and renewed automatically, so the CA's own key is not used for
+  them; post-quantum CAs get a post-quantum responder key. Nonces, several
+  certificates per request, and per CA what is said of unknown certificates
+  (`unknown`, `revoked` or no answer)
+  ([details](CONFIGURATION.md#ocsp)). The OpenSSL index of a CA can still
+  be exported; index files are no longer kept on disk.
+- Every item has a UUID that never changes. A CA's folder,
+  `<data-dir>/ca/<database>/<authority ID>`, is named after its authority
   ID: its certificate's UUID for a new CA, taken over by a renewal with the
   same subject and key, so the folder survives renaming, renewing and a trip
   through the trash. A renewed CA certificate still live gets a new
@@ -334,8 +341,8 @@
 
 | Database                                | OpenKCA                                       |
 | --------------------------------------- | --------------------------------------------- |
-| OpenKCA `.okca` (schema 7)              | supported                                     |
-| older OpenKCA `.okca` schema (1 to 6)   | upgraded in place when opened, after a backup |
+| OpenKCA `.okca` (schema 8)              | supported                                     |
+| older OpenKCA `.okca` schema (1 to 7)   | upgraded in place when opened, after a backup |
 | XCA schema 5 to 8 (XCA 2.x and later)   | imported into a new `.okca` on first login    |
 | XCA schema below 5, pre-2.0 format      | refused                                       |
 | newer XCA or OpenKCA schema             | refused until supported                       |
@@ -348,7 +355,8 @@ opened. Schema 2 added connectors (EST); schema 3 the `server_passkey`
 unlock method; schema 4 the `background` unlock method; schema 5 ACME
 connectors with their accounts and orders; schema 6 pre-authorizations and
 repeated checks of ACME clients; schema 7 the audit log's result, actor,
-data and chain of hashes (older entries are taken over). An older OpenKCA refuses a database migrated
+data and chain of hashes (older entries are taken over); schema 8 the OCSP
+responders and each CA's OCSP setting. An older OpenKCA refuses a database migrated
 to a newer schema; the backup taken before the migration still opens with it.
 
 An OpenKCA database is an SQLite file with its own schema (`internal/db`)

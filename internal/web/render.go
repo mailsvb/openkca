@@ -372,6 +372,12 @@ func (s *Server) dbAlerts(ctx context.Context, ds *session.Session, noBackup boo
 	if n := legacyKeys(snap, "keys"); n > 0 {
 		out = append(out, dbAlert{ID: "legacy", Level: "warn", Msg: "list.legacy", Arg: n, Link: base + "keys?legacy=1", LinkT: "list.legacy.show"})
 	}
+	if s.store.ServesOCSP(ds.DBName) {
+		for _, ca := range store.OCSPResponderDue(snap, time.Now()) {
+			out = append(out, dbAlert{ID: "ocsp", Level: "warn", Msg: "status.ocsp", Arg: ca.Name,
+				Link: base + "item/" + strconv.FormatInt(ca.ID, 10), LinkT: "status.ocsp.link"})
+		}
+	}
 	notBG := false
 	for _, c := range snap.Connectors {
 		link := base + "connectors/" + strconv.FormatInt(c.ID, 10)

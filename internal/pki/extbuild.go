@@ -40,6 +40,9 @@ type ExtSpec struct {
 	// publishes them (config crl.base_urls); store resolves them into
 	// CRLMirrors and CAIssuers when the issuer is known.
 	PubCDP, PubAIA bool
+	// PubOCSP asks for the address of OpenKCA's OCSP responder in
+	// authorityInfoAccess; store resolves it into OCSPServers.
+	PubOCSP bool `json:",omitempty"`
 
 	// CRLMirrors are URLs of one CRL, put as mirrors into one distribution
 	// point ahead of CRLDist's (OpenKCA's published CRL of the issuer).
@@ -47,6 +50,9 @@ type ExtSpec struct {
 	// CAIssuers are caIssuers URLs put into authorityInfoAccess ahead of
 	// AuthInfAcc's (OpenKCA's published certificate of the issuer).
 	CAIssuers []string
+	// OCSPServers are OCSP URLs put into authorityInfoAccess ahead of the
+	// others.
+	OCSPServers []string `json:",omitempty"`
 }
 
 // PublishedURLs returns where OpenKCA publishes a CA's CRL and certificate
@@ -472,18 +478,20 @@ func BuildExtensions(spec ExtSpec, ctx ExtContext) ([]pkix.Extension, error) {
 			return nil, err
 		}
 	}
-	// authorityInfoAccess: the caIssuers URLs, then "OCSP;URI:…, caIssuers;URI:…"
-	if len(spec.CAIssuers) > 0 || strings.TrimSpace(spec.AuthInfAcc) != "" {
+	// authorityInfoAccess: the OCSP and caIssuers URLs, then "OCSP;URI:…, caIssuers;URI:…"
+	if len(spec.OCSPServers) > 0 || len(spec.CAIssuers) > 0 || strings.TrimSpace(spec.AuthInfAcc) != "" {
 		var ads []byte
-		for _, u := range spec.CAIssuers {
-			ad, err := asn1.Marshal(struct {
-				Method   asn1.ObjectIdentifier
-				Location asn1.RawValue
-			}{oidCAIssuers, uriName(u)})
-			if err != nil {
-				return nil, err
+		for _, l := range []struct {
+			method asn1.ObjectIdentifier
+			urls   []string
+		}{{oidOCSP, spec.OCSPServers}, {oidCAIssuers, spec.CAIssuers}} {
+			for _, u := range l.urls {
+				ad, err := asn1.Marshal(accessDescription{l.method, uriName(u)})
+				if err != nil {
+					return nil, err
+				}
+				ads = append(ads, ad...)
 			}
-			ads = append(ads, ad...)
 		}
 		for _, item := range splitList(spec.AuthInfAcc) {
 			method, loc, ok := strings.Cut(item, ";")

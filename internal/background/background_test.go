@@ -205,3 +205,76 @@ func TestRunSignsCRLs(t *testing.T) {
 	cancel()
 	<-done
 }
+
+// TestRunOCSP: the background loop issues the responder's certificate on
+// its own, and the index follows a revocation made in a web session.
+func TestRunOCSP(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	s := newStore(t, "one")
+	s.OCSP = true
+	h, err := Open(ctx, s, []string{"one"}, map[string][]byte{"one": []byte("password-one")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h.Close()
+	if h.Get("one").OCSP() != nil {
+		t.Fatal("an index before the background work runs")
+	}
+	web, err := s.Acquire(ctx, "one")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer web.Release()
+	kr, err := web.Unlock(ctx, []byte("password-one"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() { h.Run(ctx); close(done) }()
+	issue := func(name string, signer int64, ext pki.ExtSpec) int64 {
+		id, err := web.Issue(ctx, store.IssueParams{Name: name, Subject: []pki.DNAttr{{Name: "CN", Value: name}},
+			NewKey: &pki.KeySpec{Type: "EC", Curve: "P-256"}, SignerID: signer, NotBefore: time.Now().Add(-time.Hour),
+			NotAfter: time.Now().AddDate(1, 0, 0), Hash: "sha256", Ext: ext}, kr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	root := issue("Root", 0, pki.ExtSpec{CA: 1, SubKey: true, KeyUse: 1<<5 | 1<<6})
+	leaf := issue("leaf", root, pki.ExtSpec{CA: 2, AuthKey: true})
+	snap, err := web.Snapshot(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	serial := ""
+	for _, c := range snap.Certs {
+		if c.ID == leaf {
+			serial = c.Serial
+		}
+	}
+	waitFor := func(what string, ok func(issued, revoked bool) bool) {
+		t.Helper()
+		for range 250 {
+			for _, i := range h.Get("one").OCSP().Issuers() {
+				if issued, rev := i.Status(serial); ok(issued, rev != nil) {
+					return
+				}
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		t.Fatal("OCSP never said", what)
+	}
+	waitFor("good", func(issued, revoked bool) bool { return issued && !revoked })
+	if err := web.Revoke(ctx, leaf, store.Revocation{Reason: 1}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor("revoked", func(_, revoked bool) bool { return revoked })
+	d := h.Get("one")
+	cancel()
+	<-done
+	h.Close()
+	if d.OCSP() != nil {
+		t.Error("the index outlives the open database")
+	}
+}
