@@ -34,12 +34,12 @@ func TestInspect(t *testing.T) {
 	ctx := context.Background()
 	for name, want := range map[string]Kind{"sample": KindXCA, "schema8": KindXCA, "md5": KindXCA, "variants": KindXCA,
 		"legacy": KindLegacy, "newer": KindNewer} {
-		info, err := Inspect(ctx, filepath.Join(fixtures, name+".xdb"), true)
+		info, err := Inspect(ctx, filepath.Join(fixtures, name+".xdb"), FullCheck)
 		if err != nil || info.Kind != want {
 			t.Errorf("%s: %+v %v", name, info, err)
 		}
 	}
-	if _, err := Inspect(ctx, filepath.Join(fixtures, "garbage.xdb"), true); err == nil {
+	if _, err := Inspect(ctx, filepath.Join(fixtures, "garbage.xdb"), FullCheck); err == nil {
 		t.Error("garbage accepted")
 	}
 }

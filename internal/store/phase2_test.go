@@ -15,6 +15,7 @@ import (
 	"github.com/mailsvb/openkca/internal/db"
 	"github.com/mailsvb/openkca/internal/pki"
 	"github.com/mailsvb/openkca/internal/vault"
+	"github.com/mailsvb/openkca/internal/xcaimport"
 )
 
 func TestCreate(t *testing.T) {
@@ -132,7 +133,7 @@ func TestBackupRetention(t *testing.T) {
 	if len(all) != DefaultBackupKeep || all[0] != last {
 		t.Fatalf("backups %d, newest %s, want %s", len(all), all[0], last)
 	}
-	if st, xca, _, d := Classify(ctx, last, true); st != Supported || xca {
+	if st, xca, _, d := Classify(ctx, last, xcaimport.FullCheck); st != Supported || xca {
 		t.Fatalf("backup status %s %s", st, d)
 	}
 	if err := h.SetSettings(ctx, map[string]string{"backup_keep": "3"}); err != nil {
@@ -352,7 +353,7 @@ func TestNewerOKCA(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if st, _, v, _ := Classify(ctx, path, true); st != Newer || v.Schema != db.Schema+1 {
+	if st, _, v, _ := Classify(ctx, path, xcaimport.FullCheck); st != Newer || v.Schema != db.Schema+1 {
 		t.Fatalf("newer OpenKCA: %s %+v", st, v)
 	}
 	if _, err := s.Acquire(ctx, "next"); err == nil {

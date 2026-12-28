@@ -254,7 +254,7 @@ func (s *Store) runImport(ctx context.Context, info Info, src *xcaimport.Source,
 // every item is there, every link resolves, the password opens the DEK
 // and the DEK opens every key sealed with it.
 func verifyImport(ctx context.Context, path string, password []byte, kr *vault.Keyring, items int) error {
-	st, _, _, detail := Classify(ctx, path, true)
+	st, _, _, detail := Classify(ctx, path, xcaimport.FullCheck)
 	if st != Supported {
 		return fmt.Errorf("status %s %s", st, detail)
 	}

@@ -110,9 +110,8 @@ func dsn(path string, readOnly bool) string {
 }
 
 // Classify inspects one file by its content: an OpenKCA database, or a file
-// xcaimport reads. deep selects PRAGMA integrity_check (uploads) instead
-// of quick_check (scans).
-func Classify(ctx context.Context, path string, deep bool) (st Status, xca bool, v Version, detail string) {
+// xcaimport reads.
+func Classify(ctx context.Context, path string, check xcaimport.Check) (st Status, xca bool, v Version, detail string) {
 	f, err := os.Open(path)
 	if err != nil {
 		return Invalid, false, v, err.Error()
@@ -121,11 +120,11 @@ func Classify(ctx context.Context, path string, deep bool) (st Status, xca bool,
 	n, _ := io.ReadFull(f, head)
 	f.Close()
 	if bytes.Equal(head[:n], sqliteMagic) {
-		if st, v, detail, ok := classifyOKCA(ctx, path, deep); ok {
+		if st, v, detail, ok := classifyOKCA(ctx, path, check); ok {
 			return st, false, v, detail
 		}
 	}
-	info, err := xcaimport.Inspect(ctx, path, deep)
+	info, err := xcaimport.Inspect(ctx, path, check)
 	if err != nil {
 		return Invalid, true, v, err.Error()
 	}
@@ -145,7 +144,7 @@ func Classify(ctx context.Context, path string, deep bool) (st Status, xca bool,
 
 // classifyOKCA classifies an OpenKCA database; ok is false when the file is
 // not one.
-func classifyOKCA(ctx context.Context, path string, deep bool) (st Status, v Version, detail string, ok bool) {
+func classifyOKCA(ctx context.Context, path string, check xcaimport.Check) (st Status, v Version, detail string, ok bool) {
 	sqldb, err := sql.Open("sqlite", dsn(path, true))
 	if err != nil {
 		return Invalid, v, err.Error(), false
@@ -159,16 +158,8 @@ func classifyOKCA(ctx context.Context, path string, deep bool) (st Status, v Ver
 	if err != nil {
 		return Invalid, v, err.Error(), true
 	}
-	check := "PRAGMA quick_check"
-	if deep {
-		check = "PRAGMA integrity_check"
-	}
-	var res string
-	if err := sqldb.QueryRowContext(ctx, check).Scan(&res); err != nil {
+	if err := check.Run(ctx, sqldb); err != nil {
 		return Invalid, v, err.Error(), true
-	}
-	if res != "ok" {
-		return Invalid, v, "integrity check: " + res, true
 	}
 	if schema > db.Schema {
 		return Newer, v, "", true
@@ -192,8 +183,9 @@ func classifyOKCA(ctx context.Context, path string, deep bool) (st Status, v Ver
 type Store struct {
 	Dir string
 
-	mu   sync.Mutex
-	open map[string]*Handle
+	mu      sync.Mutex
+	open    map[string]*Handle     // by path
+	checked map[string]os.FileInfo // the files as they last passed quick_check, by path
 
 	importMu sync.Mutex
 	imports  map[string]*Conversion // by source path
@@ -352,7 +344,7 @@ func New(dir string) (*Store, error) {
 	if err := os.MkdirAll(abs, 0o700); err != nil {
 		return nil, err
 	}
-	return &Store{Dir: abs, open: map[string]*Handle{}, imports: map[string]*Conversion{}}, nil
+	return &Store{Dir: abs, open: map[string]*Handle{}, checked: map[string]os.FileInfo{}, imports: map[string]*Conversion{}}, nil
 }
 
 var nameRE = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
@@ -427,8 +419,16 @@ func (s *Store) Scan(ctx context.Context) ([]Info, error) {
 	return append(conf, out...), nil
 }
 
-// Lookup classifies a single database by name.
+// Lookup classifies a single database by name. Every page of the web UI
+// does this, so it looks for damage only in a file that is not open here
+// and changed since it last passed: that reads the whole file, and nothing
+// can be written to it meanwhile.
 func (s *Store) Lookup(ctx context.Context, name string) (Info, error) {
+	return s.lookup(ctx, name, false)
+}
+
+// lookup is Lookup; with always set it looks for damage in any case.
+func (s *Store) lookup(ctx context.Context, name string, always bool) (Info, error) {
 	path := s.path(name)
 	if path == "" {
 		return Info{}, os.ErrNotExist
@@ -440,7 +440,16 @@ func (s *Store) Lookup(ctx context.Context, name string) (Info, error) {
 	if !fi.Mode().IsRegular() {
 		return Info{}, os.ErrNotExist
 	}
-	st, xca, v, detail := Classify(ctx, path, false)
+	check := xcaimport.QuickCheck
+	if !always && s.intact(path, fi) {
+		check = xcaimport.NoCheck
+	}
+	st, xca, v, detail := Classify(ctx, path, check)
+	if check != xcaimport.NoCheck && st != Invalid {
+		s.mu.Lock()
+		s.checked[path] = fi // from before the check: a change during it shows
+		s.mu.Unlock()
+	}
 	if xca != IsXCAName(name) && st.Openable() {
 		// an OpenKCA database named .xdb or the reverse: not opened by name
 		st, detail = Invalid, "file extension does not match the content"
@@ -451,6 +460,18 @@ func (s *Store) Lookup(ctx context.Context, name string) (Info, error) {
 		info.Label, info.Configured, info.Background = c.Label, true, c.Background
 	}
 	return info, nil
+}
+
+// intact reports whether the file needs no check for damage: the database is
+// open here, or the file is as it was when it last passed.
+func (s *Store) intact(path string, fi os.FileInfo) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.open[path]; ok {
+		return true
+	}
+	old, ok := s.checked[path]
+	return ok && old.Size() == fi.Size() && old.ModTime().Equal(fi.ModTime()) && os.SameFile(old, fi)
 }
 
 // ErrLocked means another OpenKCA process serves the database.
@@ -485,14 +506,22 @@ type Handle struct {
 }
 
 // Acquire opens the named database or returns the already open handle. Each
-// Acquire must be paired with Release.
+// Acquire must be paired with Release. A database that is not open yet is
+// always checked for damage first.
 func (s *Store) Acquire(ctx context.Context, name string) (*Handle, error) {
-	info, err := s.Lookup(ctx, name)
+	h := s.retain(s.path(name))
+	info, err := s.lookup(ctx, name, h == nil)
+	if err == nil && (info.Status != Supported || info.XCA) {
+		err = fmt.Errorf("database %s is %s", name, info.Status)
+	}
 	if err != nil {
+		if h != nil {
+			h.Release()
+		}
 		return nil, err
 	}
-	if info.Status != Supported || info.XCA {
-		return nil, fmt.Errorf("database %s is %s", name, info.Status)
+	if h != nil {
+		return h, nil
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -529,7 +558,7 @@ func (s *Store) Acquire(ctx context.Context, name string) (*Handle, error) {
 		lk.Unlock()
 		return nil, err
 	}
-	h := &Handle{Name: name, DB: d, store: s, lock: lk, refs: 1}
+	h = &Handle{Name: name, DB: d, store: s, lock: lk, refs: 1}
 	if s.OnAudit != nil {
 		d.OnAudit = func(e db.AuditEntry) { s.OnAudit(name, e) }
 	}
@@ -538,6 +567,18 @@ func (s *Store) Acquire(ctx context.Context, name string) (*Handle, error) {
 		slog.Warn("removing the index files of an earlier version failed", "db", name, "err", err)
 	}
 	return h, nil
+}
+
+// retain returns the handle of a database open here with one more
+// reference, else nil.
+func (s *Store) retain(path string) *Handle {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	h := s.open[path]
+	if h != nil {
+		h.refs++
+	}
+	return h
 }
 
 // Release drops one reference and closes the database with the last one.
@@ -618,13 +659,7 @@ func (s *Store) ReadSnapshot(ctx context.Context, name string) (*db.Snapshot, er
 	if info.Status != Supported || info.XCA {
 		return nil, fmt.Errorf("database %s is %s", name, info.Status)
 	}
-	s.mu.Lock()
-	h, ok := s.open[info.Path]
-	if ok {
-		h.refs++
-	}
-	s.mu.Unlock()
-	if ok {
+	if h := s.retain(info.Path); h != nil {
 		defer h.Release()
 		return h.Snapshot(ctx)
 	}

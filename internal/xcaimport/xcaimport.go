@@ -96,9 +96,33 @@ func dsn(path string) string {
 	return "file:" + (&url.URL{Path: path}).EscapedPath() + "?" + q.Encode()
 }
 
-// Inspect classifies an .xdb file. deep runs PRAGMA integrity_check instead
-// of quick_check.
-func Inspect(ctx context.Context, path string, deep bool) (Info, error) {
+// Check is the pragma that looks for damage in a database file. Both read
+// the whole file.
+type Check string
+
+const (
+	NoCheck    Check = "" // the file passed one before
+	QuickCheck Check = "PRAGMA quick_check"
+	FullCheck  Check = "PRAGMA integrity_check"
+)
+
+// Run returns an error for a damaged database.
+func (c Check) Run(ctx context.Context, sqldb *sql.DB) error {
+	if c == NoCheck {
+		return nil
+	}
+	var res string
+	if err := sqldb.QueryRowContext(ctx, string(c)).Scan(&res); err != nil {
+		return err
+	}
+	if res != "ok" {
+		return errors.New("integrity check: " + res)
+	}
+	return nil
+}
+
+// Inspect classifies an .xdb file.
+func Inspect(ctx context.Context, path string, check Check) (Info, error) {
 	var info Info
 	f, err := os.Open(path)
 	if err != nil {
@@ -119,16 +143,8 @@ func Inspect(ctx context.Context, path string, deep bool) (Info, error) {
 		return info, err
 	}
 	defer xdb.Close()
-	check := "PRAGMA quick_check"
-	if deep {
-		check = "PRAGMA integrity_check"
-	}
-	var res string
-	if err := xdb.QueryRowContext(ctx, check).Scan(&res); err != nil {
+	if err := check.Run(ctx, xdb); err != nil {
 		return info, err
-	}
-	if res != "ok" {
-		return info, errors.New("integrity check: " + res)
 	}
 	s, err := setting(ctx, xdb, "schema")
 	if err != nil || s == "" {
@@ -170,7 +186,7 @@ type Source struct {
 
 // Open opens an importable .xdb file read-only.
 func Open(ctx context.Context, path string) (*Source, error) {
-	info, err := Inspect(ctx, path, false)
+	info, err := Inspect(ctx, path, QuickCheck)
 	if err != nil {
 		return nil, err
 	}

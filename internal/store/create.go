@@ -201,7 +201,7 @@ func (s *Store) Upload(ctx context.Context, filename string, r io.Reader, maxSiz
 	if n > maxSize {
 		return "", ErrTooLarge
 	}
-	st, xca, _, detail := Classify(ctx, tmp, true)
+	st, xca, _, detail := Classify(ctx, tmp, xcaimport.FullCheck)
 	if !st.Openable() {
 		return "", &RejectedError{Status: st, Detail: detail}
 	}
