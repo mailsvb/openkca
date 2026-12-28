@@ -282,7 +282,7 @@ var (
 	// for Windows before 10 1709 and old Java.
 	DES3 = Profile{certs: oidPBEWithSHAAnd3KeyTripleDESCBC, key: oidPBEWithSHAAnd3KeyTripleDESCBC, mac: oidSHA1, iterations: 2048, macIter: 1, saltLen: 8, macSaltLen: 8}
 	// RC2 is PBE-SHA1-RC2-40 for the certificates, 3DES for the key, as
-	// OpenSSL before 3.0 and XCA write it.
+	// OpenSSL before 3.0 writes it.
 	RC2 = Profile{certs: oidPBEWithSHAAnd40BitRC2CBC, key: oidPBEWithSHAAnd3KeyTripleDESCBC, mac: oidSHA1, iterations: 2048, macIter: 1, saltLen: 8, macSaltLen: 8}
 )
 

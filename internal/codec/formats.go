@@ -1,13 +1,13 @@
-// Package codec converts between the objects of an XCA database and the
-// file formats XCA exports and imports: PEM, DER, PKCS#7, PKCS#8, PKCS#12,
-// OpenSSH, PuTTY, PVK, JWK, vCalendar, OpenVPN and XCA templates, plus
-// OpenPGP keys.
+// Package codec converts between the objects of a database and the file
+// formats OpenKCA exports and imports: PEM, DER, PKCS#7, PKCS#8, PKCS#12,
+// OpenSSH, PuTTY, PVK, JWK, vCalendar, OpenVPN, template files and OpenPGP
+// keys.
 // It works on DER and Go keys only; it does not touch databases.
 package codec
 
 import "github.com/mailsvb/openkca/internal/db"
 
-// Flags describe an export format, as pki_export's F_* flags do in XCA.
+// Flags describe an export format.
 type Flags uint32
 
 const (
@@ -40,9 +40,9 @@ const (
 	FRevocation       // OpenPGP revocation certificate
 )
 
-// Format is one export format. IDs below 100 are XCA's, so its names and
-// the "CertFormat"/"KeyFormat" settings map onto them; formats XCA lacks
-// start at 100 (SSH) and 110 (OpenPGP).
+// Format is one export format. The "CertFormat"/"KeyFormat" settings hold
+// its ID, which therefore never changes; those of SSH start at 100, those
+// of OpenPGP at 110.
 type Format struct {
 	ID    int
 	Type  int    // db.Type*
@@ -57,9 +57,7 @@ func (f Format) Text() bool {
 	return f.Flags&(FDER|FPKCS7|FPKCS12|FPVK|FBinary) == 0
 }
 
-// Formats follows XCA's pki_export::init_elements without the OpenVPN
-// tls-auth key, the OpenSSL config and the collections of all unusable
-// certificates, with OpenKCA's SSH and OpenPGP formats next to XCA's.
+// Formats lists all export formats.
 var Formats = []Format{
 	{1, db.TypeCert, "crt", "fmt.pem", "fmt.help.cert_pem", FPEM | FUsual | FSingle | FClipboard},
 	{3, db.TypeCert, "pem", "fmt.pem", "fmt.help.cert_pem_selected", FPEM | FMulti},
@@ -122,7 +120,7 @@ var chainVariants = map[int]int{1: 2, 8: 12, 15: 14, 42: 43}
 // id plus the certificate chain, 0 when there is none.
 func ChainVariant(id int) int { return chainVariants[id] }
 
-// FormatByID returns the format with an XCA export ID.
+// FormatByID returns the format with an ID.
 func FormatByID(id int) (Format, bool) {
 	for _, f := range Formats {
 		if f.ID == id {
@@ -133,7 +131,7 @@ func FormatByID(id int) (Format, bool) {
 }
 
 // Select lists the formats for an item type whose flags do not intersect
-// disabled, in XCA's order with the usual ones first.
+// disabled, in the order of Formats with the usual ones first.
 func Select(typ int, disabled Flags) []Format {
 	var usual, rest []Format
 	for _, f := range Formats {

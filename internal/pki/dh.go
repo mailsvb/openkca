@@ -12,7 +12,7 @@ import (
 	"sync/atomic"
 )
 
-// DH parameter sizes XCA accepts.
+// DHMinBits and DHMaxBits limit the size of DH parameters.
 const (
 	DHMinBits = 1024
 	DHMaxBits = 4096

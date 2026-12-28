@@ -11,10 +11,10 @@ import (
 	"strings"
 )
 
-// Advanced extensions use OpenSSL's config syntax (XCA's adv_ext): lines
+// Advanced extensions use OpenSSL's config syntax (setting adv_ext): lines
 // "name = value" before any [section] form the extension list; sections
-// are referenced as "@name". Supported are the extensions XCA itself
-// writes into adv_ext plus generic DER and simple ASN1 values. Unknown
+// are referenced as "@name". Supported are the extensions templates
+// write into adv_ext plus generic DER and simple ASN1 values. Unknown
 // lines are errors, never silently dropped.
 
 // ConfError reports a problem on one line of the advanced extensions.
@@ -530,7 +530,7 @@ func asn1Value(spec string, line int) ([]byte, error) {
 }
 
 // GenConf writes extensions the editor has no fields for in adv_ext form,
-// as XCA's genGenericConf does for unknown extensions: "oid=[critical,]DER:…".
+// each as "oid=[critical,]DER:…".
 func GenConf(exts []pkix.Extension) string {
 	var b strings.Builder
 	for _, e := range exts {

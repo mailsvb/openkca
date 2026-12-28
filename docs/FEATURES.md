@@ -57,14 +57,14 @@
   way to lock out a lost key or a leaked password for good.
 - Shows keys, certificate signing requests, certificates (as a tree under
   their issuers), templates and revocation lists, with search, a column
-  chooser and expiry colours, plus XCA's shared options.
+  chooser and expiry colours, and options per database.
 - An XCA database is imported at its first
   login into a new OpenKCA database of the same name, with a progress page
   while the keys are re-encrypted. Item IDs, names, comments, dates and all
-  links carry over; items XCA had marked deleted go to the trash. Once the
+  links carry over; items marked deleted go to the trash. Once the
   new database has been verified (every item and link is there, the
   password opens it, every key opens), the `.xdb` file and its backups are
-  deleted, so no copy with XCA's encryption remains.
+  deleted, so no copy with the old encryption remains.
 - Deleting an item moves it to the trash: it disappears from the lists,
   links to it read as unknown and come back when it is restored. Items are
   deleted for good, private keys included, only from the trash. The lists
@@ -99,8 +99,8 @@
   method's ID, type and parameters. Unwrapping the data key is the check:
   no password hash is stored. A key with its own password is sealed with a
   key derived from that password instead.
-- XCA's key encryption (PBKDF2 with 2048 iterations, the legacy 3DES form,
-  the "Bogus" password) and its password hash are left behind: keys under
+- The key encryption of an imported database (PBKDF2 with 2048 iterations,
+  the legacy 3DES form) and its password hash are left behind: keys under
   the database password during the import, keys with their own password
   the next time that password opens them; the key list points out the keys
   still waiting.
@@ -133,8 +133,8 @@
   hidden). Composite keys are marked as drafts.
 - The signature hash follows the signing key by default (SHA-256 for
   P-256 and RSA up to 4096 bit, SHA-384 for P-384, SHA-512 for P-521);
-  serial numbers are 128 bit random. Databases imported with XCA's
-  defaults (SHA-256, 64 bit) switch to these.
+  serial numbers are 128 bit random. Imported databases with the
+  earlier defaults (SHA-256, 64 bit) switch to these.
 - Generate RSA (also as RSA-PSS keys that sign with PSS only), ECDSA
   (P-256/384/521, brainpoolP256r1/384r1/512r1, secp256k1), Ed25519, Ed448,
   X25519 and X448 keys, and the post-quantum ML-DSA (FIPS 204), SLH-DSA
@@ -149,7 +149,7 @@
   certificates from a CA. Certificates, requests and CRLs of all these
   algorithms are read and their signatures verified, also those Go's
   crypto/x509 refuses.
-- Create requests and certificates in an editor modelled on XCA's, which
+- Create requests and certificates in an editor, which
   starts from a purpose or template, folds key, validity and extensions
   into one-line summaries and lists where the form differs from its
   purpose:
@@ -158,7 +158,7 @@
   alternative names (including `DNS:copycn` and `email:copy`), CRL
   distribution points, AIA, name constraints, OCSP must-staple and Netscape
   extensions, with a preview.
-- Further extensions in OpenSSL configuration syntax (XCA's "advanced" tab):
+- Further extensions in OpenSSL configuration syntax:
   certificate policies with qualifiers, policy constraints and mappings,
   inhibitAnyPolicy, noCheck, dirName and otherName/UPN names, sections and
   any extension as `DER:` or `ASN1:` value.
@@ -202,7 +202,7 @@
 
 - Revoke and unrevoke certificates, manage a CA's revocations (of
   certificates in the database, live or in the trash), set the CRL interval
-  and default template, generate CRLs with XCA's options or with one click,
+  and default template, generate CRLs with all options or with one click,
   and renew certificates (new or same serial, optionally revoking or
   deleting the old one).
 - CRLs and CA certificates are published over plain HTTP and, in
@@ -263,15 +263,13 @@
 
 **Templates**
 
-- Create, edit and duplicate templates in XCA's format, apply them (all,
+- Create, edit and duplicate templates, apply them (all,
   subject only or extensions only), turn certificates and requests into
   templates; a CA's default template applies when issuing with it.
 
 **Import and export**
 
-- Export in the formats XCA offers, except the OpenVPN tls-auth key, the
-  OpenSSL config and the collections of all unusable certificates:
-  certificates as PEM, PEM with key (plain or PKCS#8), DER, PKCS#7, PKCS#12
+- Export in many formats: certificates as PEM, PEM with key (plain or PKCS#8), DER, PKCS#7, PKCS#12
   (every certificate under its name, using the `pkcs12_enc_algo` option:
   AES-256-CBC by default, PBE-SHA1-3DES and RC2-40 for old Windows and
   Java; AES-256-CBC files use `pkcs12_iterations`, 200 000 by default,
@@ -285,7 +283,7 @@
   keys without a traditional form are written as PKCS#8, as OpenSSL 3
   does. PKCS#12 takes every key type; OpenSSL reads the post-quantum ones
   from version 3.5 on, and nothing outside OpenKCA reads composite keys yet.
-- Beyond XCA, keys also export as OpenSSH private keys with their comment
+- Keys also export as OpenSSH private keys with their comment
   (plain or passphrase protected, as ssh-keygen writes them), as PuTTY
   private keys (`.ppk` version 3 or 2, plain or encrypted) and as RFC 4716
   public keys. The first line of a key's comment is its SSH comment.
@@ -315,11 +313,11 @@
   becomes the item's comment and suggested name, an OpenPGP key's first
   user ID its name; only signatures that verify are kept. Everything
   found is listed for review, with names that can be changed, before
-  anything is stored. As in XCA, existing items are skipped, a private key
+  anything is stored. Existing items are skipped, a private key
   completes a stored public key and an imported CRL adds its revocations to
   the CA. An OpenPGP certificate is stored with its primary key, also when
   the keys are already in the database.
-- Download a whole database as a ZIP of PEM files (XCA's "Dump database"),
+- Download a whole database as a ZIP of PEM files ("Dump database"),
   with the OpenPGP public keys next to their keys and the private keys
   encrypted with a password chosen for the dump.
 
@@ -348,10 +346,9 @@
 | newer XCA or OpenKCA schema             | refused until supported                       |
 
 OpenKCA was called go-ca until version 0.11.0. Its `.gca` files from
-those development versions are not supported; import the databases again
-from XCA. From schema 1 on, every schema change comes with a migration step
-(`internal/db`, `steps`) that upgrades older databases when they are
-opened. Schema 2 added connectors (EST); schema 3 the `server_passkey`
+those development versions are not supported. From schema 1 on, every
+schema change comes with a migration step (`internal/db`, `steps`) that
+upgrades older databases when they are opened. Schema 2 added connectors (EST); schema 3 the `server_passkey`
 unlock method; schema 4 the `background` unlock method; schema 5 ACME
 connectors with their accounts and orders; schema 6 pre-authorizations and
 repeated checks of ACME clients; schema 7 the audit log's result, actor,
@@ -368,6 +365,5 @@ key per unlock method (and, for security keys, passkeys and server
 passkeys, the WebAuthn credential and PRF salt); the `argon2id` setting is the cost for new
 passwords. Private keys and wraps are sealed by `internal/vault`. The
 schema was reset to 1 for 0.12.0: databases from earlier development
-versions are listed as invalid. Reading XCA's schema is `internal/xcaimport`'s job only,
-and it opens `.xdb` files read-only. Templates and the database dump can
-still be exported in XCA's formats.
+versions are listed as invalid. Only `internal/xcaimport` reads `.xdb`
+files, and it opens them read-only.

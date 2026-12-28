@@ -367,7 +367,7 @@ var sortedOIDs = sync.OnceValue(func() []pki.OIDInfo {
 	return list
 })
 
-// oidPage is XCA's OID resolver: every known OID, narrowed by the search q
+// oidPage is the OID resolver: every known OID, narrowed by the search q
 // and the kind.
 func (s *Server) oidPage(w http.ResponseWriter, r *http.Request) {
 	q, kind := r.URL.Query().Get("q"), r.URL.Query().Get("kind")

@@ -124,7 +124,7 @@ func TestIssueChain(t *testing.T) {
 	if _, err := leaf.Verify(x509.VerifyOptions{Roots: pool, Intermediates: ip, DNSName: "alt.example.org"}); err != nil {
 		t.Fatalf("Go verify: %v", err)
 	}
-	// Extension order as XCA writes it.
+	// The order of the extensions.
 	var order []string
 	for _, e := range leaf.Extensions {
 		order = append(order, extNames[e.Id.String()])

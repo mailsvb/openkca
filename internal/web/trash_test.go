@@ -128,7 +128,7 @@ func TestTrashAuditPages(t *testing.T) {
 	}
 }
 
-// Keys with their own password still in XCA's form are pointed out.
+// Keys with their own password still in the imported form are pointed out.
 func TestLegacyKeyBanner(t *testing.T) {
 	ts, _ := newTestServer(t)
 	c := client(t, ts)
@@ -137,7 +137,7 @@ func TestLegacyKeyBanner(t *testing.T) {
 	finishConversion(t, ts, c, "variants.xdb")
 	r, _ := c.Get(ts.URL + "/db/variants/keys")
 	b := body(t, r)
-	if !strings.Contains(b, "1 key with its own password is still encrypted as XCA stored it") {
+	if !strings.Contains(b, "1 key with its own password still has the encryption it was imported with") {
 		t.Fatal("no banner")
 	}
 	r, _ = c.Get(ts.URL + "/db/variants/keys?legacy=1")
@@ -155,7 +155,7 @@ func TestLegacyKeyBanner(t *testing.T) {
 		t.Fatalf("check: %s", b)
 	}
 	r, _ = c.Get(ts.URL + "/db/variants/keys")
-	if b := body(t, r); strings.Contains(b, "still encrypted as XCA stored") {
+	if b := body(t, r); strings.Contains(b, "the encryption it was imported with") {
 		t.Fatal("banner after the upgrade")
 	}
 	r, _ = c.Get(ts.URL + "/db/variants/item/10")

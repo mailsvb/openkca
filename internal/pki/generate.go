@@ -25,8 +25,8 @@ type KeySpec struct {
 	Param string // ML-DSA, SLH-DSA, ML-KEM: the parameter set; composites: the algorithm name
 }
 
-// RSASizes are the sizes offered for new RSA keys (XCA offers the same,
-// plus 1024 which is too weak today; 3072 and 6144 are added).
+// RSASizes are the sizes offered for new RSA keys; 1024 is too weak
+// today.
 var RSASizes = []int{2048, 3072, 4096, 6144, 8192}
 
 // Curves are the EC curves offered for new keys.
@@ -138,7 +138,7 @@ func GenerateKey(spec KeySpec) (crypto.Signer, error) {
 }
 
 // StoredKeyType returns public_keys.type (the OpenSSL short name of the
-// key type cut to 4 characters, as XCA stores it) and public_keys.len for
+// key type cut to 4 characters) and public_keys.len for
 // a public key. Composite keys, which OpenSSL does not name, are "CMLD"
 // and "CMLK".
 func StoredKeyType(spki []byte) (string, int) {

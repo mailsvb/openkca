@@ -1,8 +1,8 @@
-// Package xdbpass verifies the database password hash that XCA stores in
-// settings.pwhash. OpenKCA checks it once, before converting an XCA database,
+// Package xdbpass verifies the database password hash of .xdb files
+// (settings.pwhash). OpenKCA checks it once, before converting such a database,
 // whose conversion drops the hash.
 //
-// Three forms exist (lib/pki_evp.cpp, lib/database_model.cpp):
+// Three forms exist:
 //
 //	T form: "T" + 16 lowercase hex digits (17 character salt), followed by the
 //	        upper case hex SHA-512 digest applied 8000 times. The first round
@@ -70,7 +70,7 @@ func md5Form(password []byte) string {
 
 // Verify checks password against stored. It returns ok when the password
 // matches and upgrade when the stored value uses an old form that should be
-// replaced by NewHash after a successful login, as XCA does.
+// replaced by NewHash after a successful login.
 func Verify(stored string, password []byte) (ok, upgrade bool) {
 	var computed string
 	switch FormOf(stored) {

@@ -403,7 +403,7 @@ func splitSANs(s string) []string {
 	return out
 }
 
-// isCopyToken reports XCA's "DNS:copycn" and "email:copy", which copy from
+// isCopyToken reports "DNS:copycn" and "email:copy", which copy from
 // the subject without the connector's rules.
 func isCopyToken(n string) bool {
 	typ, v, _ := strings.Cut(n, ":")

@@ -20,8 +20,8 @@ type OIDInfo struct {
 	Kind  string // attribute, extension, eku, signature, curve, policy, other
 }
 
-// The registry combines OpenSSL's names for what OpenKCA displays with XCA's
-// own additions from misc/oids.txt, the algorithms OpenKCA reads or rejects,
+// The registry combines OpenSSL's names for what OpenKCA displays with
+// Microsoft's and other vendors', the algorithms OpenKCA reads or rejects,
 // and the PKIX, CA/Browser Forum and ETSI OIDs certificates commonly carry.
 var oidRegistry = func() []OIDInfo {
 	var list []OIDInfo
@@ -69,7 +69,7 @@ var oidRegistry = func() []OIDInfo {
 		{"1.2.840.10045.4.3.2", "ecdsa-with-SHA256", "ecdsa-with-SHA256", "signature"},
 		{"1.2.840.10045.4.3.3", "ecdsa-with-SHA384", "ecdsa-with-SHA384", "signature"},
 		{"1.2.840.10045.4.3.4", "ecdsa-with-SHA512", "ecdsa-with-SHA512", "signature"},
-		// XCA misc/oids.txt
+		// Microsoft and other vendors
 		{"1.3.6.1.4.1.311.20.2", "dom", "Microsoft Certificate Template Name", "extension"},
 		{"1.3.6.1.4.1.311.21.1", "MsCaV", "Microsoft CA Version", "extension"},
 		{"1.3.6.1.4.1.311.10.3.4.1", "msEFSFR", "Microsoft EFS File Recovery", "eku"},
@@ -84,7 +84,7 @@ var oidRegistry = func() []OIDInfo {
 		{"1.3.6.1.4.1.311.10.3.12", "msofficeSigning", "Microsoft Office Signing", "eku"},
 		{"1.3.6.1.4.1.311.67.1.1", "driveEncryption", "Microsoft BitLocker Drive Encryption", "eku"},
 		{"1.3.6.1.4.1.311.67.1.2", "dataRecoveryAgent", "Microsoft BitLocker Data Recovery Agent", "eku"},
-		// further EKUs XCA lists (misc/eku.txt)
+		// further EKUs
 		{"1.3.6.1.4.1.311.2.1.21", "msCodeInd", "Microsoft Individual Code Signing", "eku"},
 		{"1.3.6.1.4.1.311.2.1.22", "msCodeCom", "Microsoft Commercial Code Signing", "eku"},
 		{"1.3.6.1.4.1.311.10.3.1", "msCTLSign", "Microsoft Trust List Signing", "eku"},

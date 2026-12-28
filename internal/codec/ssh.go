@@ -30,7 +30,7 @@ func SSHCompatible(pub crypto.PublicKey) bool {
 }
 
 // SSHPublic writes an authorized_keys line: type, base64 key and the first
-// line of the comment (pki_key::SSH2publicQByteArray).
+// line of the comment.
 func SSHPublic(pub crypto.PublicKey, comment string) ([]byte, error) {
 	algo, blob, err := sshPublicBlob(pub)
 	if err != nil {
@@ -44,7 +44,7 @@ func SSHPublic(pub crypto.PublicKey, comment string) ([]byte, error) {
 }
 
 // SSHPrivate writes a private key for OpenSSH: openssh-key-v1 for Ed25519,
-// traditional PEM for the others, as XCA does.
+// traditional PEM for the others.
 func SSHPrivate(key crypto.Signer) ([]byte, error) {
 	if k, ok := key.(ed25519.PrivateKey); ok {
 		b, err := ssh.MarshalPrivateKey(k, "")

@@ -94,7 +94,7 @@ func treeGuides(rows []Row) {
 	}
 }
 
-// certStatus classifies a certificate like XCA's list colours.
+// certStatus classifies a certificate for the list's colours.
 type certStatus struct {
 	Status   string // message key
 	Revoked  *db.Revocation
@@ -951,8 +951,8 @@ func tabOf(snap *db.Snapshot, id int64) string {
 	return "certs"
 }
 
-// legacyKeys counts the keys with their own password still in an XCA
-// form, shown on the key list.
+// legacyKeys counts the keys with their own password still in the
+// imported form, shown on the key list.
 func legacyKeys(snap *db.Snapshot, tab string) int {
 	if tab != "keys" {
 		return 0

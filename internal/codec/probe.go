@@ -39,11 +39,11 @@ type Object struct {
 	Source         Source // how it was stored; importers ignore it
 }
 
-// ProbeOptions supply the names XCA gives objects without one.
+// ProbeOptions supply names for objects without one.
 type ProbeOptions struct {
 	Password []byte
 	// KeyName names a key from a file without a usable file name, like
-	// pki_key::autoIntName ("2048 bit RSA").
+	// "2048 bit RSA".
 	KeyName func(bits int, keyType string, public bool) string
 	// Pasted names an item without subject and file name.
 	Pasted string
@@ -59,10 +59,10 @@ type ProbeResult struct {
 	Params        []Params    // DH and EC parameters (not importable)
 }
 
-// Probe reads all objects of a file in any format XCA imports (PEM with
+// Probe reads all objects of a file in any supported format (PEM with
 // any number of blocks, DER certificates, requests, CRLs and keys, PKCS#7,
 // PKCS#8, PKCS#12, OpenSSH public and private keys, RFC 4716 public keys,
-// PuTTY private keys, PVK and XCA templates) and OpenPGP keys, armored or
+// PuTTY private keys, PVK and template files) and OpenPGP keys, armored or
 // binary.
 func Probe(filename string, data []byte, o ProbeOptions) ProbeResult {
 	p := &prober{file: path.Base(strings.ReplaceAll(filename, `\`, "/")), opts: o}
@@ -309,7 +309,7 @@ func isPFX(der []byte) bool {
 	return err == nil && x.Version == 3
 }
 
-// mostPopular is x509name::getMostPopular: the first CN, emailAddress, OU
+// mostPopular returns the first CN, emailAddress, OU
 // or O, else the first entry.
 func mostPopular(name []byte) string {
 	entries, err := pki.ParseName(name)
@@ -326,7 +326,7 @@ func mostPopular(name []byte) string {
 	return entries[0].Value
 }
 
-// x509Name is pki_x509name::autoIntName.
+// x509Name names an item after its subject.
 func (p *prober) x509Name(name []byte) string {
 	if n := mostPopular(name); n != "" {
 		return n
@@ -404,7 +404,7 @@ func (p *prober) pkcs12Bags(c *pkcs12.Contents) {
 	}
 	// Each key with its certificate, found by localKeyId or public key, is
 	// named after the key's friendlyName, else the certificate's, else its
-	// subject, as XCA names them; the other certificates after their own
+	// subject; the other certificates after their own
 	// friendlyName or as CA certificates of the first key.
 	used := make([]bool, len(c.Certs))
 	primary := ""

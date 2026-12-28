@@ -1,5 +1,5 @@
-// Package pki handles keys, certificates, requests and CRLs as XCA stores
-// them: decrypting private keys and describing objects for display.
+// Package pki handles keys, certificates, requests and CRLs as they are
+// stored: decrypting private keys and describing objects for display.
 package pki
 
 import (
@@ -33,7 +33,7 @@ type dsaLegacy struct {
 }
 
 // DecryptPrivateKey decrypts a private_keys.private blob with password,
-// handling both the current PKCS#8 form and XCA's legacy 3DES form. keyType
+// handling both the current PKCS#8 form and the legacy 3DES form of old .xdb files. keyType
 // is public_keys.type (RSA, DSA, EC, ED25, X255), needed for the legacy form.
 // legacy reports which form the blob had.
 func DecryptPrivateKey(blob []byte, keyType string, password []byte) (key crypto.Signer, legacy bool, err error) {

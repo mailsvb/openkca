@@ -8,9 +8,8 @@ import (
 )
 
 // PKCS12Algorithms are the values of the pkcs12_enc_algo setting
-// (OpenSSL short names, as XCA stores them). The first is OpenKCA's default,
-// as in OpenSSL 3; XCA defaults to PBE-SHA1-3DES, which is kept, like
-// RC2-40, only for software that cannot read anything else (Windows before
+// (OpenSSL short names). The first is the default, as in OpenSSL 3;
+// PBE-SHA1-3DES and RC2-40 are kept only for software that cannot read anything else (Windows before
 // Server 2019 / Windows 10 1709, old Java and macOS versions).
 var PKCS12Algorithms = []string{"AES-256-CBC", "PBE-SHA1-3DES", "PBE-SHA1-RC2-40"}
 
@@ -20,7 +19,7 @@ var PKCS12Algorithms = []string{"AES-256-CBC", "PBE-SHA1-3DES", "PBE-SHA1-RC2-40
 // the key gets that certificate's friendlyName. algo is a PKCS12Algorithms
 // value: AES-256-CBC with PBKDF2 and a SHA-256 MAC; 3DES for keys and
 // certificates with a SHA-1 MAC; RC2-40 for the certificates with a 3DES
-// key, as XCA combines it. An unknown value gets the default.
+// key. An unknown value gets the default.
 //
 // iterations, for AES-256-CBC only, is the count of the MAC and of both
 // encryptions; 0 means PKCS12Iterations. The legacy algorithms keep 2048

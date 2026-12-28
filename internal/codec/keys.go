@@ -129,9 +129,8 @@ func b64u(b []byte) string { return base64.RawURLEncoding.EncodeToString(b) }
 
 func padded(n *big.Int, size int) string { return b64u(n.FillBytes(make([]byte, size))) }
 
-// JWK fills a JSON Web Key (pki_key::fillJWK, pki_evp::fillJWK). priv adds
-// the private members. Ed25519 keys are written as OKP keys (RFC 8037),
-// which XCA does not offer.
+// JWK fills a JSON Web Key. priv adds the private members. Ed25519 keys are
+// written as OKP keys (RFC 8037).
 func JWK(kid string, pub crypto.PublicKey, priv crypto.Signer) (map[string]any, error) {
 	j := map[string]any{"kid": kid}
 	switch k := pub.(type) {

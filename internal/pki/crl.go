@@ -11,8 +11,8 @@ import (
 	"time"
 )
 
-// CRL reason codes as stored in revocations.reasonBit (XCA's crl_reasons
-// "bitnum", which is the RFC 5280 CRLReason value).
+// CRL reason codes as stored in revocations.reasonBit (the RFC 5280
+// CRLReason value).
 const (
 	ReasonUnspecified = 0
 	ReasonSuperseded  = 4
@@ -30,7 +30,7 @@ type Revoked struct {
 	WithReason bool
 }
 
-// CRLParams are the options of XCA's "Create CRL" dialog.
+// CRLParams are the options of a new CRL.
 type CRLParams struct {
 	Issuer     *x509.Certificate
 	Key        crypto.Signer
@@ -55,8 +55,7 @@ type revokedEntry struct {
 	Extensions []pkix.Extension `asn1:"optional"`
 }
 
-// CreateCRL builds and signs a version 2 CRL the way XCA's db_crl::newCrl
-// does: entries sorted by serial, each with its invalidity date (if set)
+// CreateCRL builds and signs a version 2 CRL: entries sorted by serial, each with its invalidity date (if set)
 // and reason (if wanted and not unspecified); extensions in the order AKI,
 // IAN, CRL number.
 func CreateCRL(p CRLParams) ([]byte, error) {

@@ -1,6 +1,6 @@
 // Package db reads and writes OpenKCA's database files (.okca): SQLite
 // with OpenKCA's own schema. It is the only package that issues SQL against
-// an OpenKCA database; reading XCA's files is package xcaimport's job.
+// an OpenKCA database; reading .xdb files is package xcaimport's job.
 //
 // Every item has a UUID (items.uuid) next to its integer row ID. The row
 // ID links rows inside one database; the UUID is the item's identity

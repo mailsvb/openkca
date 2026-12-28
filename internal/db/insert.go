@@ -600,8 +600,8 @@ func (t *Tx) Purge(ctx context.Context, id int64) error {
 	return err
 }
 
-// TemplateVersion is the version of XCA's template format the templates'
-// settings follow (TMPL_VERSION).
+// TemplateVersion is the version of the template format the templates'
+// settings follow.
 const TemplateVersion = tmpl.Version
 
 // InsertTemplate stores a template.

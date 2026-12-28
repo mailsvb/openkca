@@ -182,7 +182,7 @@ func TestKeySpecs(t *testing.T) {
 				t.Error("no type text")
 			}
 
-			// the encrypted form XCA stores
+			// the encrypted form of .xdb files
 			blob, err := EncryptPrivateKey(key, []byte("pw"))
 			if err != nil {
 				t.Fatal(err)

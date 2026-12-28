@@ -184,7 +184,7 @@ func TestServerLoginFlow(t *testing.T) {
 	if loc := r.Header.Get("Location"); loc != "/db/variants.xdb/converting" {
 		t.Fatalf("second db login redirect %q", loc)
 	}
-	// variants has a key with its own password still in XCA's form
+	// variants has a key with its own password still in the imported form
 	if loc := finishConversion(t, ts, c, "variants.xdb"); loc != "/db/variants/keys?notice=converted.ownpass&n=1" {
 		t.Fatalf("variants conversion: %q", loc)
 	}

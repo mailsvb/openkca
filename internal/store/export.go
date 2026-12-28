@@ -28,7 +28,7 @@ type ExportRequest struct {
 	Format     int
 	IDs        []int64
 	Password   []byte // export password for formats with codec.FCrypt
-	PEMComment bool   // XCA's "Include internal name and comment" option
+	PEMComment bool   // the "Include internal name and comment" option
 	Keyring    *vault.Keyring
 	Keys       KeyPasswords
 	T          Translator
@@ -121,7 +121,7 @@ func keyOf(snap *db.Snapshot, c *db.Cert) *db.Key {
 	return findKey(snap, c.KeyID)
 }
 
-// disabledFlags mirrors the exportFlags functions of XCA's models.
+// disabledFlags returns the flags of the formats an item does not have.
 func disabledFlags(snap *db.Snapshot, r *itemRef) codec.Flags {
 	var d codec.Flags
 	switch r.typ {
@@ -205,7 +205,7 @@ func ExportFormats(snap *db.Snapshot, ids []int64) []codec.Format {
 var reservedName = regexp.MustCompile(`^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$`)
 var unsafeChars = regexp.MustCompile("[ $&;`/\\\\<>:\"|?*]+")
 
-// FileName is pki_base::getUnderlinedName: the internal name made safe as
+// FileName is the internal name made safe as
 // a file name.
 func FileName(name string) string {
 	if reservedName.MatchString(name) {
@@ -280,7 +280,7 @@ func revocationOf(snap *db.Snapshot, c *db.Cert) *db.Revocation {
 	return nil
 }
 
-// unusable is pki_x509::unusable: expired or revoked.
+// unusable reports an expired or revoked certificate.
 func unusable(snap *db.Snapshot, c *db.Cert, now time.Time) bool {
 	info := pki.DescribeCert(c.DER)
 	return (!info.NoExpiry && info.NotAfter.Before(now)) || revocationOf(snap, c) != nil

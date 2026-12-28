@@ -15,7 +15,7 @@ import (
 
 // PBKDF2Iterations is the iteration count for encrypted PKCS#8 exports
 // (keys in the database are sealed by package vault). The scheme is OpenSSL's
-// (PBES2, PBKDF2-HMAC-SHA256, AES-256-CBC), but OpenSSL and XCA write only
+// (PBES2, PBKDF2-HMAC-SHA256, AES-256-CBC), but OpenSSL writes only
 // 2048 iterations, which is far too cheap to guess passwords against today.
 // 600 000 follows OWASP's recommendation for PBKDF2-HMAC-SHA256; OpenSSL,
 // Java and Windows read any count. Tests lower it.
@@ -24,7 +24,7 @@ var PBKDF2Iterations = 600_000
 const pbkdf2SaltLen = 16
 
 // EncryptPKCS8 encrypts a DER PrivateKeyInfo as EncryptedPrivateKeyInfo
-// (PBES2, PBKDF2-HMAC-SHA256, AES-256-CBC), readable by OpenSSL and XCA.
+// (PBES2, PBKDF2-HMAC-SHA256, AES-256-CBC), readable by OpenSSL.
 func EncryptPKCS8(der, password []byte) ([]byte, error) {
 	algo, enc, err := PBES2Encrypt(der, password, PBKDF2Iterations)
 	if err != nil {

@@ -5,14 +5,13 @@
 OpenKCA (Open Key and Certificate Authority) runs a complete
 PKI from your browser: X.509 certificates, SSH keys and OpenPGP keys. It is a
 single Go binary with no dependencies and no C compiler, serving HTTPS out of
-the box. Coming from [XCA](https://github.com/chris2511/xca)? Drop in your
-`.xdb` file and it is imported on first login.
+the box. An existing `.xdb` database is imported on first login.
 
 ## Why OpenKCA
 
 - **Pick a purpose, get a certificate.** Root CA, intermediate, TLS server,
   S/MIME, code signing, SSH or OpenPGP: sane defaults, live preview. The full
-  XCA-style editor is there when you need it.
+  editor is there when you need it.
 - **Post-quantum ready.** ML-DSA, SLH-DSA, ML-KEM and composite keys sit next
   to RSA, ECDSA and EdDSA.
 - **CA work on autopilot.** CRLs are signed and published over HTTP
@@ -81,7 +80,10 @@ ports later. Every setting is explained in `config.example.yaml`.
 
 ## License
 
-Bundles [htmx](https://htmx.org) (0BSD),
-[ProtonMail/go-crypto](https://github.com/ProtonMail/go-crypto) and
-[cloudflare/circl](https://github.com/cloudflare/circl) (both BSD-3-Clause);
-details in [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md#third-party-code).
+OpenKCA is under the [BSD 3-Clause License](LICENSE).
+
+The project was started on the basis of
+[XCA](https://github.com/chris2511/xca).
+
+The licenses of third-party software are in
+[THIRD_PARTY_LICENSES](THIRD_PARTY_LICENSES).

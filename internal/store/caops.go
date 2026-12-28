@@ -84,8 +84,8 @@ func (h *Handle) Unrevoke(ctx context.Context, certID int64) (err error) {
 	return err
 }
 
-// NormalizeSerial turns user input (hex, optional 0x and colons) into XCA's
-// stored serial form.
+// NormalizeSerial turns user input (hex, optional 0x and colons) into the
+// stored form.
 func NormalizeSerial(s string) (string, error) {
 	s = strings.TrimPrefix(strings.ToLower(strings.TrimSpace(s)), "0x")
 	s = strings.NewReplacer(":", "", " ", "").Replace(s)
@@ -97,7 +97,7 @@ func NormalizeSerial(s string) (string, error) {
 }
 
 // SetRevocation adds or edits a revocation of any serial under a CA
-// (XCA's "Manage revocations"); an edit keeps date and CRL number.
+// ; an edit keeps date and CRL number.
 func (h *Handle) SetRevocation(ctx context.Context, caID int64, serial string, r Revocation) error {
 	serial, err := NormalizeSerial(serial)
 	if err != nil {
@@ -162,7 +162,7 @@ type CRLOptions struct {
 	IssuerAlt  bool
 }
 
-// DefaultCRLOptions mirrors XCA's crljob defaults for a CA.
+// DefaultCRLOptions returns the default CRL options for a CA.
 func DefaultCRLOptions(snap *db.Snapshot, ca *db.Cert) CRLOptions {
 	now := time.Now().UTC().Truncate(time.Minute)
 	days := 30
@@ -256,7 +256,7 @@ func (h *Handle) generateCRL(ctx context.Context, caID int64, o CRLOptions, kr *
 	return id, err
 }
 
-// RenewOptions are the choices of XCA's renewal dialog (CertExtend).
+// RenewOptions are the choices of the renewal dialog.
 type RenewOptions struct {
 	NotBefore  time.Time
 	NotAfter   time.Time

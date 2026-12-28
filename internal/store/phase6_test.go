@@ -110,7 +110,7 @@ func TestExportAllFormats(t *testing.T) {
 	if _, err := p.h.Export(ctx, ExportRequest{Format: 26, IDs: []int64{p.edKey}, Keyring: krOf(t, p.h)}); err == nil {
 		t.Fatal("PVK of an Ed25519 key")
 	}
-	// XCA's OpenSSL config and "unusable" formats are not supported
+	// OpenSSL config and "unusable" formats are not supported
 	for _, f := range []int{37, 38, 40, 41} {
 		id := p.leaf
 		if f == 37 {
@@ -165,7 +165,7 @@ func TestExportAllFormats(t *testing.T) {
 	if !bytes.Contains(files["www.example.org-4.ovpn"], []byte("<ca>")) || !bytes.Contains(files["www.example.org-4.ovpn"], []byte("<extra-certs>")) {
 		t.Fatalf("ovpn:\n%s", files["www.example.org-4.ovpn"])
 	}
-	if !bytes.HasPrefix(files["www.example.org-1.crt"], []byte("XCA internal name: www.example.org\n")) {
+	if !bytes.HasPrefix(files["www.example.org-1.crt"], []byte("Internal name: www.example.org\n")) {
 		t.Fatalf("PEM comment:\n%s", files["www.example.org-1.crt"])
 	}
 

@@ -354,7 +354,7 @@ func hereURI(r *http.Request) string {
 }
 
 // dbAlerts collects what the database status menu reports: a missing
-// backup code, keys still under XCA's encryption, and connectors that
+// backup code, keys still under their imported encryption, and connectors that
 // cannot serve.
 func (s *Server) dbAlerts(ctx context.Context, ds *session.Session, noBackup bool) []dbAlert {
 	base := dbPath(ds.DBName)

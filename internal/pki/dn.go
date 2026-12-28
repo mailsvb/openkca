@@ -52,7 +52,7 @@ func AttrOID(name string) (asn1.ObjectIdentifier, error) {
 	return parseOID(strings.TrimSpace(name))
 }
 
-// AttrShortName returns the short name XCA uses for an OID.
+// AttrShortName returns the short name of an OID.
 func AttrShortName(oid asn1.ObjectIdentifier) string {
 	if n, ok := attrNames[oid.String()]; ok {
 		return n[0]
@@ -84,7 +84,7 @@ var fixedTypes = map[string]int{
 }
 
 // BuildName encodes a distinguished name in the given order. stringOpt is
-// XCA's string_opt setting: "utf8only" forces UTF8String, anything else
+// the string_opt setting: "utf8only" forces UTF8String, anything else
 // (default "MASK:0x2002") uses PrintableString when the value fits and
 // UTF8String otherwise, as OpenSSL does with that mask.
 func BuildName(attrs []DNAttr, stringOpt string) ([]byte, error) {
