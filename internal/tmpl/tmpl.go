@@ -1,11 +1,11 @@
-// Package tmpl decodes (and in phase 5 encodes) XCA templates as stored in
-// templates.template.
+// Package tmpl decodes and encodes templates in the binary form of template
+// files (.xca) and .xdb databases.
 //
 // Version 10 (current): DER X509_NAME followed by a Qt QDataStream (Qt 4.2
 // format) serialised QMap<QString,QString>: a 32-bit big-endian count, then
 // key/value pairs, each QString a 32-bit byte length (0xffffffff = null)
-// plus UTF-16BE. Versions below 10 use pki_temp::old_fromData's fixed field
-// list with NUL-terminated UTF-8 strings, 32-bit big-endian integers and
+// plus UTF-16BE. Versions below 10 use a fixed field list
+// with NUL-terminated UTF-8 strings, 32-bit big-endian integers and
 // one-byte booleans, with the subject name in the middle.
 package tmpl
 
@@ -18,13 +18,13 @@ import (
 	"unicode/utf16"
 )
 
-// Version is the template format XCA writes today (TMPL_VERSION).
+// Version is the version of the template format.
 const Version = 10
 
 // Template is a decoded template.
 type Template struct {
 	Subject  []byte            // DER X509_NAME, may be an empty SEQUENCE
-	Settings map[string]string // XCA's template keys, e.g. "subAltName", "keyUse"
+	Settings map[string]string // e.g. "subAltName", "keyUse"
 	IntName  string            // only present in exported templates
 	Comment  string
 }
@@ -61,7 +61,7 @@ func Decode(blob []byte, version int) (*Template, error) {
 		}
 		t.Settings[k] = v
 	}
-	// Renamed keys, as in pki_temp::fromData.
+	// Renamed keys.
 	for old, cur := range map[string]string{"eKyUseCritical": "ekuCritical", "keyUseCritical": "kuCritical"} {
 		if v, ok := t.Settings[old]; ok {
 			t.Settings[cur] = v
@@ -137,7 +137,7 @@ func (r *reader) number() (string, error) {
 	return strconv.FormatUint(uint64(v), 10), err
 }
 
-// decodeOld follows pki_temp::old_fromData field by field.
+// decodeOld decodes the versions below 10 field by field.
 func decodeOld(blob []byte, version int) (*Template, error) {
 	r := &reader{b: blob}
 	s := map[string]string{}

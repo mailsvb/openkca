@@ -97,7 +97,7 @@ func protValue(p int) any {
 }
 
 // sealedMagic starts a key sealed by package vault; any other blob of a
-// key with its own password is still in one of XCA's forms.
+// key with its own password is still in the form it was imported in.
 var sealedMagic = []byte{'G', 'C', 'K', 1}
 
 const timeLayout = time.RFC3339
@@ -147,7 +147,7 @@ type Key struct {
 	HasPrivate bool
 	Protection int
 	Token      bool // the private key is on a security token
-	Legacy     bool // a key with its own password still in an XCA form
+	Legacy     bool // a key with its own password still in its imported form
 }
 
 // Revocation is a row of the revocations table.
@@ -524,8 +524,8 @@ func loadMeta(ctx context.Context, tx *sql.Tx, s *Snapshot) error {
 	return tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM items WHERE trashed IS NOT NULL").Scan(&s.Trashed)
 }
 
-// templateJSON is a template as stored: the subject as DER and XCA's
-// template settings, which the editor and the .xca export understand.
+// templateJSON is a template as stored: the subject as DER and the
+// settings, which the editor and the .xca export understand.
 type templateJSON struct {
 	Subject  []byte            `json:"subject"`
 	Settings map[string]string `json:"settings"`

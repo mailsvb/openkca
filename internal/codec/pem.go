@@ -32,11 +32,10 @@ func PEM(typ string, der []byte) []byte {
 	return pem.EncodeToMemory(&pem.Block{Type: typ, Bytes: der})
 }
 
-// Comment is the optional text XCA writes before a PEM block
-// (pki_base::PEM_comment and its overrides): the internal name, the
+// Comment is the optional text before a PEM block: the internal name, the
 // comment, and per type a subject line or the key size and type.
 func Comment(name, comment string, extra ...string) []byte {
-	s := fmt.Sprintf("XCA internal name: %s\n%s\n", name, comment)
+	s := fmt.Sprintf("Internal name: %s\n%s\n", name, comment)
 	for _, e := range extra {
 		s += e + "\n"
 	}

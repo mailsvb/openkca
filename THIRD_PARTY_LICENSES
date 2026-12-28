@@ -43,10 +43,6 @@ XCA
 
 https://github.com/chris2511/xca
 
-OpenKCA is a new implementation in Go modeled on XCA. It took over from XCA
-texts of the export formats, names of object identifiers, the template and
-database formats and the way certificates, requests and CRLs are built.
-
 Copyright (C) 2001 - 2024 Christian Hohnstaedt.
 
  All rights reserved.

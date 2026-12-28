@@ -193,7 +193,7 @@ func sameSSHPublic(key crypto.Signer, blob []byte) bool {
 }
 
 // SSHComment is the SSH key comment for an item comment: its first line
-// with white space collapsed (pki_key::SSH2publicQByteArray).
+// with white space collapsed.
 func SSHComment(comment string) string {
 	first, _, _ := strings.Cut(comment, "\n")
 	return strings.Join(strings.Fields(first), " ")

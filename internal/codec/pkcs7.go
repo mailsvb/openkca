@@ -27,7 +27,7 @@ type signedData struct {
 var emptySet = asn1.RawValue{Class: asn1.ClassUniversal, Tag: asn1.TagSet, IsCompound: true, Bytes: []byte{}}
 
 // PKCS7 writes a degenerate PKCS#7 SignedData holding certificates (DER),
-// in the given order, as XCA's pki_pkcs7::writeP7 does.
+// in the given order.
 func PKCS7(certs [][]byte) ([]byte, error) {
 	var body []byte
 	for _, c := range certs {

@@ -1,4 +1,4 @@
-// Command openkca serves a web UI for XCA databases. Its settings and the
+// Command openkca serves the web UI of a certificate authority. Its settings and the
 // databases it keeps open come from a YAML configuration file (package
 // config).
 //

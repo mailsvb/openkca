@@ -20,7 +20,7 @@ import (
 
 // icsValue escapes a vCalendar text value and folds it: 60 bytes on the
 // first line, then continuation lines of up to 74, never splitting an
-// escape sequence (pki_base.cpp icsValue).
+// escape sequence.
 func icsValue(s string) string {
 	s = strings.NewReplacer(`\`, `\\`, ",", `\,`, ";", `\;`, "\n", `\n`, "\r", `\r`).Replace(s)
 	var lines []string
@@ -54,7 +54,7 @@ func escapedAt(s string, i int) bool {
 	return n%2 == 1
 }
 
-// VEvent is an expiry reminder (pki_base::icsVEVENT). der is the item's
+// VEvent is an expiry reminder. der is the item's
 // DER encoding for the UID, alarm the ical_expiry setting (e.g. "1W").
 func VEvent(der []byte, expires time.Time, summary, description, comment, alarm string, now time.Time) []string {
 	sum := sha1.Sum(der)
@@ -63,7 +63,7 @@ func VEvent(der []byte, expires time.Time, summary, description, comment, alarm 
 	return []string{
 		"BEGIN:VEVENT",
 		"DTSTAMP:" + now.UTC().Format("20060102T150405Z"),
-		"UID:EXP-" + strings.ToUpper(hex.EncodeToString(sum[:])) + "@xca.ovh",
+		"UID:EXP-" + strings.ToUpper(hex.EncodeToString(sum[:])) + "@openkca",
 		"STATUS:CONFIRMED",
 		"DTSTART:" + expires.UTC().Format("20060102"),
 		"DURATION:P1D",
@@ -79,15 +79,15 @@ func VEvent(der []byte, expires time.Time, summary, description, comment, alarm 
 	}
 }
 
-// VCalendar wraps events (db_base::writeVcalendar).
+// VCalendar wraps events.
 func VCalendar(events []string, product string) []byte {
 	lines := append([]string{"BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//" + product + "//"}, events...)
 	lines = append(lines, "END:VCALENDAR")
 	return []byte(strings.Join(lines, "\r\n"))
 }
 
-// OpenVPN writes the inline tags of an OpenVPN configuration in XCA's
-// order; empty parts are left out. XCA's <tls-auth> part is not written.
+// OpenVPN writes the inline tags of an OpenVPN configuration; empty parts
+// are left out.
 func OpenVPN(ca, extra, cert, key []byte) []byte {
 	var b bytes.Buffer
 	for _, p := range []struct {
@@ -101,9 +101,9 @@ func OpenVPN(ca, extra, cert, key []byte) []byte {
 	return b.Bytes()
 }
 
-// XCATemplate writes a template in XCA's export form: a PEM block "XCA
+// XCATemplate writes a template file (.xca): a PEM block "XCA
 // TEMPLATE" holding the data size, the template version and the version 10
-// data with the internal name and comment added (pki_temp::toExportData).
+// data with the internal name and comment added.
 func XCATemplate(name, comment string, t *tmpl.Template) []byte {
 	settings := make(map[string]string, len(t.Settings)+2)
 	for k, v := range t.Settings {
@@ -127,8 +127,8 @@ func ParseXCATemplate(b []byte) (*tmpl.Template, error) {
 }
 
 // JWKJSON writes one JWK, or a set {"keys": [...]} for several, with
-// duplicate key IDs numbered as XCA does. The layout follows Qt's
-// indented QJsonDocument: sorted keys, four spaces.
+// duplicate key IDs numbered, sorted by member name and
+// indented by four spaces.
 func JWKJSON(keys []map[string]any) ([]byte, error) {
 	var v any
 	if len(keys) == 1 {

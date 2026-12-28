@@ -647,7 +647,7 @@ func validity(v tmpl.Validity, now time.Time) (nb, na time.Time) {
 	default:
 		na = nb.AddDate(0, 0, v.N)
 	}
-	if v.Midnight && !v.NoExpiry { // XCA: 00:00:00 and 23:59:59
+	if v.Midnight && !v.NoExpiry { // from 00:00:00 to 23:59:59
 		nb = time.Date(nb.Year(), nb.Month(), nb.Day(), 0, 0, 0, 0, time.UTC)
 		na = time.Date(na.Year(), na.Month(), na.Day(), 23, 59, 59, 0, time.UTC)
 	}

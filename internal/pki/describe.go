@@ -166,7 +166,7 @@ func DescribePublicKey(der []byte) PublicKeyInfo {
 // CertInfo describes a certificate for display.
 type CertInfo struct {
 	Version      int
-	Serial       string // upper case hex, as XCA stores it
+	Serial       string // upper case hex, as stored
 	Subject      []NameEntry
 	SubjectText  string
 	IssuerText   string
@@ -200,7 +200,7 @@ type tbsFallback struct {
 
 var noExpiry = time.Date(9999, 12, 31, 23, 59, 59, 0, time.UTC)
 
-// SerialHex formats a serial number the way XCA stores it (OpenSSL's
+// SerialHex formats a serial number the way it is stored (OpenSSL's
 // BN_bn2hex): upper case, whole bytes, "-" for negative values, "0" for zero.
 func SerialHex(n *big.Int) string {
 	if n == nil {

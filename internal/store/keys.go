@@ -18,7 +18,7 @@ func keyAlgorithm(spki []byte) (string, int) {
 	return pki.KeyTypeText(code), bits
 }
 
-// legacyDER decrypts a key in one of XCA's forms (encrypted PKCS#8 or the
+// legacyDER decrypts a key in an imported form (encrypted PKCS#8 or the
 // legacy 3DES form) to an unencrypted PKCS#8 PrivateKeyInfo. Encrypted
 // PKCS#8 is decrypted without parsing the key, so keys of algorithms OpenKCA
 // cannot compute with survive.
@@ -34,7 +34,7 @@ func legacyDER(blob []byte, keyType string, password []byte) ([]byte, error) {
 }
 
 // keyDER returns the unencrypted PKCS#8 PrivateKeyInfo of a stored key.
-// The caller clears it. A key with its own password still in an XCA form
+// The caller clears it. A key with its own password still in its imported form
 // is re-sealed in OpenKCA's form once its password has opened it.
 func (h *Handle) keyDER(ctx context.Context, keyID int64, keyType string, kr *vault.Keyring, kp KeyPasswords) ([]byte, error) {
 	sk, err := h.DB.StoredPrivateKey(ctx, keyID)
@@ -77,7 +77,7 @@ func (h *Handle) keyDER(ctx context.Context, keyID int64, keyType string, kr *va
 	return kr.Open(sk.Blob, sk.Public)
 }
 
-// upgradeOwnPassword re-seals a key with its own password from an XCA form
+// upgradeOwnPassword re-seals a key with its own password from its imported form
 // into OpenKCA's form. Failure only costs the upgrade, so it is logged.
 func (h *Handle) upgradeOwnPassword(ctx context.Context, keyID int64, spki, der, pw []byte, kr *vault.Keyring) {
 	blob, err := vault.SealWithPassword(der, spki, pw, cost(ctx, h.DB))
@@ -86,7 +86,7 @@ func (h *Handle) upgradeOwnPassword(ctx context.Context, keyID int64, spki, der,
 			if err := tx.UpdatePrivateKey(ctx, keyID, blob, db.ProtPassword); err != nil {
 				return err
 			}
-			return tx.Audit(ctx, "key.upgrade", keyID, "own password, from XCA's encryption")
+			return tx.Audit(ctx, "key.upgrade", keyID, "own password, from the imported encryption")
 		})
 	}
 	if err != nil {

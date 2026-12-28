@@ -93,7 +93,7 @@ type IssueParams struct {
 	KeyID      int64        // existing key, or 0 with NewKey set
 	NewKey     *pki.KeySpec // generate a key named like the item
 	FromReqID  int64        // certificate from this CSR
-	ReqSubject bool         // keep the CSR's subject (XCA default) instead of Subject
+	ReqSubject bool         // keep the CSR's subject instead of Subject
 	CopyReqExt bool         // copy the CSR's extensions
 	SignerID   int64        // CA certificate; 0 = self-signed
 	NotBefore  time.Time
@@ -208,7 +208,7 @@ func extContext(snap *db.Snapshot, p IssueParams, subject, spki []byte) (pki.Ext
 }
 
 // mergeReqExt applies the CSR's extensions over the editor's, replacing
-// those with the same OID (XCA: addV3ext(ext, override=true)).
+// those with the same OID.
 func mergeReqExt(snap *db.Snapshot, reqID int64, exts []pkix.Extension) []pkix.Extension {
 	r := findRequest(snap, reqID)
 	if r == nil {
@@ -440,7 +440,7 @@ func splitComma(s string) []string {
 func trimSpace(s string) string { return string(bytes.TrimSpace([]byte(s))) }
 
 // ExtractPublicKey stores the public key of a certificate or request as a
-// key item (db_x509super::extractPubkey).
+// key item.
 func (h *Handle) ExtractPublicKey(ctx context.Context, id int64) (int64, error) {
 	snap, err := h.Snapshot(ctx)
 	if err != nil {
@@ -479,8 +479,8 @@ func (h *Handle) ExtractPublicKey(ctx context.Context, id int64) (int64, error) 
 	return kid, err
 }
 
-// CertToRequest creates a CSR from a certificate and its key
-// (db_x509::toRequest): same subject, hash and extensions without AKI/IAN.
+// CertToRequest creates a CSR from a certificate and its key: same
+// subject, hash and extensions without AKI/IAN.
 func (h *Handle) CertToRequest(ctx context.Context, id int64, kr *vault.Keyring, kp KeyPasswords) (int64, error) {
 	snap, err := h.Snapshot(ctx)
 	if err != nil {
@@ -655,7 +655,7 @@ func (h *Handle) MarkSigned(ctx context.Context, id int64, signed bool) error {
 	return err
 }
 
-// SetSettings writes options shared with XCA.
+// SetSettings writes options.
 func (h *Handle) SetSettings(ctx context.Context, values map[string]string) error {
 	err := h.DB.Write(ctx, func(tx *db.Tx) error {
 		data := map[string]any{}

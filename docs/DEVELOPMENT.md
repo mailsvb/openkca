@@ -111,21 +111,20 @@ skipped where those are missing. The OpenPGP tests have gpg import
 OpenKCA's keys, encrypt to them, verify their signatures and import their
 revocation certificates, and read keys gpg generated in each export form.
 
-`testdata/xdb/` holds databases generated with the real XCA command line and
+`testdata/xdb/` holds `.xdb` databases for the import, generated and
 crafted variants (old password hashes, a legacy 3DES key, a key with its own
 password, schema 8 and 9, a pre-2.0 file); the tests import them into
 OpenKCA databases. Regenerate them with `testdata/gen/gen-fixtures.sh` (needs
 `xca`, `openssl`, `sqlite3`, `perl`).
 `testdata/gen/check-export-with-xca.sh` exports a hierarchy in every format
-and lets the XCA command line import each file, except OpenKCA's own SSH
+and lets the `xca` command line import each file, except OpenKCA's own SSH
 and OpenPGP formats.
 
 ## Licenses
 
-OpenKCA is under the BSD 3-Clause License (`LICENSE`), as is
-[XCA](https://github.com/chris2511/xca), which it is modeled on.
-`THIRD_PARTY_LICENSES` holds the notices and licenses of everything else in
-the binaries: what came from XCA, [htmx](https://htmx.org), the
+OpenKCA is under the BSD 3-Clause License (`LICENSE`).
+`THIRD_PARTY_LICENSES` holds the notices and licenses of third-party
+software such as [htmx](https://htmx.org), the
 [Inter](https://github.com/rsms/inter) font, the RC2 cipher, Go and all Go
 modules. The archives, the rpm, the MSI and the container image contain
 both files.

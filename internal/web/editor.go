@@ -303,7 +303,7 @@ func parseEditor(r *http.Request, kind string, snap *db.Snapshot) *editorForm {
 var unitByIndex = []string{"d", "m", "y"}
 
 // applyTemplate copies a template's subject and/or extensions and validity
-// into the editor (NewX509::subjectFromTemplate / extensionsFromTemplate).
+// into the editor.
 func (f *editorForm) applyTemplate(d *store.TemplateData, subject, ext bool) {
 	if subject {
 		f.fillSubject(d.Subject)
@@ -399,7 +399,7 @@ func (f *editorForm) params() (store.IssueParams, error) {
 	} else {
 		_, na = tmpl.Validity{N: f.ValidN, Unit: map[string]int{"m": 1, "y": 2}[f.ValidUnit]}.Span(nb)
 	}
-	if f.Midnight { // XCA: 00:00:00 and 23:59:59
+	if f.Midnight { // from 00:00:00 to 23:59:59
 		nb = time.Date(nb.Year(), nb.Month(), nb.Day(), 0, 0, 0, 0, time.UTC)
 		na = time.Date(na.Year(), na.Month(), na.Day(), 23, 59, 59, 0, time.UTC)
 	}
@@ -447,7 +447,7 @@ func choices(snap *db.Snapshot) editorChoices {
 			ch.Keys = append(ch.Keys, c)
 		}
 	}
-	ch.Keys = append(ch.Keys, usedKeys...) // unused keys first, as XCA
+	ch.Keys = append(ch.Keys, usedKeys...) // unused keys first
 	now := time.Now()
 	for _, c := range snap.Certs {
 		k := keyByID[c.KeyID]

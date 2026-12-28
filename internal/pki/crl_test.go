@@ -57,7 +57,7 @@ func TestCreateCRL(t *testing.T) {
 			}
 		}
 	}
-	// Without number and AKI (both optional in XCA)
+	// Without number and AKI (both optional)
 	key, _ := GenerateKey(KeySpec{Type: "EC", Curve: "P-256"})
 	ca := issue(t, mustName(t, "CN", "plain"), key, ExtSpec{}, nil, nil)
 	der, err := CreateCRL(CRLParams{Issuer: ca, Key: key, ThisUpdate: time.Now(), NextUpdate: time.Now().Add(time.Hour)})

@@ -19,7 +19,7 @@ import (
 	"github.com/mailsvb/openkca/internal/pki"
 )
 
-// Diffie-Hellman parameters (XCA's "Generate DH parameter") are generated
+// Diffie-Hellman parameters are generated
 // in the background, several at a time, and shown as cards until the
 // server session ends, "Clear all" or an hour without use. They are never
 // stored in a database.

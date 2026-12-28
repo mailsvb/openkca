@@ -88,8 +88,7 @@ func placeholderSPKI() []byte {
 	return placeholder
 }
 
-// orderSubject puts explicit_dn entries first, then the rest, as
-// pki_temp::fromCert does.
+// orderSubject puts explicit_dn entries first, then the rest.
 func orderSubject(attrs []pki.DNAttr, explicit string) []pki.DNAttr {
 	if explicit == "" {
 		explicit = "C,ST,L,O,OU,CN,emailAddress"
@@ -117,9 +116,8 @@ func orderSubject(attrs []pki.DNAttr, explicit string) []pki.DNAttr {
 	return out
 }
 
-// TemplateFromItem turns a certificate or request into a template
-// (db_x509super::toTemplate): subject, extensions (others into adv_ext)
-// and, for certificates, the validity.
+// TemplateFromItem turns a certificate or request into a template:
+// subject, extensions (others into adv_ext) and, for certificates, the validity.
 func (h *Handle) TemplateFromItem(ctx context.Context, id int64) (int64, error) {
 	snap, err := h.Snapshot(ctx)
 	if err != nil {

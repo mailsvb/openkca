@@ -29,8 +29,8 @@ type ImportPlan struct {
 	Existing *db.Duplicate
 }
 
-// PlanImport checks found objects against the database and each other,
-// with XCA's rules: certificates, requests and CRLs that exist are
+// PlanImport checks found objects against the database and each other:
+// certificates, requests and CRLs that exist are
 // skipped, keys are skipped unless they add a private part to a stored
 // public key or a new OpenPGP certificate.
 func (h *Handle) PlanImport(ctx context.Context, objs []codec.Object) ([]ImportPlan, error) {

@@ -320,7 +320,7 @@ configured, the editor, the purpose profiles and the renew dialog offer
 - **AIA:** one `caIssuers` entry per base URL.
 - Free-text entries in the editor are added after them (one distribution
   point each, as OpenSSL does); entries naming the same URLs are dropped.
-- Templates store both choices and set the boxes when applied (XCA's
+- Templates store both choices and set the boxes when applied (the
   template export leaves them out).
 - Renewing with the boxes checked replaces earlier published URLs with
   the current ones and keeps other entries; unchecked, the extensions are
@@ -344,7 +344,7 @@ password: a first one, after every change of its revocations
 once half of the current CRL's validity has passed. A CA key with its own
 password, and every database without a configured password, is signed
 by hand: the CA page's "Re-sign CRL now" uses the CA's defaults, "Generate
-CRL…" offers XCA's options. The CA page says which applies.
+CRL…" offers all options. The CA page says which applies.
 
 **CRL interval.** New root CAs get 180 days, new subordinate CAs 7 days
 (database options; each CA's value can be changed on its page). Clients
@@ -852,7 +852,7 @@ the syslog server.
 ## Data folder
 
 ```
-/srv/xca/
+/srv/openkca/
 ├── ca-root.okca           OpenKCA databases, listed on the login page
 ├── ca-root.okca.lock      lock held while OpenKCA has the database open
 ├── old-ca.xdb            an XCA database, imported (and deleted) at its first login
@@ -860,7 +860,7 @@ the syslog server.
     ├── tls.crt, tls.key  self-issued certificate
     ├── audit.db          the server's audit log
     └── backup/           <name>.<yyyyMMddHHmmss>.okca
-/srv/xca/ca/<database>/<authority ID>/   per-CA folder:
+/srv/openkca/ca/<database>/<authority ID>/   per-CA folder:
     ca.crt, crl.der                       published CA certificate and newest CRL
 ```
 

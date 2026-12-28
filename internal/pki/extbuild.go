@@ -13,8 +13,7 @@ import (
 )
 
 // ExtSpec is the extension part of the certificate editor. Field names and
-// encodings follow XCA's template keys (pki_temp), so templates can map onto
-// it in phase 5.
+// encodings follow the settings of templates, which map onto it.
 type ExtSpec struct {
 	CA                                                                                          int    // basicConstraints: 0 not defined, 1 CA:TRUE, 2 CA:FALSE ("ca")
 	BCCritical                                                                                  bool   // "bcCritical"
@@ -86,11 +85,11 @@ func distributionPoint(names []asn1.RawValue) ([]byte, error) {
 	return seqOf(dpn)
 }
 
-// KeyUsageNames in XCA's (and RFC 5280's bit) order.
+// KeyUsageNames in RFC 5280's bit order.
 var KeyUsageNames = []string{"digitalSignature", "nonRepudiation", "keyEncipherment", "dataEncipherment",
 	"keyAgreement", "keyCertSign", "cRLSign", "encipherOnly", "decipherOnly"}
 
-// NSCertTypeNames in XCA's list order; nsCertTypeBits maps them to bits.
+// NSCertTypeNames in display order; nsCertTypeBits maps them to bits.
 var NSCertTypeNames = []string{"client", "server", "email", "objsign", "sslCA", "emailCA", "objCA"}
 var nsCertTypeBits = []int{0, 1, 2, 3, 5, 6, 7}
 
@@ -147,7 +146,7 @@ type ExtContext struct {
 	IssuerSerial *big.Int
 	IssuerSAN    []byte // signer's SAN extension value, for issuer:copy
 	SelfSigned   bool
-	Request      bool // building CSR extensions: no AKI and IAN (as XCA)
+	Request      bool // building CSR extensions: no AKI and IAN
 	NoNetscape   bool // settings disable_netscape
 }
 
@@ -214,7 +213,7 @@ func parseGeneralName(item string, nc bool) (asn1.RawValue, error) {
 			ip = v4
 		}
 		return ctxTag(7, ip), nil
-	case "upn": // XCA's short form of otherName:msUPN;UTF8:…
+	case "upn": // short form of otherName:msUPN;UTF8:…
 		return otherName(asn1.ObjectIdentifier{1, 3, 6, 1, 4, 1, 311, 20, 2, 3}, "UTF8:"+val)
 	case "othername": // OID;TYPE:value
 		o, v, ok := strings.Cut(val, ";")
@@ -324,8 +323,8 @@ func keyIDFromSPKI(spkiDER []byte) ([]byte, error) {
 	return sum[:], nil
 }
 
-// BuildExtensions turns the editor's choices into extensions, in the order
-// XCA's NewX509::getAllExt produces them. Empty fields produce nothing.
+// BuildExtensions turns the editor's choices into extensions, in a
+// fixed order. Empty fields produce nothing.
 func BuildExtensions(spec ExtSpec, ctx ExtContext) ([]pkix.Extension, error) {
 	var out []pkix.Extension
 	add := func(oid asn1.ObjectIdentifier, critical bool, val []byte, err error) error {

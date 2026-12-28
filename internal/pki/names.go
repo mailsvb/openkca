@@ -7,7 +7,7 @@ import (
 	"unicode/utf16"
 )
 
-// Attribute names follow OpenSSL's short names, as XCA shows them.
+// Attribute names follow OpenSSL's short names.
 var attrNames = map[string][2]string{
 	"2.5.4.6":                    {"C", "countryName"},
 	"2.5.4.8":                    {"ST", "stateOrProvinceName"},

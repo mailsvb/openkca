@@ -11,13 +11,13 @@ import (
 	"github.com/mailsvb/openkca/internal/pki"
 )
 
-// Keys are pki_temp::tmpl_keys: every template carries all of them.
+// Keys are the settings of a template: every one carries all of them.
 var Keys = []string{"nameCons", "subAltName", "issAltName", "crlDist", "authInfAcc", "nsCertType", "nsComment",
 	"nsBaseUrl", "nsRevocationUrl", "nsCARevocationUrl", "nsRenewalUrl", "nsCaPolicyUrl", "nsSslServerName",
 	"ca", "bcCritical", "ekuCritical", "kuCritical", "subKey", "authKey", "basicPath", "validN", "validM",
 	"validMidn", "keyUse", "eKeyUse", "adv_ext", "noWellDefinedExpDate", "OCSPstaple"}
 
-// OpenKCA's own keys, kept in its database but not in XCA's export form:
+// OpenKCA's own keys, kept in its database but not in template files:
 // whether a certificate made from the template gets the issuer's published
 // CRL (CDP) and certificate (AIA caIssuers) and the address of OpenKCA's
 // OCSP responder (AIA OCSP).
@@ -27,8 +27,8 @@ const (
 	KeyPubOCSP = "okca.pubOCSP"
 )
 
-// IsOwnKey reports whether a settings key is OpenKCA's own (XCA knows no
-// equivalent; Encode leaves such keys out).
+// IsOwnKey reports whether a settings key is OpenKCA's own;
+// Encode leaves such keys out.
 func IsOwnKey(k string) bool { return strings.HasPrefix(k, "okca.") }
 
 func putQString(b []byte, s string) []byte {
@@ -42,7 +42,7 @@ func putQString(b []byte, s string) []byte {
 
 // Encode writes a version 10 template: DER subject, then the settings
 // (without OpenKCA's own keys) as a QDataStream QMap<QString,QString>. Entries are written in descending key
-// order, as Qt 5's QDataStream (and thus XCA) writes a QMap.
+// order, as Qt 5's QDataStream writes a QMap.
 func Encode(t *Template) []byte {
 	subject := t.Subject
 	if len(subject) == 0 {
@@ -74,7 +74,7 @@ type Validity struct {
 }
 
 // Span returns the validity period that starts at from: N days, months
-// or years later; with Midnight from 00:00:00 to 23:59:59 UTC (XCA).
+// or years later; with Midnight from 00:00:00 to 23:59:59 UTC.
 func (v Validity) Span(from time.Time) (notBefore, notAfter time.Time) {
 	nb, na := from, from
 	switch v.Unit {
@@ -106,8 +106,7 @@ func atoi(s string) int {
 	return n
 }
 
-// Spec maps the template keys onto the editor's extension fields
-// (NewX509::extensionsFromTemplate).
+// Spec maps the template keys onto the editor's extension fields.
 func (t *Template) Spec() pki.ExtSpec {
 	s := t.Settings
 	spec := pki.ExtSpec{
@@ -135,8 +134,8 @@ func (t *Template) Validity() Validity {
 	return Validity{N: atoi(s["validN"]), Unit: atoi(s["validM"]), Midnight: on(s["validMidn"]), NoExpiry: on(s["noWellDefinedExpDate"])}
 }
 
-// New builds a template from editor values (NewX509::toTemplate). All of
-// XCA's keys are present, as in a template XCA writes.
+// New builds a template from editor values. All of Keys are
+// present.
 func New(subject []byte, spec pki.ExtSpec, v Validity) *Template {
 	s := map[string]string{}
 	for _, k := range Keys {
@@ -162,7 +161,7 @@ func New(subject []byte, spec pki.ExtSpec, v Validity) *Template {
 	return &Template{Subject: subject, Settings: s}
 }
 
-// ValidityFromDates derives validN/validM as pki_temp::fromCert does:
+// ValidityFromDates derives validN/validM:
 // days up to 60, then months up to 24, then years.
 func ValidityFromDates(days int) (n, unit int) {
 	if days > 60 {

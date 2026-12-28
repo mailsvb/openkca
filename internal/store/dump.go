@@ -16,10 +16,10 @@ import (
 	"github.com/mailsvb/openkca/internal/vault"
 )
 
-// Dump writes every item of the database as a ZIP archive laid out like
-// XCA's "Dump database": folders keys, requests, certificates, crls and
-// templates with one PEM file per item, named after the item
-// (get_dump_filename). Private keys are written as encrypted PKCS#8 under
+// Dump writes every item of the database as a ZIP archive with the
+// folders keys, requests, certificates, crls and
+// templates with one PEM file per item, named after the item.
+// Private keys are written as encrypted PKCS#8 under
 // exportPass; keys with their own password that cannot be written that
 // way are listed in keys/OWN-PASSWORD.txt with only their public key.
 // OpenPGP certificates are written next to their primary keys as armored
@@ -119,10 +119,9 @@ func (h *Handle) Dump(ctx context.Context, w io.Writer, kr *vault.Keyring, expor
 }
 
 // dumpKey writes a private key under the export password as encrypted
-// PKCS#8 (PBES2 with pki.PBKDF2Iterations), as XCA's "Dump database" does
-// with the database password. A key with its own password is written as
+// PKCS#8 (PBES2 with pki.PBKDF2Iterations). A key with its own password is written as
 // it is when that is a standard encrypted PKCS#8 file; otherwise (OpenKCA's
-// own format, or XCA's legacy form, which no other program reads) only its
+// own format, or the legacy form of old .xdb files, which no other program reads) only its
 // public key is written and ownPass reports it.
 func (h *Handle) dumpKey(ctx context.Context, k *db.Key, kr *vault.Keyring, exportPass []byte) (data []byte, ownPass bool, err error) {
 	if !k.HasPrivate || k.Token {

@@ -57,7 +57,7 @@ type pbkdf2Params struct {
 }
 
 // IsEncryptedPKCS8 reports whether blob parses as an EncryptedPrivateKeyInfo.
-// XCA's legacy 3DES blobs do not.
+// Legacy 3DES blobs of old .xdb files do not.
 func IsEncryptedPKCS8(blob []byte) bool {
 	var epki encryptedPrivateKeyInfo
 	rest, err := asn1.Unmarshal(blob, &epki)
@@ -301,7 +301,7 @@ func evpBytesToKey(newHash func() hash.Hash, password, salt []byte, keyLen, coun
 	return out[:keyLen]
 }
 
-// DecryptLegacy decrypts XCA's pre-PKCS#8 private key blob: an 8 byte IV,
+// DecryptLegacy decrypts the pre-PKCS#8 private key blob of old .xdb files: an 8 byte IV,
 // then 3DES-CBC data keyed with EVP_BytesToKey(SHA-1, salt = IV, 1 round).
 // The result is the type-specific DER key (PKCS#1, SEC1 or DSA).
 func DecryptLegacy(blob, password []byte) ([]byte, error) {

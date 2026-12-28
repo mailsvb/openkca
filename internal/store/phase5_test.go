@@ -21,7 +21,7 @@ func extOrder(c *x509.Certificate) string {
 
 // TestXCATemplatesApply issues certificates from the three templates XCA
 // ships (stored in the fixture by XCA itself) and checks the resulting
-// extensions against what XCA's NewX509 produces from the same template.
+// extensions against what the templates ask for.
 func TestXCATemplatesApply(t *testing.T) {
 	s := copyFixtures(t)
 	ctx := context.Background()

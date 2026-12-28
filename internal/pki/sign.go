@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-// RandomSerial returns a serial number like XCA's randomSerial: serialLen
+// RandomSerial returns a random serial number: serialLen
 // bits taken from SHA-512 over random bytes, retried until the first byte is
 // between 0x01 and 0x7f (positive, full length).
 func RandomSerial(serialLen int) (*big.Int, error) {
@@ -196,8 +196,7 @@ func SpecFromExtensions(exts []pkix.Extension) (ExtSpec, []pkix.Extension) {
 }
 
 // SpecWithAdvanced is SpecFromExtensions with the remaining extensions
-// written to AdvExt, as XCA does when it turns a certificate into a
-// template.
+// written to AdvExt, to turn a certificate into a template.
 func SpecWithAdvanced(exts []pkix.Extension) ExtSpec {
 	s, rest := SpecFromExtensions(exts)
 	s.AdvExt = GenConf(rest)

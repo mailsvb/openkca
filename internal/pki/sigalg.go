@@ -20,7 +20,7 @@ import (
 	"github.com/cloudflare/circl/sign/slhdsa"
 )
 
-// Hashes offered for signatures; "sha256" is XCA's default_hash. The
+// Hashes offered for signatures. The
 // "-pss" variants sign with RSASSA-PSS instead of PKCS#1 v1.5 when the
 // key is an RSA key, and like the plain hash otherwise.
 var Hashes = []string{"sha256", "sha384", "sha512", "sha256-pss", "sha384-pss", "sha512-pss"}

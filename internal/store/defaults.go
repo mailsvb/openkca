@@ -8,8 +8,8 @@ import (
 	"github.com/mailsvb/openkca/internal/pki"
 )
 
-// Defaults of options a database may not set. Databases imported from
-// XCA that kept XCA's defaults (SHA-256, 64 bit) get these too.
+// Defaults of options a database may not set. Imported databases
+// that kept the earlier defaults (SHA-256, 64 bit) get these too.
 const (
 	DefaultSerialLen = 128
 	DefaultHash      = pki.HashAuto

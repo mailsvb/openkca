@@ -30,9 +30,7 @@ type part struct {
 
 // bundled is what the repository itself holds of others.
 var bundled = []part{
-	{"XCA", "https://github.com/chris2511/xca\n\nOpenKCA is a new implementation in Go modeled on XCA. It took over from XCA\n" +
-		"texts of the export formats, names of object identifiers, the template and\ndatabase formats and the way certificates, requests and CRLs are built.",
-		[]string{"packaging/licenses/XCA.LICENSE"}},
+	{"XCA", "https://github.com/chris2511/xca", []string{"packaging/licenses/XCA.LICENSE"}},
 	{"htmx", "https://htmx.org", []string{"internal/web/static/htmx.LICENSE"}},
 	{"Inter", "https://github.com/rsms/inter (font)", []string{"internal/web/static/fonts/Inter.LICENSE"}},
 	{"RC2 cipher", "from software.sslmate.com/src/go-pkcs12 (internal/pkcs12)", []string{"internal/pkcs12/LICENSE.rc2"}},
