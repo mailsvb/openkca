@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -183,7 +184,7 @@ func (f *fixture) dns01(o *client.Order) *db.ACMEChallenge {
 // until waits for something to become true.
 func until(t *testing.T, what string, fn func() bool) {
 	t.Helper()
-	for end := time.Now().Add(15 * time.Second); !fn(); time.Sleep(20 * time.Millisecond) {
+	for end := time.Now().Add(time.Minute); !fn(); time.Sleep(20 * time.Millisecond) {
 		if time.Now().After(end) {
 			t.Fatalf("timed out: %s", what)
 		}
@@ -191,31 +192,42 @@ func until(t *testing.T, what string, fn func() bool) {
 }
 
 // TestCheckRetried: a failing check is repeated in rounds. The order stays
-// open, and what is there later is found in a later round.
+// open, and what is there later is found in a later round. How long a round
+// lasts is set as the test goes on, so that it does not matter how fast the
+// machine is.
 func TestCheckRetried(t *testing.T) {
 	t.Parallel()
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	// Over before the worker's tick, which would hide a timer that is missing.
+	ctx, cancel := context.WithTimeout(context.Background(), tickInterval-5*time.Second)
 	defer cancel()
 	f, d, _ := checked(t, nil)
-	f.h.timing = func(acme.Config) timing { return timing{100 * time.Millisecond, 2 * time.Second, 5 * time.Second} }
+	var now atomic.Pointer[timing]
+	f.h.timing = func(acme.Config) timing { return *now.Load() }
+
+	// A round that does not end: a record that comes later is found in it.
+	now.Store(&timing{100 * time.Millisecond, time.Hour, time.Hour})
 	f.run()
 	c := fast(f.registered())
-	soon, ch1 := begin(ctx, t, c, "soon.internal")
-	late, ch2 := begin(ctx, t, c, "late.internal")
-	time.Sleep(200 * time.Millisecond)
-	v, _ := c.DNS01ChallengeRecord(ch1.Token)
+	soon, ch := begin(ctx, t, c, "soon.internal")
+	late, _ := begin(ctx, t, c, "late.internal")
+	until(t, "two tries in the first round", func() bool { return len(f.dns01(soon).Tries) >= 2 && len(f.dns01(late).Tries) >= 2 })
+	v, _ := c.DNS01ChallengeRecord(ch.Token)
 	d.TXT("_acme-challenge.soon.internal", v)
 	until(t, "the check of the first round", func() bool { return f.dns01(soon).Status == db.ACMEValid })
-	if s := f.dns01(soon); len(s.Tries) < 2 || len(s.Tries[0].Steps) == 0 || s.Validated.Sub(s.Started) > 2*time.Second {
+	if s := f.dns01(soon); len(s.Tries) < 3 || len(s.Tries[0].Steps) == 0 {
 		t.Errorf("record in the first round: %+v", s)
 	}
+	if s := f.dns01(late); s.Status != db.ACMEProcessing || s.Round.IsZero() {
+		t.Errorf("in the first round: %+v", s)
+	}
 
+	// The round ends with the next try; the one after it is an hour away.
+	now.Store(&timing{100 * time.Millisecond, 0, time.Hour})
 	until(t, "the end of the first round", func() bool { return f.dns01(late).Round.IsZero() })
 	s := f.dns01(late)
-	if wait := time.Until(s.NextTry); s.Status != db.ACMEProcessing || wait < time.Second || wait > 5*time.Second {
+	if wait := time.Until(s.NextTry); s.Status != db.ACMEProcessing || wait < 50*time.Minute || wait > time.Hour {
 		t.Errorf("between two rounds: %s, next try in %s", s.Status, wait)
 	}
-	n := len(s.Tries)
 	if o, err := c.GetOrder(ctx, late.URI); err != nil || o.Status != client.StatusPending {
 		t.Errorf("the order of a failing check: %+v %v", o, err)
 	}
@@ -225,14 +237,19 @@ func TestCheckRetried(t *testing.T) {
 	} else if got := challenge(t, z, "dns-01"); got.Status != "processing" || got.Error == nil || !strings.Contains(got.Error.Error(), "no TXT record") {
 		t.Errorf("a failing challenge: %+v", got)
 	}
-	v, _ = c.DNS01ChallengeRecord(ch2.Token)
-	d.TXT("_acme-challenge.late.internal", v)
 	time.Sleep(300 * time.Millisecond)
-	if got := len(f.dns01(late).Tries); got != n {
-		t.Errorf("%d tries between two rounds", got-n)
+	if got := f.dns01(late); !got.NextTry.Equal(s.NextTry) {
+		t.Errorf("a try between two rounds: %+v", got)
 	}
-	if z, err := c.WaitAuthorization(ctx, late.AuthzURLs[0]); err != nil || z.Status != client.StatusValid {
-		t.Errorf("record in the second round: %+v %v", z, err)
+
+	// The next round begins without anyone asking for it.
+	now.Store(&timing{100 * time.Millisecond, 0, time.Second})
+	next, ch := begin(ctx, t, c, "next.internal")
+	until(t, "the end of a first round", func() bool { s := f.dns01(next); return len(s.Tries) > 0 && s.Round.IsZero() })
+	v, _ = c.DNS01ChallengeRecord(ch.Token)
+	d.TXT("_acme-challenge.next.internal", v)
+	if z, err := c.WaitAuthorization(ctx, next.AuthzURLs[0]); err != nil || z.Status != client.StatusValid {
+		t.Errorf("record in a later round: %+v %v", z, err)
 	}
 }
 
