@@ -79,6 +79,17 @@ acme:
   # changes it.
   base_url: ""
 
+# Every database has an audit log, and so has the server ("Server events" in
+# the account menu). A syslog server can get a copy of every event, as JSON:
+# the only way to notice when a whole log was replaced by an older one.
+audit:
+  # udp://host[:514], tcp://host[:514] or tls://host[:6514]. "" = none.
+  # UDP is not encrypted and may lose events.
+  syslog: ""
+  # For tls://: a PEM file with the certificate of the CA that issued the
+  # syslog server's certificate, relative to this file. "" = the system's.
+  syslog_ca: ""
+
 # Databases OpenKCA knows by name. Other .okca and .xdb files directly in
 # the data folder are still listed and can be opened in the web UI.
 databases:

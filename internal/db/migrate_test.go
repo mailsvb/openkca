@@ -109,6 +109,24 @@ func estOnly(t *testing.T, stmt string) string {
 	return old
 }
 
+// auditDDL6 is the audit log as schemas 1 to 6 wrote it.
+var auditDDL6 = []string{
+	`CREATE TABLE audit (
+		id        INTEGER PRIMARY KEY AUTOINCREMENT,
+		at        TEXT NOT NULL,
+		action    TEXT NOT NULL,
+		item      INTEGER,
+		item_uuid TEXT NOT NULL DEFAULT '',
+		item_name TEXT NOT NULL DEFAULT '',
+		detail    TEXT NOT NULL DEFAULT '',
+		client    TEXT NOT NULL DEFAULT ''
+	)`,
+	`CREATE INDEX audit_item ON audit (item)`,
+	`CREATE INDEX audit_item_uuid ON audit (item_uuid)`,
+	`CREATE TRIGGER audit_no_update BEFORE UPDATE ON audit BEGIN SELECT RAISE(ABORT, 'the audit log is append-only'); END`,
+	`CREATE TRIGGER audit_no_delete BEFORE DELETE ON audit BEGIN SELECT RAISE(ABORT, 'the audit log is append-only'); END`,
+}
+
 // schema1DB creates a database as schema 1 wrote it: without the
 // connectors table and the certificates' connector column.
 func schema1DB(t *testing.T) *sql.DB {
@@ -119,7 +137,7 @@ func schema1DB(t *testing.T) *sql.DB {
 	}
 	db.SetMaxOpenConns(1)
 	t.Cleanup(func() { db.Close() })
-	for _, stmt := range ddl {
+	for _, stmt := range slices.Concat(ddl, auditDDL6) {
 		if stmt == connectorsDDL("connectors") {
 			continue
 		}
@@ -180,7 +198,7 @@ func schema2DB(t *testing.T) *sql.DB {
 	}
 	db.SetMaxOpenConns(1)
 	t.Cleanup(func() { db.Close() })
-	for _, stmt := range ddl {
+	for _, stmt := range slices.Concat(ddl, auditDDL6) {
 		if stmt == unlockMethodsDDL("unlock_methods") {
 			stmt = strings.Replace(stmt, "'passkey', 'server_passkey', 'backup_code', 'background'", "'passkey', 'backup_code'", 1)
 			stmt = strings.Replace(stmt, "('security_key', 'passkey', 'server_passkey')", "('security_key', 'passkey')", 1)
@@ -300,7 +318,7 @@ func schema4DB(t *testing.T) *sql.DB {
 	}
 	db.SetMaxOpenConns(1)
 	t.Cleanup(func() { db.Close() })
-	for _, stmt := range append(slices.Clone(ddl), fmt.Sprintf("PRAGMA application_id = %d", ApplicationID),
+	for _, stmt := range append(slices.Concat(ddl, auditDDL6), fmt.Sprintf("PRAGMA application_id = %d", ApplicationID),
 		"INSERT INTO settings (key, value) VALUES ('schema', '4')") {
 		if _, err := db.Exec(estOnly(t, stmt)); err != nil {
 			t.Fatal(err)
@@ -392,7 +410,7 @@ func TestMigrateProofs(t *testing.T) {
 	}
 	sdb.SetMaxOpenConns(1)
 	t.Cleanup(func() { sdb.Close() })
-	for _, stmt := range slices.Concat(ddl, acmeDDL, acmeAuthzDDL5, []string{
+	for _, stmt := range slices.Concat(ddl, auditDDL6, acmeDDL, acmeAuthzDDL5, []string{
 		fmt.Sprintf("PRAGMA application_id = %d", ApplicationID),
 		"INSERT INTO settings (key, value) VALUES ('schema', '5')",
 		`INSERT INTO connectors (id, uuid, type, name, label, enabled, config, created, modified) VALUES
@@ -441,5 +459,49 @@ func TestMigrateProofs(t *testing.T) {
 	if c.ID != 11 || c.Token != "tok" || c.Status != ACMEProcessing || c.Error == nil || c.Started.IsZero() || c.NextTry.IsZero() ||
 		!c.Round.IsZero() || len(c.Tries) != 1 || z.Challenges[1].ID != 12 {
 		t.Errorf("challenges: %+v %+v", c, z.Challenges[1])
+	}
+}
+
+// TestMigrateAudit checks that the audit log keeps its entries, with a
+// chain over all of them, and marks the old failures.
+func TestMigrateAudit(t *testing.T) {
+	ctx := context.Background()
+	sdb := schema1DB(t)
+	for _, stmt := range []string{
+		`INSERT INTO audit (at, action, detail, client) VALUES ('2026-01-01T00:00:00.5Z', 'database.create', '', '')`,
+		`INSERT INTO audit (at, action, detail, client) VALUES ('2026-01-02T00:00:00Z', 'database.unlock_failed', 'password', '192.0.2.1')`,
+		`INSERT INTO audit (at, action, item, item_uuid, item_name, detail, client) VALUES ('2026-01-03T00:00:00Z', 'key.generate', 7, 'u', 'n', 'EC P-256', '192.0.2.1')`,
+	} {
+		if _, err := sdb.Exec(stmt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if changed, err := Migrate(ctx, sdb, func() error { return nil }); err != nil || !changed {
+		t.Fatalf("migrate: %v %v", changed, err)
+	}
+	d := &DB{SQL: sdb}
+	log, err := d.AuditLog(ctx, 0, 0, 0)
+	if err != nil || len(log) != 3 {
+		t.Fatalf("%d entries, %v", len(log), err)
+	}
+	if e := log[0]; e.ID != 3 || e.ItemID != 7 || e.ItemUUID != "u" || e.ItemName != "n" || e.Detail != "EC P-256" || e.Failed() || e.Client != "192.0.2.1" {
+		t.Errorf("entry 3 %+v", e)
+	}
+	if !log[1].Failed() || log[2].Failed() || log[2].At.Nanosecond() != 5e8 {
+		t.Errorf("entries %+v", log)
+	}
+	if rep, err := d.VerifyAudit(ctx); err != nil || !rep.OK() || rep.Entries != 3 {
+		t.Errorf("verify %+v %v", rep, err)
+	}
+	if err := d.Audit(ctx, "database.unlock", 0, ""); err != nil {
+		t.Fatal(err)
+	}
+	if rep, err := d.VerifyAudit(ctx); err != nil || !rep.OK() || rep.Entries != 4 {
+		t.Errorf("verify after a new entry %+v %v", rep, err)
+	}
+	for _, stmt := range []string{"DELETE FROM audit", "UPDATE audit SET detail='x'"} {
+		if _, err := sdb.Exec(stmt); err == nil {
+			t.Errorf("%s accepted", stmt)
+		}
 	}
 }

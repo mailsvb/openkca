@@ -337,6 +337,7 @@ func (s *Server) confirmPassword(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		if isWrongSecret(err) {
 			s.keyLimit.Fail(ds.ID)
+			ds.Handle.AuditFailure(r.Context(), "database.unlock_failed", 0, "confirmation with a password")
 			fail(http.StatusUnauthorized, "confirm_password")
 			return
 		}

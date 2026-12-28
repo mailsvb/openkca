@@ -42,6 +42,7 @@ import (
 
 	"golang.org/x/term"
 
+	"github.com/mailsvb/openkca/internal/audit"
 	"github.com/mailsvb/openkca/internal/auth"
 	"github.com/mailsvb/openkca/internal/background"
 	"github.com/mailsvb/openkca/internal/config"
@@ -234,6 +235,35 @@ func run(ctx context.Context, cfg *config.Config, log *slog.Logger) error {
 		return err
 	}
 	st.BaseURLs = cfg.CRL.BaseURLs
+	// The server's audit log, and a copy of every audit event for syslog.
+	var sink audit.Sink
+	if cfg.Audit.Syslog != "" {
+		sl, err := audit.NewSyslog(cfg.Audit.Syslog, cfg.Audit.SyslogCA, log)
+		if err != nil {
+			return fmt.Errorf("%s: audit.syslog: %w", cfg.File, err)
+		}
+		defer func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			sl.Close(ctx)
+		}()
+		sink = sl.Send
+		log.Info("sending audit events to syslog", "server", cfg.Audit.Syslog)
+	}
+	events, err := audit.OpenServer(ctx, filepath.Join(st.Dir, auth.StateDir), sink)
+	if err != nil {
+		return fmt.Errorf("the server's audit log: %w", err)
+	}
+	defer events.Close()
+	if _, err := events.Record(ctx, audit.Event{Action: "server.start", Detail: "version " + version}); err != nil {
+		return fmt.Errorf("the server's audit log: %w", err)
+	}
+	defer func() {
+		if _, err := events.Record(context.Background(), audit.Event{Action: "server.stop"}); err != nil {
+			log.Error("writing the server's audit log failed", "action", "server.stop", "err", err)
+		}
+	}()
+	st.OnAudit = sink
 	// The CRL alerts follow every newly published CRL at once.
 	monitor := &pubserve.Monitor{Dir: st.Dir, Log: log}
 	st.OnCRLPublished = monitor.Refresh
@@ -277,7 +307,7 @@ func run(ctx context.Context, cfg *config.Config, log *slog.Logger) error {
 	srv, err := web.New(web.Config{Store: st, PasswordHash: g.PasswordHash, Catalog: cat, IdleTimeout: g.IdleTimeout,
 		MaxUpload: g.MaxUploadMB << 20, Logger: log, CRLAlerts: monitor.Alerts, TrustedProxies: g.Proxies,
 		WebAuthn:   web.WebAuthnConfig{RPID: g.WebAuthn.RPID, RPName: g.WebAuthn.RPName, Origins: g.WebAuthn.Origins},
-		Background: bg, ClientCertHeader: cfg.EST.ClientCertHeader, ACMEBaseURL: cfg.ACME.BaseURL, ConfigFile: cfg.File})
+		Background: bg, ClientCertHeader: cfg.EST.ClientCertHeader, ACMEBaseURL: cfg.ACME.BaseURL, ConfigFile: cfg.File, Audit: events})
 	if err != nil {
 		return err
 	}

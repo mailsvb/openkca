@@ -58,7 +58,7 @@ func TestCreate(t *testing.T) {
 	if fk != 1 {
 		t.Fatal("foreign keys are not enforced")
 	}
-	if log, _ := h.AuditLog(ctx, 0, 0, 10); len(log) != 1 || log[0].Action != "database.create" {
+	if log, _ := h.AuditLog(ctx, 0, 0, 10); len(log) != 2 || log[0].Action != "audit.key" || log[1].Action != "database.create" {
 		t.Fatalf("audit %+v", log)
 	}
 	if ents, _ := os.ReadDir(s.Dir); len(ents) == 0 {

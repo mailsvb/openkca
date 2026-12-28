@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"sync"
@@ -342,7 +343,7 @@ func (s *Server) verifyAssertion(r *http.Request, h *store.Handle, ce *ceremony)
 	}
 	if cred.Authenticator.CloneWarning {
 		s.log.Warn("security key signature counter went backwards: the key may be cloned", "db", h.Name, "method", m.Label)
-		h.Audit(r.Context(), "method.clone_warning", 0, m.Label)
+		h.AuditFailure(r.Context(), "method.clone_warning", 0, m.Label)
 	}
 	prf := prfResult(parsed.ClientExtensionResults)
 	if prf == nil {
@@ -380,7 +381,7 @@ func (s *Server) webauthnLoginFinish(w http.ResponseWriter, r *http.Request) {
 	kr, m, err := s.verifyAssertion(r, h, ce)
 	if err != nil {
 		s.log.Warn("database login with a security key or passkey failed", logAttrs([]any{"db", name, "ip", clientIP(r)}, webauthnErrAttrs(err))...)
-		h.Audit(r.Context(), "database.unlock_failed", 0, "security key or passkey")
+		h.AuditFailure(r.Context(), "database.unlock_failed", 0, "security key or passkey")
 		h.Release()
 		key := "methods.error.assertion"
 		if errors.Is(err, errNoPRF) {
@@ -390,24 +391,32 @@ func (s *Server) webauthnLoginFinish(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.dbLimit.Reset(name)
-	s.openSession(w, r, name, h, kr, m)
+	if !s.openSession(w, r, name, h, kr, m) {
+		s.jsonError(w, r, http.StatusInternalServerError, "dblogin.error.audit")
+		return
+	}
 	s.writeJSON(w, http.StatusOK, map[string]string{"redirect": dbPath(name)})
 }
 
 // openSession starts a database session after a successful login: it owns
-// h and kr from here on.
-func (s *Server) openSession(w http.ResponseWriter, r *http.Request, name string, h *store.Handle, kr *vault.Keyring, m *db.UnlockMethod) {
-	s.openSessionFor(w, r, serverSession(r).ID, name, h, kr, m)
+// h and kr from here on. It returns false when the login cannot be
+// recorded in the audit log: then the database stays closed.
+func (s *Server) openSession(w http.ResponseWriter, r *http.Request, name string, h *store.Handle, kr *vault.Keyring, m *db.UnlockMethod) bool {
+	return s.openSessionFor(w, r, serverSession(r).ID, name, h, kr, m)
 }
 
 // openSessionFor is openSession for the server session serverID: the
 // server passkey login opens databases while it starts that session.
-func (s *Server) openSessionFor(w http.ResponseWriter, r *http.Request, serverID, name string, h *store.Handle, kr *vault.Keyring, m *db.UnlockMethod) {
+func (s *Server) openSessionFor(w http.ResponseWriter, r *http.Request, serverID, name string, h *store.Handle, kr *vault.Keyring, m *db.UnlockMethod) bool {
 	detail := ""
 	if m != nil {
-		detail = m.Type + " " + m.Label
+		detail = fmt.Sprintf("%s %q", m.Type, m.Label)
 	}
-	h.Audit(r.Context(), "database.unlock", 0, detail)
+	if err := h.Audit(r.Context(), "database.unlock", 0, detail); err != nil {
+		kr.Wipe()
+		h.Release()
+		return false
+	}
 	if c, err := r.Cookie(dbCookie); err == nil {
 		s.dbs.End(c.Value)
 	}
@@ -418,6 +427,7 @@ func (s *Server) openSessionFor(w http.ResponseWriter, r *http.Request, serverID
 	ds.Confirm()
 	s.setCookie(w, r, dbCookie, ds.ID, dbPath(name), 0)
 	s.log.Info("database opened", "db", name, "ip", clientIP(r), "method", detail)
+	return true
 }
 
 // webauthnConfirmFinish re-confirms an open session with a security key or
@@ -436,6 +446,7 @@ func (s *Server) webauthnConfirmFinish(w http.ResponseWriter, r *http.Request) {
 	kr, _, err := s.verifyAssertion(r, ds.Handle, ce)
 	if err != nil {
 		s.keyLimit.Fail(ds.ID)
+		ds.Handle.AuditFailure(r.Context(), "database.unlock_failed", 0, "confirmation with a security key or passkey")
 		s.log.Warn("re-confirmation with a security key or passkey failed", logAttrs([]any{"db", ds.DBName, "ip", clientIP(r)}, webauthnErrAttrs(err))...)
 		s.jsonError(w, r, http.StatusUnauthorized, "methods.error.assertion")
 		return

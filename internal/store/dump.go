@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"strconv"
 	"strings"
@@ -23,12 +24,18 @@ import (
 // way are listed in keys/OWN-PASSWORD.txt with only their public key.
 // OpenPGP certificates are written next to their primary keys as armored
 // public keys.
-func (h *Handle) Dump(ctx context.Context, w io.Writer, kr *vault.Keyring, exportPass []byte) error {
+//
+// The dump is recorded in the audit log before the first byte is written.
+func (h *Handle) Dump(ctx context.Context, w io.Writer, kr *vault.Keyring, exportPass []byte) (err error) {
+	defer h.failed(ctx, &err, "database.dump", 0)
 	if len(exportPass) == 0 {
 		return errors.New("the dump needs a password for the private keys")
 	}
 	snap, err := h.Snapshot(ctx)
 	if err != nil {
+		return err
+	}
+	if err := h.Audit(ctx, "database.dump", 0, fmt.Sprintf("%d keys, %d certificates", len(snap.Keys), len(snap.Certs))); err != nil {
 		return err
 	}
 	z := zip.NewWriter(w)
@@ -108,9 +115,7 @@ func (h *Handle) Dump(ctx context.Context, w io.Writer, kr *vault.Keyring, expor
 			return err
 		}
 	}
-	err = z.Close()
-	h.auditIf(ctx, err, "database.dump", 0, "%d keys, %d certificates", len(snap.Keys), len(snap.Certs))
-	return err
+	return z.Close()
 }
 
 // dumpKey writes a private key under the export password as encrypted

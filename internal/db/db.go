@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/mailsvb/openkca/internal/tmpl"
@@ -244,6 +245,13 @@ type Snapshot struct {
 // DB wraps an open OpenKCA database.
 type DB struct {
 	SQL *sql.DB
+
+	// OnAudit, if set, gets every audit entry once it is committed; set
+	// before the database is used.
+	OnAudit func(AuditEntry)
+
+	mu  sync.Mutex
+	key []byte // seals the audit entries
 }
 
 // Open wraps an already opened *sql.DB of a current OpenKCA database.

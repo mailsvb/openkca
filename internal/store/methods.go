@@ -10,6 +10,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/mailsvb/openkca/internal/audit"
 	"github.com/mailsvb/openkca/internal/db"
 	"github.com/mailsvb/openkca/internal/pki"
 	"github.com/mailsvb/openkca/internal/vault"
@@ -111,8 +112,21 @@ func (h *Handle) UnlockPassword(ctx context.Context, password []byte) (*vault.Ke
 	if err != nil {
 		return nil, nil, err
 	}
-	h.touch(ctx, m, m.SignCount)
+	if err := h.opened(ctx, kr, m, m.SignCount); err != nil {
+		return nil, nil, err
+	}
 	return kr, m, nil
+}
+
+// opened finishes unlocking: the audit log seals its entries from now on,
+// and m's use is recorded. On an error the keyring is wiped.
+func (h *Handle) opened(ctx context.Context, kr *vault.Keyring, m *db.UnlockMethod, signCount uint32) error {
+	if err := h.OpenAudit(ctx, kr); err != nil {
+		kr.Wipe()
+		return fmt.Errorf("opening the audit log: %w", err)
+	}
+	h.touch(ctx, m, signCount)
+	return nil
 }
 
 // UnlockSecret opens the DEK with a security key's or passkey's PRF
@@ -129,7 +143,9 @@ func (h *Handle) UnlockSecret(ctx context.Context, m *db.UnlockMethod, prf []byt
 		}
 		return nil, err
 	}
-	h.touch(ctx, m, signCount)
+	if err := h.opened(ctx, kr, m, signCount); err != nil {
+		return nil, err
+	}
 	return kr, nil
 }
 
@@ -152,6 +168,10 @@ func (h *Handle) UnlockBackupCode(ctx context.Context, code string) (*vault.Keyr
 			return nil, pki.ErrWrongPassword
 		}
 		return nil, err
+	}
+	if err := h.OpenAudit(ctx, kr); err != nil {
+		kr.Wipe()
+		return nil, fmt.Errorf("opening the audit log: %w", err)
 	}
 	err = h.DB.Write(ctx, func(tx *db.Tx) error {
 		if err := tx.DeleteUnlockMethod(ctx, m.UUID); err != nil {
@@ -443,7 +463,9 @@ func (h *Handle) UnlockConfigured(ctx context.Context, secret []byte) (*vault.Ke
 		}
 		return nil, nil, err
 	}
-	h.touch(ctx, m, m.SignCount)
+	if err := h.opened(ctx, kr, m, m.SignCount); err != nil {
+		return nil, nil, err
+	}
 	return kr, m, nil
 }
 
@@ -543,10 +565,11 @@ func (h *Handle) RemoveMethod(ctx context.Context, id string) error {
 // every other method is deleted, as are the backups. It returns the new
 // keyring; other sessions' keyrings no longer open the keys. A database
 // kept open in the background is refused (its keyring would go stale).
-func (h *Handle) ReplaceDataKey(ctx context.Context, password []byte) (*vault.Keyring, error) {
+func (h *Handle) ReplaceDataKey(ctx context.Context, password []byte) (_ *vault.Keyring, err error) {
 	if h.ConfiguredMethod() != "" {
 		return nil, ErrBackground
 	}
+	defer h.failed(ctx, &err, "database.rekey", 0)
 	old, keep, err := unlockPassword(ctx, h.DB, password)
 	if err != nil {
 		return nil, err
@@ -594,6 +617,15 @@ func (h *Handle) ReplaceDataKey(ctx context.Context, password []byte) (*vault.Ke
 	if _, err := h.Backup(ctx); err != nil {
 		return fail(err)
 	}
+	// Whoever knows the old data key knows the audit log's key too: the
+	// log gets a new one, and its seals are made anew.
+	auditKey := newAuditKey()
+	auditSetting, err := sealAuditKey(nk, auditKey)
+	if err != nil {
+		return fail(err)
+	}
+	h.auditMu.Lock()
+	defer h.auditMu.Unlock()
 	removed := 0
 	err = h.DB.Write(ctx, func(tx *db.Tx) error {
 		for _, u := range updates {
@@ -616,12 +648,28 @@ func (h *Handle) ReplaceDataKey(ctx context.Context, password []byte) (*vault.Ke
 			}
 			removed++
 		}
+		setting, err := tx.Setting(ctx, settingAuditKey)
+		if err != nil {
+			return err
+		}
+		if setting != "" {
+			if oldKey, err := openAuditKey(old, setting); err != nil {
+				slog.Error("the audit log's old key does not open: its seals stay as they are", "db", h.Name, "err", err)
+			} else if err := audit.Reseal(ctx, tx, oldKey, auditKey); err != nil {
+				return err
+			}
+		}
+		if err := tx.SetSetting(ctx, settingAuditKey, auditSetting); err != nil {
+			return err
+		}
+		tx.SetAuditKey(auditKey)
 		return tx.Audit(ctx, "database.rekey", 0, fmt.Sprintf("data key replaced, %d keys re-sealed, %d other unlock methods removed, kept %s",
 			len(updates), removed, methodText(keep)))
 	})
 	if err != nil {
 		return fail(err)
 	}
+	h.auditOpen = true
 	h.vacuum(ctx)
 	h.changed(ctx)
 	h.methodsChanged(ctx)
@@ -641,7 +689,7 @@ func (h *Handle) renewBackups(ctx context.Context, why string) {
 		slog.Error("backup failed", "db", h.Name, "why", why, "err", err)
 		return
 	}
-	h.DB.Audit(ctx, "backup.purge", 0, fmt.Sprintf("%d backups deleted (%s)", n, why))
+	h.Audit(ctx, "backup.purge", 0, fmt.Sprintf("%d backups deleted (%s)", n, why))
 }
 
 // WebAuthnUser returns the database's WebAuthn user handle, creating it on

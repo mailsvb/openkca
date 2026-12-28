@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"sort"
 	"time"
 
@@ -103,6 +104,7 @@ func (h *Handle) Import(ctx context.Context, plans []ImportPlan, selected []int,
 	var results []ImportResult
 	err := h.DB.Write(ctx, func(tx *db.Tx) error {
 		results = results[:0]
+		items := []int64{}
 		for _, i := range order {
 			if i < 0 || i >= len(plans) {
 				return errors.New("invalid selection")
@@ -127,11 +129,12 @@ func (h *Handle) Import(ctx context.Context, plans []ImportPlan, selected []int,
 				return err
 			}
 			results = append(results, r)
+			items = append(items, r.ID)
 		}
-		return nil
+		return tx.Record(ctx, db.AuditEntry{Action: "items.import", Detail: fmt.Sprintf("%d items", len(results)),
+			Data: map[string]any{"items": items}})
 	})
 	h.changed(ctx)
-	h.auditIf(ctx, err, "items.import", 0, "%d items", len(results))
 	return results, err
 }
 

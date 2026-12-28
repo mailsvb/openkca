@@ -25,6 +25,7 @@ import (
 	"github.com/gofrs/flock"
 	_ "modernc.org/sqlite" // registers the "sqlite" driver
 
+	"github.com/mailsvb/openkca/internal/audit"
 	"github.com/mailsvb/openkca/internal/cadir"
 	"github.com/mailsvb/openkca/internal/db"
 	"github.com/mailsvb/openkca/internal/index"
@@ -211,6 +212,10 @@ type Store struct {
 	// OnCRLPublished, if set, is called after a published CRL file
 	// changed (package publish); set before the store is used.
 	OnCRLPublished func()
+
+	// OnAudit, if set, gets every entry of the databases' audit logs once
+	// it is written (sending it to syslog); set before the store is used.
+	OnAudit audit.Sink
 }
 
 // Configured is a database listed in the configuration file.
@@ -460,7 +465,11 @@ type Handle struct {
 	snap     *db.Snapshot
 	watchers []chan struct{}
 
-	crlMu sync.Mutex // CRLs signed with the CA's defaults, one at a time
+	crlMu     sync.Mutex       // CRLs signed with the CA's defaults, one at a time
+	crlFailed map[int64]string // the last recorded failure of automatic CRLs by CA (crlMu)
+
+	auditMu   sync.Mutex // opening the audit log's key
+	auditOpen bool       // the audit log seals its entries (auditMu)
 
 	configured string     // the password slot the configuration file opens (mu)
 	methodMu   sync.Mutex // creating the WebAuthn user handle
@@ -512,6 +521,9 @@ func (s *Store) Acquire(ctx context.Context, name string) (*Handle, error) {
 		return nil, err
 	}
 	h := &Handle{Name: name, DB: d, store: s, lock: lk, refs: 1}
+	if s.OnAudit != nil {
+		d.OnAudit = func(e db.AuditEntry) { s.OnAudit(name, e) }
+	}
 	s.open[info.Path] = h
 	return h, nil
 }

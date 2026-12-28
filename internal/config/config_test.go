@@ -28,6 +28,9 @@ est:
   client_cert_header: X-SSL-Client-Cert
 acme:
   base_url: https://ca.example.org:9443/
+audit:
+  syslog: tls://syslog.example.org
+  syslog_ca: ca.pem
 databases:
   - name: Home Lab CA
     type: file
@@ -68,6 +71,9 @@ databases:
 	}
 	if c.ACME.BaseURL != "https://ca.example.org:9443" {
 		t.Fatalf("acme = %+v", c.ACME)
+	}
+	if c.Audit.Syslog != "tls://syslog.example.org" || c.Audit.SyslogCA != filepath.Join(base, "ca.pem") {
+		t.Fatalf("audit = %+v", c.Audit)
 	}
 }
 
@@ -152,6 +158,8 @@ func TestParseErrors(t *testing.T) {
 		{gen + "acme:\n  base_url: http://ca.example.org\n", "acme.base_url"},
 		{gen + "acme:\n  base_url: ca.example.org\n", "acme.base_url"},
 		{gen + "acme:\n  base_url: https://ca.example.org/acme\n", "acme.base_url"},
+		{gen + "audit:\n  syslog: syslog.lan\n", "audit.syslog"},
+		{gen + "audit:\n  syslog: tcp://syslog.lan\n  syslog_ca: ca.pem\n", "audit.syslog_ca"},
 		{gen + "  https: no-thanks\n", "into bool"},
 		{gen + "  trusted_proxies: [proxy.lan]\n", "trusted_proxies[0]"},
 		{gen + "  trusted_proxies: [10.0.0.0/33]\n", "trusted_proxies[0]"},

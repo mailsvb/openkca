@@ -52,12 +52,14 @@ func (h *Handle) keyDER(ctx context.Context, keyID int64, keyType string, kr *va
 		if vault.Mode(sk.Blob) == vault.ModePassword {
 			der, err := vault.OpenWithPassword(sk.Blob, sk.Public, pw)
 			if errors.Is(err, vault.ErrWrongPassword) {
+				h.AuditFailure(ctx, "key.unlock_failed", keyID, "wrong key password")
 				return nil, ErrNeedKeyPassword
 			}
 			return der, err
 		}
 		der, err := legacyDER(sk.Blob, keyType, pw)
 		if errors.Is(err, pki.ErrWrongPassword) {
+			h.AuditFailure(ctx, "key.unlock_failed", keyID, "wrong key password")
 			return nil, ErrNeedKeyPassword
 		}
 		if err != nil {
@@ -80,14 +82,18 @@ func (h *Handle) keyDER(ctx context.Context, keyID int64, keyType string, kr *va
 func (h *Handle) upgradeOwnPassword(ctx context.Context, keyID int64, spki, der, pw []byte, kr *vault.Keyring) {
 	blob, err := vault.SealWithPassword(der, spki, pw, cost(ctx, h.DB))
 	if err == nil {
-		err = h.DB.Write(ctx, func(tx *db.Tx) error { return tx.UpdatePrivateKey(ctx, keyID, blob, db.ProtPassword) })
+		err = h.DB.Write(ctx, func(tx *db.Tx) error {
+			if err := tx.UpdatePrivateKey(ctx, keyID, blob, db.ProtPassword); err != nil {
+				return err
+			}
+			return tx.Audit(ctx, "key.upgrade", keyID, "own password, from XCA's encryption")
+		})
 	}
 	if err != nil {
 		slog.Warn("upgrading a key with its own password failed", "db", h.Name, "id", keyID, "err", err)
 		return
 	}
 	slog.Info("key with its own password upgraded to OpenKCA's format", "db", h.Name, "id", keyID)
-	h.auditIf(ctx, nil, "key.upgrade", keyID, "own password, from XCA's encryption")
 	h.changed(ctx)
 }
 

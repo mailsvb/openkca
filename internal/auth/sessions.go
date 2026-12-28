@@ -22,6 +22,7 @@ type ServerSession struct {
 	ID       string
 	CSRF     string
 	Lang     string // explicit language choice, "" = Accept-Language
+	Actor    string // how the user signed in, for the audit log: "password" or `passkey "<name>"`
 	lastSeen time.Time
 
 	mu sync.Mutex
@@ -77,9 +78,9 @@ func NewSessions(idle time.Duration) *Sessions {
 	return &Sessions{Idle: idle, m: map[string]*ServerSession{}}
 }
 
-// Create starts a new session.
-func (s *Sessions) Create() *ServerSession {
-	ss := &ServerSession{ID: NewID(), CSRF: NewID(), lastSeen: time.Now()}
+// Create starts a new session; actor says how the user signed in.
+func (s *Sessions) Create(actor string) *ServerSession {
+	ss := &ServerSession{ID: NewID(), CSRF: NewID(), Actor: actor, lastSeen: time.Now()}
 	s.mu.Lock()
 	s.m[ss.ID] = ss
 	s.mu.Unlock()

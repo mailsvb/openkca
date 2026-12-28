@@ -25,6 +25,7 @@ import (
 	"github.com/go-webauthn/webauthn/webauthn"
 
 	"github.com/mailsvb/openkca/internal/acmeserver"
+	"github.com/mailsvb/openkca/internal/audit"
 	"github.com/mailsvb/openkca/internal/auth"
 	"github.com/mailsvb/openkca/internal/background"
 	"github.com/mailsvb/openkca/internal/db"
@@ -72,6 +73,8 @@ type Config struct {
 	// ACMEBaseURL begins the URLs of the ACME connectors; "" = the host of
 	// each request.
 	ACMEBaseURL string
+	// Audit is the server's own audit log; nil records nothing.
+	Audit *audit.Server
 	// ConfigFile is the configuration file, which the Background unlock
 	// method writes to; "" = that method is not offered.
 	ConfigFile string
@@ -258,7 +261,12 @@ func (s *Server) routes() {
 	m.HandleFunc("POST /db/{name}/trash/empty", s.requireServer(s.requireDB(s.purgeItems)))
 	m.HandleFunc("POST /db/{name}/trash/restore", s.requireServer(s.requireDB(s.restoreItems)))
 	m.HandleFunc("POST /db/{name}/trash/purge", s.requireServer(s.requireDB(s.purgeItems)))
-	m.HandleFunc("GET /db/{name}/audit", s.requireServer(s.requireDB(s.auditPage)))
+	m.HandleFunc("GET /db/{name}/audit", s.requireServer(s.requireDB(s.auditPage(s.dbAuditSource))))
+	m.HandleFunc("POST /db/{name}/audit/verify", s.requireServer(s.requireDB(s.auditVerify(s.dbAuditSource))))
+	m.HandleFunc("POST /db/{name}/audit/export", s.requireServer(s.requireDB(s.auditExport(s.dbAuditSource))))
+	m.HandleFunc("GET /events", s.requireServer(s.auditPage(s.serverAuditSource)))
+	m.HandleFunc("POST /events/verify", s.requireServer(s.auditVerify(s.serverAuditSource)))
+	m.HandleFunc("POST /events/export", s.requireServer(s.auditExport(s.serverAuditSource)))
 	m.HandleFunc("GET /db/{name}/item/{id}", s.requireServer(s.requireDB(s.item)))
 	m.HandleFunc("GET /db/{name}/item/{id}/menu", s.requireServer(s.requireDB(s.itemMenu)))
 	m.HandleFunc("GET /db/{name}/trash/{id}/menu", s.requireServer(s.requireDB(s.trashMenu)))
@@ -554,7 +562,7 @@ func (s *Server) requireServer(next http.HandlerFunc) http.HandlerFunc {
 				return
 			}
 		}
-		ctx := db.WithClient(context.WithValue(r.Context(), ctxServer, ss), clientIP(r))
+		ctx := audit.WithActor(audit.WithClient(context.WithValue(r.Context(), ctxServer, ss), clientIP(r)), ss.Actor)
 		next(w, r.WithContext(ctx))
 	}
 }
@@ -630,25 +638,41 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	if key, status := s.checkServerPassword(r, pw); key != "" {
 		if key == "login.error.password" {
 			s.log.Warn("server login failed", "ip", clientIP(r))
+			s.auditServerFailure(r, "server.login_failed", "password")
 		}
 		p.Error = key
 		s.render(w, r, status, "login", p)
 		return
 	}
 	ss := s.startServerSession(w, r, "password", "")
+	if ss == nil {
+		p.Error = "login.error.audit"
+		s.render(w, r, http.StatusInternalServerError, "login", p)
+		return
+	}
 	// The password was just typed: the browser's password manager may now
 	// add a passkey without asking for it again (an automatic upgrade).
 	ss.OfferUpgrade(upgradeWindow)
 	http.Redirect(w, r, "/", http.StatusSeeOther)
 }
 
-// startServerSession logs the browser in after a password or passkey.
+// startServerSession logs the browser in after a password or passkey. It
+// returns nil when the login cannot be recorded in the audit log: then
+// there is none.
 func (s *Server) startServerSession(w http.ResponseWriter, r *http.Request, method, label string) *auth.ServerSession {
+	actor := method
+	if label != "" {
+		actor = fmt.Sprintf("%s %q", method, label)
+	}
+	ctx := audit.WithActor(audit.WithClient(r.Context(), clientIP(r)), actor)
+	if err := s.auditServer(ctx, "server.login", actor); err != nil {
+		return nil
+	}
 	// A fresh ID on every login (session fixation).
 	if c, err := r.Cookie(authCookie); err == nil {
 		s.auth.End(c.Value)
 	}
-	ss := s.auth.Create()
+	ss := s.auth.Create(actor)
 	s.setCookie(w, r, authCookie, ss.ID, "/", 0)
 	attrs := []any{"ip", clientIP(r), "method", method}
 	if label != "" {
@@ -659,6 +683,7 @@ func (s *Server) startServerSession(w http.ResponseWriter, r *http.Request, meth
 }
 
 func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
+	s.auditServer(r.Context(), "server.logout", "") // a logout goes through in any case
 	s.auth.End(serverSession(r).ID)
 	s.setCookie(w, r, authCookie, "", "/", -1)
 	http.Redirect(w, r, "/login", http.StatusSeeOther)
@@ -739,7 +764,7 @@ func (s *Server) dbLogin(w http.ResponseWriter, r *http.Request) {
 		kr, err := h.UnlockBackupCode(r.Context(), r.PostFormValue("code"))
 		if err != nil {
 			if errors.Is(err, pki.ErrWrongPassword) {
-				h.Audit(r.Context(), "database.unlock_failed", 0, "backup code")
+				h.AuditFailure(r.Context(), "database.unlock_failed", 0, "backup code")
 				s.log.Warn("database login with the backup code failed", "db", name, "ip", clientIP(r))
 				h.Release()
 				back("dblogin.error.code")
@@ -750,7 +775,10 @@ func (s *Server) dbLogin(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.dbLimit.Reset(name)
-		s.openSession(w, r, name, h, kr, &db.UnlockMethod{Type: "backup_code", Label: "backup code"})
+		if !s.openSession(w, r, name, h, kr, &db.UnlockMethod{Type: "backup_code", Label: "backup code"}) {
+			back("dblogin.error.audit")
+			return
+		}
 		http.Redirect(w, r, dbPath(name)+"methods?notice=codeused", http.StatusSeeOther)
 		return
 	}
@@ -760,6 +788,9 @@ func (s *Server) dbLogin(w http.ResponseWriter, r *http.Request) {
 		// progress page.
 		conv, err := s.store.StartImport(r.Context(), name, pw, vault.Default)
 		if err != nil {
+			if errors.Is(err, pki.ErrWrongPassword) {
+				s.auditServerFailure(r, "server.database_import", name+": wrong database password")
+			}
 			openErr(err)
 			return
 		}
@@ -778,14 +809,17 @@ func (s *Server) dbLogin(w http.ResponseWriter, r *http.Request) {
 	kr, m, err := h.UnlockPassword(r.Context(), pw)
 	if err != nil {
 		if errors.Is(err, pki.ErrWrongPassword) {
-			h.Audit(r.Context(), "database.unlock_failed", 0, "password")
+			h.AuditFailure(r.Context(), "database.unlock_failed", 0, "password")
 		}
 		h.Release()
 		openErr(err)
 		return
 	}
 	s.dbLimit.Reset(name)
-	s.openSession(w, r, name, h, kr, m)
+	if !s.openSession(w, r, name, h, kr, m) {
+		back("dblogin.error.audit")
+		return
+	}
 	http.Redirect(w, r, dbPath(name), http.StatusSeeOther)
 }
 
@@ -827,6 +861,15 @@ func (s *Server) convertingPage(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			kr.Wipe()
 			s.log.Error("opening the imported database failed", "db", rep.Target, "err", err)
+			failed()
+			return
+		}
+		if err = h.OpenAudit(r.Context(), kr); err == nil {
+			err = h.Audit(r.Context(), "database.unlock", 0, "imported from "+ds.DBName)
+		}
+		if err != nil {
+			kr.Wipe()
+			h.Release()
 			failed()
 			return
 		}

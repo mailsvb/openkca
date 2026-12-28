@@ -199,7 +199,7 @@ button.block, .button.block { width: 100%; padding: .65rem 1rem; min-height: 2.6
 :is(button, .button):focus-visible { outline: none; box-shadow: var(--ring); }
 
 /* ---------- inputs ---------- */
-input:is([type=password], [type=search], [type=text], [type=email], [type=number], [type=datetime-local], [type=url]), select, textarea {
+input:is([type=password], [type=search], [type=text], [type=email], [type=number], [type=date], [type=datetime-local], [type=url]), select, textarea {
   font: inherit; color: var(--text); background: var(--input-bg);
   border: 1px solid var(--border-strong); border-radius: var(--radius-sm);
   padding: .45rem .65rem; min-height: 2.3rem; min-width: 0; max-width: 100%;
@@ -251,7 +251,7 @@ input[type=file]:hover::file-selector-button { border-color: var(--accent); back
 .badge-supported { background: var(--info-bg); color: var(--info); }
 .badge-upgradable, .badge-warn { background: var(--warn-bg); color: var(--warn); }
 .badge-background { background: var(--accent); color: var(--accent-text); }
-.badge-outdated, .badge-newer, .badge-legacy, .badge-invalid { background: var(--bad-bg); color: var(--bad); }
+.badge-outdated, .badge-newer, .badge-legacy, .badge-invalid, .badge-failure { background: var(--bad-bg); color: var(--bad); }
 .st-status\.revoked, .st-status\.expired, .st-status\.notyet { background: var(--bad-bg); color: var(--bad); }
 .st-status\.expiring { background: var(--warn-bg); color: var(--warn); }
 
@@ -1672,3 +1672,15 @@ a.rel-pill strong { color: var(--accent); }
   .asn1-pos { min-width: 0; }
   .asn1-n > summary, .asn1-leaf { flex-wrap: wrap; }
 }
+
+/* The audit logs. */
+table.audit td { vertical-align: top; }
+table.audit .nowrap { white-space: nowrap; }
+.auditbar .filters input[type=search] { flex: 1 1 9rem; max-width: 18rem; }
+.auditbar .filters :is(select, input[type=date]) { width: auto; }
+.auditbar .newbuttons form { margin: 0; }
+.auditreport > :last-child { margin-bottom: 0; }
+.auditdata summary { color: var(--muted); cursor: pointer; }
+.auditdata dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 2px 10px; margin: 4px 0; }
+.auditdata dt { color: var(--muted); }
+.auditdata dd { margin: 0; overflow-wrap: anywhere; }

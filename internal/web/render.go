@@ -158,6 +158,12 @@ func funcs(pr *i18n.Printer) template.FuncMap {
 			}
 			return t.UTC().Format("2006-01-02 15:04")
 		},
+		"stamp": func(t time.Time) string {
+			if t.IsZero() {
+				return ""
+			}
+			return t.UTC().Format(time.DateTime)
+		},
 		"date": func(t time.Time) string {
 			if t.IsZero() {
 				return ""
@@ -355,6 +361,9 @@ func (s *Server) dbAlerts(ctx context.Context, ds *session.Session, noBackup boo
 	var out []dbAlert
 	if noBackup {
 		out = append(out, dbAlert{ID: "nobackup", Level: "warn", Msg: "methods.nobackup", Link: base + "methods?dialog=newmethod-backup-code", LinkT: "methods.nobackup.link"})
+	}
+	if !ds.Handle.AuditSealed() {
+		out = append(out, dbAlert{ID: "auditkey", Level: "error", Msg: "status.auditkey", Link: base + "audit", LinkT: "status.auditkey.link"})
 	}
 	snap, err := ds.Handle.Snapshot(ctx)
 	if err != nil {

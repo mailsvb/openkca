@@ -757,6 +757,37 @@ check failed.
     test: ["CMD", "/usr/bin/openkca", "healthcheck", "--config", "FILE"]
   ```
 
+## Audit log
+
+The audit logs need no configuration. A syslog server can get a copy of
+every event of every database and of the server:
+
+```yaml
+audit:
+  syslog: tls://syslog.example.org
+  syslog_ca: syslog-ca.pem
+```
+
+| `audit` key | Default | Meaning |
+| ----------- | ------- | ------- |
+| `syslog`    |         | `udp://host[:514]`, `tcp://host[:514]` or `tls://host[:6514]`; empty = none |
+| `syslog_ca` |         | for `tls://`: a PEM file with the CA certificates that the syslog server's certificate is checked against, relative to the configuration file; empty = the system's |
+
+Messages follow RFC 5424: facility 13 (log audit), severity notice, or
+warning for a failure, the action as the message ID and the event as JSON:
+
+```
+<109>1 2026-12-28T14:09:01.123456Z ca1 openkca 812 cert.revoke - {"log":"homelab","id":412,"at":"…","action":"cert.revoke","category":"certs","outcome":"success","actor":"passkey \"MacBook\"","client":"192.0.2.10","item":37,"item_uuid":"…","item_name":"nas","detail":"serial 1F…, reason 1","data":{"reason":1,"reason_name":"keyCompromise","serial":"1F…"},"hash":"…","seal":"…"}
+```
+
+`log` is the database's name, or `(server)`. `id` counts up by one in each
+log, so a gap at the receiver is an event that did not arrive. TCP and TLS
+frame messages with their length (RFC 6587, RFC 5425). While the server
+cannot be reached, up to 4096 events wait in memory and are sent later;
+after that, and when OpenKCA stops before they are sent, events are only in
+the audit log. UDP is neither encrypted nor reliable. Clients never wait for
+the syslog server.
+
 ## Data folder
 
 ```
@@ -766,6 +797,7 @@ check failed.
 ├── old-ca.xdb            an XCA database, imported (and deleted) at its first login
 └── .openkca/               server state (never listed)
     ├── tls.crt, tls.key  self-issued certificate
+    ├── audit.db          the server's audit log
     └── backup/           <name>.<yyyyMMddHHmmss>.okca
 /srv/xca/ca/<database>/<authority ID>/   per-CA folder:
     index.txt, index.txt.attr             certificate index (openssl ocsp -index)

@@ -25,6 +25,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mailsvb/openkca/internal/audit"
 	"github.com/mailsvb/openkca/internal/auth"
 	"github.com/mailsvb/openkca/internal/background"
 	"github.com/mailsvb/openkca/internal/codec"
@@ -138,7 +139,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	ctx := db.WithClient(r.Context(), h.opt.ClientIP(r))
+	ctx := audit.WithActor(audit.WithClient(r.Context(), h.opt.ClientIP(r)), fmt.Sprintf("connector %q", label))
 	r = r.WithContext(ctx)
 	err := h.serve(w, r, label, op)
 	var e *estError
@@ -383,7 +384,7 @@ func (h *Handler) enroll(w http.ResponseWriter, r *http.Request, t *target, old 
 
 // reject records a refused request in the database's audit log.
 func (h *Handler) reject(r *http.Request, t *target, reason string) {
-	t.bg.Handle.Audit(r.Context(), "est.rejected", 0, fmt.Sprintf("connector %s: %s", t.c.Label, reason))
+	t.bg.Handle.AuditFailure(r.Context(), "est.rejected", 0, fmt.Sprintf("connector %s: %s", t.c.Label, reason))
 	h.opt.Log.Warn("EST request refused", "db", t.bg.Name, "label", t.c.Label, "client", h.opt.ClientIP(r), "reason", reason)
 }
 

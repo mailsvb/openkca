@@ -66,12 +66,15 @@ func (h *Handle) SaveTemplate(ctx context.Context, d TemplateData) (int64, error
 	err = h.DB.Write(ctx, func(tx *db.Tx) error {
 		if id == 0 {
 			id, err = tx.InsertTemplate(ctx, d.Name, d.Comment, source, blob)
+		} else {
+			err = tx.UpdateTemplate(ctx, id, d.Name, d.Comment, blob)
+		}
+		if err != nil {
 			return err
 		}
-		return tx.UpdateTemplate(ctx, id, d.Name, d.Comment, blob)
+		return tx.Audit(ctx, "template.save", id, "")
 	})
 	h.changed(ctx)
-	h.auditIf(ctx, err, "template.save", id, "")
 	return id, err
 }
 

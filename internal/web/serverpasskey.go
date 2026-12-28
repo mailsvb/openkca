@@ -17,6 +17,7 @@ import (
 	"github.com/go-webauthn/webauthn/protocol"
 	"github.com/go-webauthn/webauthn/webauthn"
 
+	"github.com/mailsvb/openkca/internal/audit"
 	"github.com/mailsvb/openkca/internal/auth"
 	"github.com/mailsvb/openkca/internal/store"
 )
@@ -150,6 +151,7 @@ func (s *Server) passkeyLoginFinish(w http.ResponseWriter, r *http.Request) {
 	parsed, cred, err := s.verifyServerPasskey(r, ce)
 	if err != nil {
 		s.log.Warn("server login with a passkey failed", logAttrs([]any{"ip", ip}, webauthnErrAttrs(err))...)
+		s.auditServerFailure(r, "server.login_failed", "passkey")
 		s.passkeyRefused(w, r, parsed)
 		return
 	}
@@ -162,12 +164,18 @@ func (s *Server) passkeyLoginFinish(w http.ResponseWriter, r *http.Request) {
 	}
 	if cred.Authenticator.CloneWarning {
 		s.log.Warn("passkey signature counter went backwards: it may be cloned", "label", k.Label, "ip", ip)
+		s.auditServerFailure(r, "server.passkey_clone_warning", k.Label)
 	}
 	if err := s.passkeys.Used(cred.ID, cred.Authenticator.SignCount); err != nil {
 		s.log.Error("saving the server passkeys", "err", err)
 	}
 	s.srvLimit.Reset(ip)
 	ss := s.startServerSession(w, r, "passkey", k.Label)
+	if ss == nil {
+		s.jsonError(w, r, http.StatusInternalServerError, "login.error.audit")
+		return
+	}
+	r = r.WithContext(audit.WithActor(audit.WithClient(r.Context(), ip), ss.Actor))
 	redirect := "/"
 	if prf := prfResult(parsed.ClientExtensionResults); prf != nil {
 		opened := s.openWithServerPasskey(w, r, ss.ID, &k, prf)
@@ -223,12 +231,13 @@ func (s *Server) openWithServerPasskey(w http.ResponseWriter, r *http.Request, s
 		kr, err := h.UnlockSecret(r.Context(), m, prf, m.SignCount)
 		if err != nil {
 			s.log.Warn("server passkey login: database not opened", "db", name, "passkey", k.Label, "ip", ip, "err", err)
-			h.Audit(r.Context(), "database.unlock_failed", 0, "server passkey")
+			h.AuditFailure(r.Context(), "database.unlock_failed", 0, "server passkey")
 			h.Release()
 			continue
 		}
-		s.openSessionFor(w, r, serverID, name, h, kr, m)
-		opened = append(opened, name)
+		if s.openSessionFor(w, r, serverID, name, h, kr, m) {
+			opened = append(opened, name)
+		}
 	}
 	if len(opened) > 0 {
 		s.log.Info("databases opened with the server passkey", "passkey", k.Label, "databases", len(opened), "ip", ip)
@@ -485,6 +494,13 @@ func (s *Server) storeServerPasskey(w http.ResponseWriter, r *http.Request, pars
 		s.jsonError(w, r, http.StatusUnprocessableEntity, key)
 		return k, false
 	}
+	if err := s.auditServer(r.Context(), "server.passkey_add", k.Label+", "+how); err != nil {
+		if _, _, err := s.passkeys.Remove(k.ID); err != nil {
+			s.log.Error("saving the server passkeys", "err", err)
+		}
+		s.jsonError(w, r, http.StatusInternalServerError, "error.internal")
+		return k, false
+	}
 	s.log.Info("server passkey "+how, "label", k.Label, "ip", ip, "aaguid", hex.EncodeToString(k.AAGUID),
 		"algorithm", credentialAlgorithm(cred), "transports", strings.Join(tr, ","),
 		"backup_eligible", cred.Flags.BackupEligible, "backed_up", cred.Flags.BackupState, "prf_enabled", prfEnabled(parsed),
@@ -498,8 +514,19 @@ func (s *Server) passkeyDelete(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	label := r.PathValue("id")
+	for _, k := range s.passkeys.List() {
+		if k.ID == label {
+			label = k.Label
+			if err := s.auditServer(r.Context(), "server.passkey_remove", label); err != nil {
+				s.fail(w, r, err)
+				return
+			}
+		}
+	}
 	k, ok, err := s.passkeys.Remove(r.PathValue("id"))
 	if err != nil {
+		s.auditServerFailure(r, "server.passkey_remove", label)
 		s.fail(w, r, err)
 		return
 	}

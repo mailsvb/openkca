@@ -36,7 +36,12 @@ type CSRIssue struct {
 // IssueCSR signs the CSR's public key with the CA's key under the
 // database keyring and stores the certificate without a private key. It
 // returns the new item's ID and the certificate.
-func (h *Handle) IssueCSR(ctx context.Context, p CSRIssue, kr *vault.Keyring) (int64, []byte, error) {
+func (h *Handle) IssueCSR(ctx context.Context, p CSRIssue, kr *vault.Keyring) (id int64, der []byte, err error) {
+	action := p.Action
+	if action == "" {
+		action = "cert.issue"
+	}
+	defer h.failed(ctx, &err, action, 0)
 	if p.Name == "" {
 		return 0, nil, errors.New("the internal name must not be empty")
 	}
@@ -86,15 +91,9 @@ func (h *Handle) IssueCSR(ctx context.Context, p CSRIssue, kr *vault.Keyring) (i
 	}
 	cr := pki.CertRequest{Subject: subject, SPKI: spki, NotBefore: p.NotBefore, NotAfter: p.NotAfter,
 		Extensions: exts, Hash: hash}
-	der, err := h.signCert(ctx, snap, ca, &cr, kr, nil)
-	if err != nil {
+	if der, err = h.signCert(ctx, snap, ca, &cr, kr, nil); err != nil {
 		return 0, nil, err
 	}
-	action := p.Action
-	if action == "" {
-		action = "cert.issue"
-	}
-	var id int64
 	err = h.DB.Write(ctx, func(tx *db.Tx) error {
 		if id, err = tx.InsertCert(ctx, db.NewCert{Name: p.Name, Comment: p.Comment, Source: db.SourceGenerated, DER: der}); err != nil {
 			return err
@@ -112,7 +111,7 @@ func (h *Handle) IssueCSR(ctx context.Context, p CSRIssue, kr *vault.Keyring) (i
 				return err
 			}
 		}
-		return tx.Audit(ctx, action, id, p.Detail)
+		return tx.Record(ctx, db.AuditEntry{Action: action, ItemID: id, Detail: p.Detail, Data: certData(der, ca)})
 	})
 	h.changed(ctx)
 	if err != nil {

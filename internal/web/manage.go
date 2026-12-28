@@ -6,6 +6,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 
 	"github.com/mailsvb/openkca/internal/store"
@@ -64,6 +65,7 @@ func (s *Server) createDB(w http.ResponseWriter, r *http.Request) {
 		s.log.Error("create database failed", "name", name, "err", err)
 		backTo(w, r, "/new/create", "error=create.error.failed")
 	default:
+		s.auditServer(r.Context(), "server.database_create", name) // the new database's own log has it already
 		s.log.Info("database created", "db", name, "ip", clientIP(r))
 		backTo(w, r, "/", "notice=created&name="+url.QueryEscape(name)+"&db="+url.QueryEscape(name))
 	}
@@ -103,6 +105,13 @@ func (s *Server) importDB(w http.ResponseWriter, r *http.Request) {
 		s.log.Error("import failed", "file", part.FileName(), "err", err)
 		backTo(w, r, "/new/import", "error=import.error.failed")
 	default:
+		if err := s.auditServer(r.Context(), "server.database_upload", name+" from "+part.FileName()); err != nil {
+			if info, err := s.store.Lookup(r.Context(), name); err == nil {
+				os.Remove(info.Path)
+			}
+			backTo(w, r, "/new/import", "error=import.error.failed")
+			return
+		}
 		s.log.Info("database imported", "db", name, "file", part.FileName(), "ip", clientIP(r))
 		backTo(w, r, "/", "notice=imported&name="+url.QueryEscape(name)+"&db="+url.QueryEscape(name))
 	}

@@ -55,6 +55,7 @@
           <span><strong>{{T "user.admin"}}</strong><span class="muted small">{{T "user.signedin"}}</span></span>
         </div>
         <a class="menu-item" href="/passkeys"{{if eq .Title "passkeys.title"}} aria-current="page"{{end}}>{{template "icon" "passkey"}}{{T "user.passkeys"}}</a>
+        <a class="menu-item" href="/events"{{if eq .Title "audit.server.title"}} aria-current="page"{{end}}>{{template "icon" "audit"}}{{T "user.events"}}</a>
         <div class="menu-label">{{T "theme.label"}}</div>
         {{template "theme_switch" false}}
         <hr class="menu-sep">
