@@ -339,8 +339,8 @@
 
 | Database                                | OpenKCA                                       |
 | --------------------------------------- | --------------------------------------------- |
-| OpenKCA `.okca` (schema 8)              | supported                                     |
-| older OpenKCA `.okca` schema (1 to 7)   | upgraded in place when opened, after a backup |
+| OpenKCA `.okca` (schema 9)              | supported                                     |
+| older OpenKCA `.okca` schema (1 to 8)   | upgraded in place when opened, after a backup |
 | XCA schema 5 to 8 (XCA 2.x and later)   | imported into a new `.okca` on first login    |
 | XCA schema below 5, pre-2.0 format      | refused                                       |
 | newer XCA or OpenKCA schema             | refused until supported                       |
@@ -353,7 +353,8 @@ unlock method; schema 4 the `background` unlock method; schema 5 ACME
 connectors with their accounts and orders; schema 6 pre-authorizations and
 repeated checks of ACME clients; schema 7 the audit log's result, actor,
 data and chain of hashes (older entries are taken over); schema 8 the OCSP
-responders and each CA's OCSP setting. An older OpenKCA refuses a database migrated
+responders and each CA's OCSP setting; schema 9 indexes for databases with
+many certificates. An older OpenKCA refuses a database migrated
 to a newer schema; the backup taken before the migration still opens with it.
 
 An OpenKCA database is an SQLite file with its own schema (`internal/db`)

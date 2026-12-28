@@ -558,3 +558,52 @@ func TestMigrateOCSP(t *testing.T) {
 		t.Error("no OCSP setting")
 	}
 }
+
+// TestMigrateIndexes: a migrated file has the indexes of a new one, and the
+// queries that run often use them.
+func TestMigrateIndexes(t *testing.T) {
+	ctx := context.Background()
+	old := schema1DB(t)
+	if changed, err := Migrate(ctx, old, func() error { return nil }); err != nil || !changed {
+		t.Fatalf("migrate: %v %v", changed, err)
+	}
+	fresh := newDB(t)
+	indexes := func(d *sql.DB) string {
+		var out string
+		if err := d.QueryRow(`SELECT group_concat(sql, char(10)) FROM (SELECT sql FROM sqlite_master
+			WHERE type='index' AND sql IS NOT NULL ORDER BY name)`).Scan(&out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	if a, b := indexes(old), indexes(fresh); a != b {
+		t.Errorf("a migrated file has other indexes than a new one:\n%s\n---\n%s", a, b)
+	}
+	for query, index := range map[string]string{
+		"UPDATE items SET stamp=2 WHERE stamp=0":                                                 "items_stamp",
+		"SELECT MAX(stamp) FROM items":                                                           "items_stamp",
+		"SELECT item FROM certs WHERE key=1":                                                     "certs_key",
+		"SELECT item FROM requests WHERE key=1":                                                  "requests_key",
+		"SELECT item FROM certs WHERE issuer=1 AND serial='01'":                                  "certs_issuer",
+		"SELECT item FROM certs WHERE connector=1 AND not_after<'2'":                             "certs_connector",
+		"SELECT COUNT(*) FROM acme_orders WHERE status IN ('pending', 'ready') AND expires<='2'": "acme_orders_open",
+	} {
+		rows, err := fresh.Query("EXPLAIN QUERY PLAN " + query)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var plan strings.Builder
+		for rows.Next() {
+			var id, parent, unused int
+			var detail string
+			if err := rows.Scan(&id, &parent, &unused, &detail); err != nil {
+				t.Fatal(err)
+			}
+			fmt.Fprintln(&plan, detail)
+		}
+		rows.Close()
+		if !slices.Contains(strings.Fields(plan.String()), index) {
+			t.Errorf("%s does not use %s: %s", query, index, plan.String())
+		}
+	}
+}

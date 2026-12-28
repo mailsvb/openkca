@@ -49,8 +49,8 @@ const ApplicationID = 0x6f6b6331
 // order (newAuthz) and the rounds in which challenges are checked; schema
 // 7 the audit log's outcome, actor, data and hash chain (package audit);
 // schema 8 the OCSP responders and what a CA answers about unknown
-// certificates.
-const Schema = 8
+// certificates; schema 9 indexes for databases with many certificates.
+const Schema = 9
 
 var ddl = []string{
 	`CREATE TABLE settings (
@@ -114,7 +114,7 @@ var ddl = []string{
 	`CREATE INDEX certs_subject ON certs (subject)`,
 	`CREATE INDEX certs_issuer_name ON certs (issuer_name)`,
 	`CREATE INDEX certs_key_fingerprint ON certs (key_fingerprint)`,
-	`CREATE INDEX certs_issuer ON certs (issuer)`,
+	certsIssuerDDL,
 	`CREATE INDEX certs_issuer_serial ON certs (issuer_name, serial)`,
 	`CREATE TABLE authorities (
 		cert       INTEGER PRIMARY KEY REFERENCES certs (item) ON DELETE CASCADE,
@@ -173,7 +173,7 @@ func Create(ctx context.Context, db *sql.DB, settings map[string]string, methods
 		return err
 	}
 	defer sqlTx.Rollback()
-	for _, stmt := range slices.Concat(ddl, audit.DDL, acmeDDL, acmeAuthzDDL, []string{ocspDDL, ocspIndexDDL}) {
+	for _, stmt := range slices.Concat(ddl, audit.DDL, acmeDDL, acmeAuthzDDL, []string{ocspDDL, ocspIndexDDL}, indexDDL) {
 		if _, err := sqlTx.ExecContext(ctx, stmt); err != nil {
 			return fmt.Errorf("db: create: %w", err)
 		}
@@ -527,6 +527,32 @@ func migrateProofs(ctx context.Context, t *Tx) error {
 	return nil
 }
 
+// certsIssuerDDL finds a CA's certificates, and among them a serial number.
+const certsIssuerDDL = `CREATE INDEX certs_issuer ON certs (issuer, serial)`
+
+// indexDDL creates the indexes that keep what happens often from reading
+// whole tables: stamping the items of a write, purging items (whatever
+// uses a key loses the link), cleaning up a connector's expired
+// certificates and ending the ACME orders whose time is up.
+var indexDDL = []string{
+	`CREATE INDEX items_stamp ON items (stamp)`,
+	`CREATE INDEX certs_key ON certs (key)`,
+	`CREATE INDEX requests_key ON requests (key)`,
+	`CREATE INDEX certs_connector ON certs (connector, not_after)`,
+	`CREATE INDEX acme_orders_open ON acme_orders (expires) WHERE status IN ('pending', 'ready')`,
+}
+
+// migrateIndexes upgrades schema 8 to 9: the indexes of indexDDL, and the
+// serial number in certs_issuer.
+func migrateIndexes(ctx context.Context, t *Tx) error {
+	for _, stmt := range slices.Concat([]string{`DROP INDEX certs_issuer`, certsIssuerDDL}, indexDDL) {
+		if _, err := t.ExecContext(ctx, stmt); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // A migration step upgrades a database by one schema version, inside the
 // transaction Migrate runs it in.
 type step func(ctx context.Context, t *Tx) error
@@ -534,7 +560,7 @@ type step func(ctx context.Context, t *Tx) error
 // steps upgrade schema MinMigratable+i to MinMigratable+i+1. Append a
 // step for every schema change (and raise Schema to match); a reset before
 // the first release empties the list again.
-var steps = []step{migrateConnectors, migrateServerPasskey, migrateBackground, migrateACME, migrateProofs, migrateAudit, migrateOCSP}
+var steps = []step{migrateConnectors, migrateServerPasskey, migrateBackground, migrateACME, migrateProofs, migrateAudit, migrateOCSP, migrateIndexes}
 
 // MinMigratable is the oldest OpenKCA schema Migrate upgrades.
 const MinMigratable = 1
