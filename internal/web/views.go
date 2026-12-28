@@ -1,7 +1,9 @@
 package web
 
 import (
+	"crypto/sha256"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"slices"
@@ -131,18 +133,21 @@ func truthy(s string) bool {
 	return false
 }
 
-func statusOf(c *db.Cert, info *pki.CertInfo, revs map[string]*db.Revocation, snap *db.Snapshot, now time.Time) certStatus {
+// noExpiry reports whether a certificate has no expiry date.
+func noExpiry(c *db.Cert) bool { return c.NotAfter.Equal(pki.NoExpiry) }
+
+func statusOf(c *db.Cert, revs map[string]*db.Revocation, snap *db.Snapshot, now time.Time) certStatus {
 	st := certStatus{Status: "status.valid"}
 	if r, ok := revs[revKey(c.IssuerID, c.Serial)]; ok && c.IssuerID != c.ID {
 		st.Revoked, st.Status, st.Unusable = r, "status.revoked", true
 	}
 	colors := !truthy(snap.Settings["no_expire_colors"])
 	switch {
-	case info.NoExpiry:
+	case noExpiry(c):
 		if colors {
 			st.After = "exp-none"
 		}
-	case info.NotAfter.Before(now):
+	case c.NotAfter.Before(now):
 		if st.Revoked == nil {
 			st.Status = "status.expired"
 		}
@@ -150,7 +155,7 @@ func statusOf(c *db.Cert, info *pki.CertInfo, revs map[string]*db.Revocation, sn
 		if colors {
 			st.After = "exp-red"
 		}
-	case expiryWarn(snap.Settings["cert_expiry"], info.NotBefore, info.NotAfter).Before(now):
+	case expiryWarn(snap.Settings["cert_expiry"], c.NotBefore, c.NotAfter).Before(now):
 		if st.Revoked == nil {
 			st.Status = "status.expiring"
 		}
@@ -158,7 +163,7 @@ func statusOf(c *db.Cert, info *pki.CertInfo, revs map[string]*db.Revocation, sn
 			st.After = "exp-yellow"
 		}
 	}
-	if info.NotBefore.After(now) {
+	if c.NotBefore.After(now) {
 		if st.Revoked == nil {
 			st.Status = "status.notyet"
 		}
@@ -171,7 +176,8 @@ func statusOf(c *db.Cert, info *pki.CertInfo, revs map[string]*db.Revocation, sn
 
 func revKey(caID int64, serial string) string { return strconv.FormatInt(caID, 10) + "/" + serial }
 
-// index holds lookups derived from a snapshot.
+// index holds lookups derived from a snapshot, for one request only: it is
+// not safe for concurrent use.
 type index struct {
 	snap     *db.Snapshot
 	names    map[int64]string
@@ -180,13 +186,13 @@ type index struct {
 	revs     map[string]*db.Revocation
 	useCount map[int64]int
 	children map[int64][]*db.Cert
-	info     map[int64]*pki.CertInfo
+	infos    map[int64]*pki.CertInfo // the certificates parsed so far, see info
 }
 
 func newIndex(snap *db.Snapshot) *index {
 	ix := &index{snap: snap, names: map[int64]string{}, certs: map[int64]*db.Cert{}, keys: map[int64]*db.Key{},
 		revs: map[string]*db.Revocation{}, useCount: map[int64]int{}, children: map[int64][]*db.Cert{},
-		info: map[int64]*pki.CertInfo{}}
+		infos: map[int64]*pki.CertInfo{}}
 	for _, k := range snap.Keys {
 		ix.names[k.ID], ix.keys[k.ID] = k.Name, k
 	}
@@ -198,7 +204,6 @@ func newIndex(snap *db.Snapshot) *index {
 	}
 	for _, c := range snap.Certs {
 		ix.names[c.ID], ix.certs[c.ID] = c.Name, c
-		ix.info[c.ID] = pki.DescribeCert(c.DER)
 		if c.KeyID != 0 {
 			ix.useCount[c.KeyID]++
 		}
@@ -218,6 +223,25 @@ func newIndex(snap *db.Snapshot) *index {
 		ix.revs[revKey(r.CAID, r.Serial)] = r
 	}
 	return ix
+}
+
+// info describes a certificate of the snapshot. Parsing is slow, so it is
+// done on first use only; lists use the fields stored in db.Cert instead.
+func (ix *index) info(c *db.Cert) *pki.CertInfo {
+	info := ix.infos[c.ID]
+	if info == nil {
+		info = pki.DescribeCert(c.DER)
+		ix.infos[c.ID] = info
+	}
+	return info
+}
+
+// matchesCert reports whether a certificate's names, comment, subject,
+// serial number or SHA-256 fingerprint contain q. The subject's text and
+// the fingerprint are only made when the search gets that far.
+func matchesCert(q string, c *db.Cert) bool {
+	return matches(q, c.Name, c.Comment, c.Serial) || matches(q, pki.FormatName(c.Subject)) ||
+		matches(q, strings.ReplaceAll(fmt.Sprintf("% X", sha256.Sum256(c.DER)), " ", ":"))
 }
 
 func matches(q string, fields ...string) bool {
@@ -334,18 +358,16 @@ func (s *Server) listData(w http.ResponseWriter, r *http.Request, tab, dialog st
 				return
 			}
 			seen[c.ID] = true
-			info := ix.info[c.ID]
-			st := statusOf(c, info, ix.revs, snap, now)
-			show := matches(q, c.Name, c.Comment, info.SubjectText, info.Serial, info.Fingerprints.SHA256) &&
-				!(hideUnusable && st.Unusable)
+			st := statusOf(c, ix.revs, snap, now)
+			show := !(hideUnusable && st.Unusable) && matchesCert(q, c)
 			if show {
-				notAfter := info.NotAfter.UTC().Format("2006-01-02")
-				if info.NoExpiry {
+				notAfter := c.NotAfter.UTC().Format("2006-01-02")
+				if noExpiry(c) {
 					notAfter = "—"
 				}
 				row := Row{ID: c.ID, Depth: depth, ParentID: parent, Unusable: st.Unusable, Cells: map[string]string{
-					"name": c.Name, "cn": info.CommonName, "ca": boolKey(c.CA), "serial": c.Serial,
-					"notbefore": info.NotBefore.UTC().Format("2006-01-02"), "notafter": notAfter,
+					"name": c.Name, "cn": pki.CommonName(c.Subject), "ca": boolKey(c.CA), "serial": c.Serial,
+					"notbefore": c.NotBefore.UTC().Format("2006-01-02"), "notafter": notAfter,
 					"status": st.Status, "key": ix.names[c.KeyID], "comment": c.Comment,
 				}, Classes: map[string]string{"notafter": st.After, "notbefore": st.Before}}
 				if c.Authority != nil && c.CA {
@@ -542,16 +564,15 @@ func (d *detail) canOpen(name string) bool {
 
 // certRow describes a certificate for a table of related items.
 func certRow(c *db.Cert, ix *index, snap *db.Snapshot, now time.Time) usedRow {
-	u := usedRow{ID: c.ID, Name: ix.names[c.ID], Kind: "cert"}
-	if info := ix.info[c.ID]; info != nil {
-		u.SubjectCN, u.IssuerCN = cnOf(info.Subject), info.IssuerText
-		u.NotAfter, u.NoExpiry = info.NotAfter, info.NoExpiry
-		u.Status = statusOf(c, info, ix.revs, snap, now)
-		if c.IssuerID == c.ID {
-			u.IssuerCN = u.SubjectCN
-		} else if ii := ix.info[c.IssuerID]; ii != nil && cnOf(ii.Subject) != "" {
-			u.IssuerCN = cnOf(ii.Subject)
-		}
+	u := usedRow{ID: c.ID, Name: ix.names[c.ID], Kind: "cert", SubjectCN: pki.CommonName(c.Subject),
+		NotAfter: c.NotAfter, NoExpiry: noExpiry(c), Status: statusOf(c, ix.revs, snap, now)}
+	if c.IssuerID == c.ID {
+		u.IssuerCN = u.SubjectCN
+	} else if ca := ix.certs[c.IssuerID]; ca != nil {
+		u.IssuerCN = pki.CommonName(ca.Subject)
+	}
+	if u.IssuerCN == "" && c.IssuerID != c.ID {
+		u.IssuerCN = ix.info(c).IssuerText
 	}
 	return u
 }
@@ -678,9 +699,9 @@ func (s *Server) itemDetail(w http.ResponseWriter, r *http.Request) (*detail, st
 	for _, c := range snap.Certs {
 		if c.ID == id {
 			d.Item, d.Kind, d.Cert, tab = c.Item, "cert", c, "certs"
-			d.CertInfo = ix.info[c.ID]
+			d.CertInfo = ix.info(c)
 			d.Subject = d.CertInfo.Subject
-			d.Status = statusOf(c, d.CertInfo, ix.revs, snap, time.Now())
+			d.Status = statusOf(c, ix.revs, snap, time.Now())
 			if c.IssuerID != 0 && c.IssuerID != c.ID {
 				d.Links["issuer"] = plk(c.IssuerID)
 			}

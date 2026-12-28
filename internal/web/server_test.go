@@ -28,7 +28,7 @@ import (
 
 const serverPassword = "serverpass1"
 
-func newTestServer(t *testing.T, opts ...func(*Config)) (*httptest.Server, *Server) {
+func newTestServer(t testing.TB, opts ...func(*Config)) (*httptest.Server, *Server) {
 	t.Helper()
 	dir := t.TempDir()
 	for _, name := range []string{"sample.xdb", "variants.xdb", "legacy.xdb"} {

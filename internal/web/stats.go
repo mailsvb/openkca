@@ -91,19 +91,29 @@ func (s *Server) runStats(ctx context.Context) {
 // certState classifies a certificate like the certificate list does
 // (statusOf): revoked, expired, expiring or valid; one that is not valid
 // yet counts as valid.
-func certState(c *db.Cert, info *pki.CertInfo, revs map[string]*db.Revocation, settings map[string]string, now time.Time) string {
+func certState(c *db.Cert, revs map[string]*db.Revocation, settings map[string]string, now time.Time) string {
 	if _, ok := revs[revKey(c.IssuerID, c.Serial)]; ok && c.IssuerID != c.ID {
 		return "revoked"
 	}
 	switch {
-	case info.NoExpiry:
+	case noExpiry(c):
 		return "valid"
-	case info.NotAfter.Before(now):
+	case c.NotAfter.Before(now):
 		return "expired"
-	case expiryWarn(settings["cert_expiry"], info.NotBefore, info.NotAfter).Before(now):
+	case expiryWarn(settings["cert_expiry"], c.NotBefore, c.NotAfter).Before(now):
 		return "expiring"
 	}
 	return "valid"
+}
+
+// certKey describes a certificate's public key without decoding the rest of
+// the certificate, unless Go's parser rejects it.
+func certKey(c *db.Cert) pki.PublicKeyInfo {
+	spki, err := pki.CertSPKI(c.DER)
+	if err != nil {
+		return pki.DescribeCert(c.DER).PublicKey
+	}
+	return pki.DescribePublicKey(spki)
 }
 
 // keyFamily names a certificate's key type for the chart.
@@ -156,10 +166,9 @@ func (s *Server) computeStats(ctx context.Context, now time.Time) *certStats {
 			revs[revKey(r.CAID, r.Serial)] = r
 		}
 		for _, c := range snap.Certs {
-			ci := pki.DescribeCert(c.DER)
 			st.Total++
-			status[certState(c, ci, revs, snap.Settings, now)]++
-			keys[keyFamily(ci.PublicKey)]++
+			status[certState(c, revs, snap.Settings, now)]++
+			keys[keyFamily(certKey(c))]++
 		}
 	}
 	for _, k := range statusOrder {
