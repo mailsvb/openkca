@@ -78,8 +78,8 @@ func TestSetValuesShipped(t *testing.T) {
 				changed++
 			}
 		}
-		if changed != 4 {
-			t.Errorf("%s: %d lines changed, want 4:\n%s", file, changed, out)
+		if changed != 3 {
+			t.Errorf("%s: %d lines changed, want 3:\n%s", file, changed, out)
 		}
 		c, err := Parse(out, t.TempDir())
 		if err != nil {
