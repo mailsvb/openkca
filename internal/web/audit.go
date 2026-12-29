@@ -34,7 +34,7 @@ func (s *Server) recordServer(ctx context.Context, e db.AuditEntry) (int64, erro
 func (s *Server) auditServerFailure(r *http.Request, action, detail string) {
 	ctx := audit.WithClient(r.Context(), clientIP(r))
 	if ss := serverSession(r); ss != nil {
-		ctx = audit.WithActor(ctx, ss.Actor)
+		ctx = audit.WithActor(ctx, s.actor(ss))
 	} else {
 		ctx = audit.WithActor(ctx, "unknown")
 	}

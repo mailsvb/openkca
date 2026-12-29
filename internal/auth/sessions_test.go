@@ -52,10 +52,10 @@ func TestSessionsEnd(t *testing.T) {
 	s := NewSessions(time.Hour)
 	s.Max = 10 * time.Hour
 	ended := map[string]string{}
-	s.OnEnd = func(ss *ServerSession, reason string) { ended[ss.Actor] = reason }
+	s.OnEnd = func(ss *ServerSession, reason string) { ended[ss.Method] = reason }
 	tokens := map[string]string{}
 	add := func(actor, passkey string, created, seen time.Duration) *ServerSession {
-		ss, token := s.Create(Login{Actor: actor, Passkey: passkey, Client: "192.0.2.1"})
+		ss, token := s.Create(Login{Method: actor, Passkey: passkey, Client: "192.0.2.1"})
 		tokens[actor] = token
 		ss.created, ss.lastSeen = time.Now().Add(-created), time.Now().Add(-seen)
 		return ss
@@ -88,7 +88,7 @@ func TestSessionsEnd(t *testing.T) {
 // The server keeps only a hash of the token, which is no token itself.
 func TestSessionToken(t *testing.T) {
 	s := NewSessions(time.Hour)
-	ss, token := s.Create(Login{Actor: "password"})
+	ss, token := s.Create(Login{Method: "password"})
 	if ss.ID == token || s.Get(token) != ss || s.Get(ss.ID) != nil || s.Get("") != nil {
 		t.Fatal("a session's ID works as its token")
 	}

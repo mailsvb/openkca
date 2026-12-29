@@ -43,9 +43,10 @@ func selfIssuedFiles(path string) (cert, key string) {
 }
 
 // applyFirstRun writes the configuration file at path, an absolute path,
-// with the wizard's answers and the default ports. Plain HTTP removes the
+// with the wizard's answers and the default ports, and the administrator's
+// account. Plain HTTP removes the
 // self-issued certificate the wizard was served with.
-func applyFirstRun(path string, pw []byte, https bool, rpID string) error {
+func applyFirstRun(path, username string, pw []byte, https bool, rpID string) error {
 	cur, err := loadCurrent(path)
 	if err != nil {
 		return err
@@ -55,9 +56,8 @@ func applyFirstRun(path string, pw []byte, https bool, rpID string) error {
 	}
 	next := cur.values
 	next.HTTPS = https
-	next.PasswordHash = auth.HashPassword(pw)
 	next.RPID = rpID
-	if _, err := writeSettings(cur, next); err != nil {
+	if _, err := writeSettings(cur, next, admin{username, auth.HashPassword(pw)}); err != nil {
 		return err
 	}
 	if !https {
@@ -93,7 +93,9 @@ func firstRun(ctx context.Context, path string, log *slog.Logger) error {
 		return err
 	}
 	wiz, err := web.NewWizard(web.WizardConfig{Catalog: cat, Token: token, Logger: log,
-		Apply: func(pw []byte, https bool, rpID string) error { return applyFirstRun(path, pw, https, rpID) }})
+		Apply: func(username string, pw []byte, https bool, rpID string) error {
+			return applyFirstRun(path, username, pw, https, rpID)
+		}})
 	if err != nil {
 		return err
 	}

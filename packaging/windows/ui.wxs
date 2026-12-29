@@ -2,7 +2,7 @@
 <!--
   The installer's dialogs: WixUI's welcome, progress and maintenance
   dialogs around SettingsDlg, which asks for HTTPS, the TLS certificate and
-  key, the ports and the server password on the first install. An upgrade
+  key, the ports and the administrator's password on the first install. An upgrade
   keeps the configuration and skips it.
 -->
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
@@ -49,7 +49,7 @@
         <Control Id="BannerBitmap" Type="Bitmap" X="0" Y="0" Width="370" Height="44" TabSkip="no" Text="WixUI_Bmp_Banner" />
         <Control Id="BannerLine" Type="Line" X="0" Y="44" Width="370" Height="0" />
         <Control Id="Title" Type="Text" X="15" Y="6" Width="280" Height="15" Transparent="yes" NoPrefix="yes"
-                 Text="{\WixUI_Font_Title}Web UI and server password" />
+                 Text="{\WixUI_Font_Title}Web UI and administrator password" />
         <Control Id="Description" Type="Text" X="25" Y="23" Width="280" Height="15" Transparent="yes" NoPrefix="yes"
                  Text="How OpenKCA serves its web UI. Change it later with: openkca setup" />
 
@@ -69,12 +69,12 @@
         <Control Id="CrlPortLabel" Type="Text" X="185" Y="128" Width="110" Height="12" Text="C&amp;RL port (HTTP, 0 = off):" />
         <Control Id="CrlPort" Type="Edit" X="300" Y="126" Width="50" Height="15" Property="OKCA_CRL_PORT" Integer="yes" />
 
-        <Control Id="PasswordLabel" Type="Text" X="20" Y="152" Width="100" Height="12" Text="Server pass&amp;word:" />
+        <Control Id="PasswordLabel" Type="Text" X="20" Y="152" Width="100" Height="12" Text="Admin pass&amp;word:" />
         <Control Id="Password" Type="Edit" X="120" Y="150" Width="230" Height="15" Property="OKCA_PASSWORD" Password="yes" />
         <Control Id="Password2Label" Type="Text" X="20" Y="170" Width="100" Height="12" Text="Re&amp;peat:" />
         <Control Id="Password2" Type="Edit" X="120" Y="168" Width="230" Height="15" Property="OKCA_PASSWORD2" Password="yes" />
         <Control Id="PasswordHint" Type="Text" X="120" Y="185" Width="230" Height="24" NoPrefix="yes"
-                 Text="At least 8 characters. It protects the whole web UI; the databases have passwords of their own." />
+                 Text="At least 8 characters. Sign in to the web UI as admin; the username can be changed there." />
 
         <Control Id="BottomLine" Type="Line" X="0" Y="234" Width="370" Height="0" />
         <Control Id="Back" Type="PushButton" X="180" Y="243" Width="56" Height="17" Text="!(loc.WixUIBack)">
@@ -83,11 +83,11 @@
         <Control Id="Next" Type="PushButton" X="236" Y="243" Width="56" Height="17" Default="yes" Text="!(loc.WixUINext)">
           <!-- the last problem found is shown; setup checks the rest -->
           <Publish Property="OKCA_ERROR" Value="{}" Order="1" />
-          <Publish Property="OKCA_ERROR" Value="The server password and its repetition differ." Order="2"
+          <Publish Property="OKCA_ERROR" Value="The password and its repetition differ." Order="2"
                    Condition="OKCA_PASSWORD &lt;&gt; OKCA_PASSWORD2" />
-          <Publish Property="OKCA_ERROR" Value="The server password must not contain a double quote or end with a backslash." Order="3"
+          <Publish Property="OKCA_ERROR" Value="The password must not contain a double quote or end with a backslash." Order="3"
                    Condition="OKCA_PASSWORD &gt;&lt; OKCA_QUOTE OR OKCA_PASSWORD &gt;&gt; OKCA_BACKSLASH" />
-          <Publish Property="OKCA_ERROR" Value="Enter a server password of at least 8 characters." Order="4"
+          <Publish Property="OKCA_ERROR" Value="Enter a password of at least 8 characters." Order="4"
                    Condition="NOT OKCA_PASSWORD" />
           <Publish Property="OKCA_ERROR" Value="Give both the TLS certificate and its key, or neither for a self-issued certificate." Order="5"
                    Condition="OKCA_HTTPS AND ((OKCA_TLS_CERT AND NOT OKCA_TLS_KEY) OR (OKCA_TLS_KEY AND NOT OKCA_TLS_CERT))" />

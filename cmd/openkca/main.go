@@ -3,8 +3,9 @@
 // config).
 //
 //	openkca [serve] [--config FILE]   run the server
-//	openkca setup [--config FILE]     ask for HTTPS, the ports and the server password
-//	openkca set-password              print a server password hash for general.password_hash
+//	openkca setup [--config FILE]     ask for HTTPS, the ports and the administrator's username and password
+//	openkca set-password [--config FILE]
+//	                                  set a new password for the administrator
 //	openkca healthcheck [--config FILE]
 //	                                  check that the running server answers (exit status 0 or 1)
 //	openkca version                   print the version
@@ -17,11 +18,11 @@
 // The first start, without a configuration file in a writable folder,
 // serves a setup wizard over HTTPS on :9080 with the self-issued
 // certificate. Its URL carries a one-time token and is printed to the
-// console and the log. The wizard asks for the server password, HTTPS or
-// plain HTTP and the WebAuthn rp_id, writes the default configuration with
-// them (CRLs and OCSP on :9081), and the server starts on the same port. Started in
-// a terminal with a configuration file without a server password, the
-// server asks for the password.
+// console and the log. The wizard asks for the administrator's username and
+// password, HTTPS or plain HTTP and the WebAuthn rp_id, writes the account
+// and the default configuration (CRLs and OCSP on :9081), and the server
+// starts on the same port. Started in a terminal with a configuration file
+// but without an administrator, the server asks for the account.
 package main
 
 import (
@@ -104,28 +105,8 @@ func readPassword(prompt string) ([]byte, error) {
 	return []byte(strings.TrimRight(line, "\r\n")), nil
 }
 
-// setPassword reads a new server password and prints its hash as the
-// line to put into the general section of the configuration file.
-func setPassword(args []string) error {
-	fs := flag.NewFlagSet("set-password", flag.ExitOnError)
-	fs.Parse(args)
-	if fs.NArg() > 0 {
-		return errors.New("set-password takes no arguments")
-	}
-	pw, err := newPassword("New server password: ", false)
-	if err != nil {
-		return err
-	}
-	defer clear(pw)
-	if stdinIsTerminal() {
-		fmt.Fprintln(os.Stderr, "Put this line into the general section of the configuration file:")
-	}
-	fmt.Printf("  password_hash: %q\n", auth.HashPassword(pw))
-	return nil
-}
-
-// newPassword reads a new server password, twice on a terminal. With
-// optional, an empty answer returns nil.
+// newPassword reads a new password for the administrator, twice on a
+// terminal. With optional, an empty answer returns nil.
 func newPassword(prompt string, optional bool) ([]byte, error) {
 	pw, err := readPassword(prompt)
 	if err != nil {
@@ -134,9 +115,9 @@ func newPassword(prompt string, optional bool) ([]byte, error) {
 	if optional && len(pw) == 0 {
 		return nil, nil
 	}
-	if len(pw) < 8 {
+	if len(pw) < auth.MinPassword {
 		clear(pw)
-		return nil, errors.New("the server password must have at least 8 characters")
+		return nil, errShortPassword
 	}
 	if stdinIsTerminal() {
 		again, err := readPassword("Repeat: ")
@@ -152,6 +133,9 @@ func newPassword(prompt string, optional bool) ([]byte, error) {
 	}
 	return pw, nil
 }
+
+// errShortPassword refuses a new password.
+var errShortPassword = fmt.Errorf("the password must have at least %d characters", auth.MinPassword)
 
 // configPath parses the --config flag, the only command line option.
 func configPath(fs *flag.FlagSet, args []string) (string, error) {
@@ -195,8 +179,8 @@ func serve(args []string) error {
 	if err != nil {
 		return err
 	}
-	if cfg.General.PasswordHash == "" && stdinIsTerminal() {
-		fmt.Fprintf(os.Stderr, "%s has no server password yet.\n", cfg.File)
+	if cfg.General.PasswordHash == "" && stdinIsTerminal() && !hasAccount(cfg) {
+		fmt.Fprintln(os.Stderr, "There is no administrator account yet.")
 		if _, err := firstSetup(cfg.File); err != nil {
 			return err
 		}
@@ -205,6 +189,13 @@ func serve(args []string) error {
 		return err
 	}
 	return run(ctx, cfg, log)
+}
+
+// hasAccount reports whether there is an administrator, or a file that
+// should hold one: prepare says what is wrong with it.
+func hasAccount(cfg *config.Config) bool {
+	accounts, err := auth.OpenAccount(cfg.General.DataDir)
+	return err != nil || accounts.Exists()
 }
 
 // prepare loads the configuration at path and checks that it can be served.
@@ -218,12 +209,6 @@ func prepare(path string, log *slog.Logger) (*config.Config, error) {
 	}
 	if w := cfg.CheckPermissions(); w != "" {
 		log.Warn(w)
-	}
-	switch h := cfg.General.PasswordHash; {
-	case h == "":
-		return nil, errors.New("general.password_hash is missing; run \"openkca setup --config " + cfg.File + "\" in a terminal")
-	case !auth.ValidHash(h):
-		return nil, errors.New("general.password_hash is not a hash made by \"openkca set-password\"")
 	}
 	return cfg, nil
 }
@@ -256,6 +241,10 @@ func run(ctx context.Context, cfg *config.Config, log *slog.Logger) error {
 		return err
 	}
 	st.BaseURLs = cfg.CRL.BaseURLs
+	accounts, err := openAccount(cfg, log)
+	if err != nil {
+		return err
+	}
 	// The server's audit log, and a copy of every audit event for syslog.
 	var sink audit.Sink
 	if cfg.Audit.Syslog != "" {
@@ -320,7 +309,7 @@ func run(ctx context.Context, cfg *config.Config, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	srv, err := web.New(web.Config{Store: st, PasswordHash: g.PasswordHash, Catalog: cat, IdleTimeout: g.IdleTimeout, MaxSession: g.MaxSession,
+	srv, err := web.New(web.Config{Store: st, Account: accounts, Catalog: cat, IdleTimeout: g.IdleTimeout, MaxSession: g.MaxSession,
 		NoDeviceBinding: g.NoDeviceBinding(),
 		MaxUpload:       g.MaxUploadMB << 20, Logger: log, CRLAlerts: monitor.Alerts, TrustedProxies: g.Proxies,
 		WebAuthn:   web.WebAuthnConfig{RPID: g.WebAuthn.RPID, RPName: g.WebAuthn.RPName, Origins: g.WebAuthn.Origins, KeepLocked: g.WebAuthn.KeepLocked()},

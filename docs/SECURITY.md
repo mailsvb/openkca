@@ -2,11 +2,15 @@
 
 [← Back to README](../README.md)
 
-- One server password protects the whole UI; a database's unlock methods
+- One administrator account protects the whole UI, with a username and an
+  Argon2id-hashed password in `data/.openkca/server-users.json` (readable by
+  the owner only). A wrong username and a wrong password get the same answer
+  after the same work; only the server log and the audit log say which it
+  was, without the name that was typed. A database's unlock methods
   still apply after it. Both logins are rate limited: 5 failures a minute, for the server
   per client address (per /64 network with IPv6), for a database per
   database. Every attempt counts before it is checked, so parallel ones do not get
-  around it. After 30 wrong server passwords a minute from any addresses,
+  around it. After 30 failed logins a minute from any addresses,
   each check takes a second longer. The server login, the databases and the EST
   connectors each run at most two Argon2id computations at a time, so parallel attempts cannot exhaust memory.
 - Forms sent by another website are refused (`Sec-Fetch-Site`, or `Origin`
@@ -33,34 +37,43 @@
   way.
   It needs HTTPS with a certificate the browser trusts: Chrome does not bind
   after a certificate warning was clicked away. Other browsers go on
-  with the session cookie alone; *Sessions* shows which are bound.
+  with the session cookie alone; the *Profile* page shows which are bound.
   `general.device_bound_sessions: false` turns it off.
 - A page asks how long its session lasts without making it last longer. When
   it ended, or with *Lock now*, the databases are closed, their keys wiped and
   the page is covered until the user signed in again. What was typed stays
   in the page meanwhile, in the browser's memory only.
 - The page to return to after a login must be a path on this server.
-- *Sessions* in the account menu lists every signed-in browser and ends
-  single ones or all others.
+- The *Profile* page lists every signed-in browser and ends single ones or
+  all others. A new password ends all others by itself.
+- A signed-in browser alone changes nothing about the account: a new
+  username or password and adding or removing a passkey each need the
+  current password, or a registered passkey with user verification. A
+  passkey approves just that one change, once, within 2 minutes, and only
+  for who asked. So any registered passkey can also set a new password:
+  remove the passkey of a lost device. Failed confirmations count toward
+  the login rate limit, and all are in the server's audit log.
+- A forgotten password is replaced on the server with
+  `openkca set-password` or `openkca setup`: whoever can write the data
+  folder controls the account.
 - Before anyone is signed in, the login reads at most 64 KiB of a request,
   and nothing from an address that is rate limited.
-- With `general.webauthn.rp_id` set, passkeys can replace the server
-  password at the login (any number of devices, up to 32). They prove who
+- With `general.webauthn.rp_id` set, passkeys can replace username
+  and password at the login (any number of devices, up to 32). They prove who
   signs in (discoverable WebAuthn assertion with user verification), and
   open only the databases that let them (below).
   `data/.openkca/server-passkeys.json` holds only their public keys and the
-  salt the logins evaluate the passkeys' PRF over. Adding one needs the server password: typed into
-  the form, or at the login of this session less than 2 minutes before, when
+  salt the logins evaluate the passkeys' PRF over. Adding one needs a confirmation (above), or the
+  password typed at the login of this session less than 2 minutes before, when
   the browser's password manager adds a passkey on its own (an automatic
-  upgrade, once per login). A session opened with a passkey cannot add one
-  without typing the password, so a stolen session cannot add a passkey of
+  upgrade, once per login). A stolen session thus cannot add a passkey of
   its own. Signing in with a passkey always needs user verification. Failed
   passkey logins count toward the same rate limit as the password. The
   password always keeps working; a synced passkey makes the account it
-  syncs with a way into the server login. Removing one needs the server
-  password too and signs out the other browsers that signed in with it.
+  syncs with a way into the server login. Removing one needs a
+  confirmation too and signs out the other browsers that signed in with it.
 - The browser is told through the WebAuthn Signal API which passkeys are
-  still registered: the Passkeys page and every passkey login list the
+  still registered: the Profile page and every passkey login list the
   server login's passkeys, each database's Methods page lists its security
   keys and passkeys, and the password manager deletes the others. A passkey
   the server login does not know is reported as unknown only if it was made
@@ -74,7 +87,7 @@
   and that output wraps the database's data key as for a database passkey.
   The method is added like any other: after a confirmation, with a touch
   of that passkey. It is bound to that one passkey's PRF
-  secret, so neither the server password nor another passkey opens the
+  secret, so neither the administrator's password nor another passkey opens the
   database, and adding a server passkey gives no access to databases. At
   the login the output opens each such database and is cleared; it is not
   kept in the session. A login without a PRF output (a security key in

@@ -8,7 +8,7 @@ line option of `serve`. The rpm, MSI and container builds read their
 package's file instead (`/var/lib/openkca/config.yaml` for the rpm and the
 container, `C:\ProgramData\OpenKCA\config.yaml` for the MSI). The data
 folder is always `data` next to the configuration file: the databases, the
-self-issued TLS certificate and the backups.
+self-issued TLS certificate, the administrator's account and the backups.
 `config.example.yaml` describes every setting.
 
 ```sh
@@ -17,15 +17,16 @@ self-issued TLS certificate and the backups.
 ./openkca --config /var/lib/openkca/config.yaml
 
 # ask for HTTPS or plain HTTP, the TLS certificate, the web UI port, the
-# CRL port and the server password and write them into the config (a new
-# one if there is none)
+# CRL port and the administrator's username and password and write them
+# into the config (a new one if there is none) and the account
 ./openkca setup [--config FILE]
 
 # the same without questions, for scripts and installers
 echo "$PASSWORD" | ./openkca setup --https=true --port 9443 --password-stdin
 
-# print a server password hash for password_hash
-./openkca set-password
+# set a new password for the administrator (forgotten password); asks for
+# it, or reads it from stdin. Restart OpenKCA afterwards.
+./openkca set-password [--config FILE]
 
 # check that the running server answers (exit status 0 or 1)
 ./openkca healthcheck [--config FILE]
@@ -55,20 +56,42 @@ Open `https://localhost:9080/`, or the machine's own address from another
 computer, and paste the token. The wizard applies nothing without it
 (`https://<host>:9080/setup?token=…` fills it in). It asks for
 
-- the **server password** (at least 8 characters, twice),
+- the **administrator's username** (`admin` unless you change it) and
+  **password** (at least 8 characters, twice),
 - **HTTPS** (keeps the self-issued certificate; your own one later with
   `setup`) or **HTTP** (for a TLS proxy in front; the self-issued
   certificate is deleted),
 - the **host name for passkeys**, `general.webauthn.rp_id` (optional; a
   domain name, no IP address).
 
-**Apply** writes the default configuration with these answers (the CRL
+**Apply** writes the account and the default configuration with these answers (the CRL
 server on `:9081`), stops the wizard and starts OpenKCA on the same port;
 after a few seconds the browser is sent to `https://` or `http://` on the
 host and port it used for the wizard. When the folder of the configuration
 file cannot be written, `serve` stops with an error instead. A
-configuration without `password_hash`, started in a terminal, asks for the
-password there; without a terminal OpenKCA stops with an error.
+configuration without an administrator account, started in a terminal, asks
+for username and password there; without a terminal OpenKCA stops with an
+error.
+
+### Administrator account
+
+The administrator's username and password hash are in
+`data/.openkca/server-users.json`. Change them on the **Profile** page of
+the web UI, or with `openkca setup` (or `openkca set-password`) while you
+have no access; a change made on the command line takes effect after a
+restart. A username has 1 to 64 letters, digits or `. _ - @ +`; upper and
+lower case make no difference at the login.
+
+**Update from 0.25 or earlier:** the server password becomes the password of
+the administrator `admin` at the first start. Sign in with that username
+and the password you had; passkeys and databases are not affected. OpenKCA
+takes `general.password_hash` out of the configuration file. Where it cannot
+write the file, it logs a warning and ignores the key from then on. To go
+back to 0.25, set a password again with that version's `openkca setup`.
+
+A new installation can still be given `general.password_hash`, an argon2id
+hash: with no account yet, it becomes the password of `admin` in the same
+way.
 
 ### `setup`
 
@@ -84,8 +107,9 @@ MSI's service it offers to restart it; otherwise restart OpenKCA yourself.
 | `--crl-port N`          | CRL server port, `0` turns it off                          |
 | `--tls-cert F --tls-key F` | PEM certificate and key, checked to be a pair; both empty: self-issued |
 | `--copy-tls`            | copy them next to the configuration (`tls.crt`, `tls.key`) |
-| `--password-stdin`      | read the server password from stdin                        |
-| `--password P`          | the server password (visible to other processes); empty keeps the current one |
+| `--username NAME`       | the administrator's username; empty keeps the current one, at first `admin` |
+| `--password-stdin`      | read the administrator's password from stdin               |
+| `--password P`          | the administrator's password (visible to other processes); empty keeps the current one |
 
 With any of these flags `setup` asks nothing; what is not given keeps its
 current value.
@@ -93,7 +117,7 @@ current value.
 ```yaml
 general:
   listen: ":9080"
-  password_hash: "$argon2id$v=19$m=65536,t=3,p=2$…"
+  https: true
 crl:
   listen: ":9081"
   base_urls:
@@ -117,7 +141,6 @@ databases:
 | `max_session`    | `12h`    | how long a login lasts at most, also while it is used            |
 | `device_bound_sessions` | `true` | ties a login to its device in browsers that can (Device Bound Session Credentials); `false` turns it off for all |
 | `max_upload_mb`  | `256`    | largest upload (database file or items to import), in MB         |
-| `password_hash`  | required | argon2id hash of the server password, from `openkca setup` or `openkca set-password` |
 | `webauthn`       |          | security keys and passkeys as unlock methods, and passkeys for the server login (below) |
 
 | `webauthn` key | Default | Meaning |
@@ -133,10 +156,10 @@ an IP address, so every database keeps at least one password. Browsers
 refuse WebAuthn on a certificate warning, so the browser must trust
 OpenKCA's TLS certificate (for example one issued by one of your CAs).
 
-With `rp_id` set, the page **Passkeys** (top bar) also adds passkeys for
-the server login, one per device, each needing the server password. The
-login page then offers "Sign in with a passkey"; the server password keeps
-working. They are kept in `data/.openkca/server-passkeys.json`.
+With `rp_id` set, the **Profile** page (account menu) also adds passkeys
+for the server login, one per device, each confirmed with the password or
+a passkey you already have. The login page then offers "Sign in with a
+passkey"; the password keeps working. They are kept in `data/.openkca/server-passkeys.json`.
 
 Relative paths (`tls_cert`, `tls_key`) are relative to the configuration
 file's folder; unknown keys are an error. The data folder `data` next to
@@ -231,7 +254,7 @@ these:
 
 OpenKCA can be opened over plain HTTP directly as well (the cookies are
 then not `Secure`, and the login page warns when the browser shows an
-`http://` address; behind a TLS proxy, trusted or not, it does not), but the server password and
+`http://` address; behind a TLS proxy, trusted or not, it does not), but the password and
 the session then travel in clear text: do that only on a trusted network
 or `localhost`.
 
@@ -708,8 +731,8 @@ The rpm package (see the [README](../README.md#get-it)) runs OpenKCA as the
 | `/usr/share/doc/openkca/`         | `config.example.yaml` and these documents         |
 
 Restart the service after changing the configuration:
-`sudo systemctl restart openkca`. To change the ports or the server
-password, or to switch to plain HTTP behind a TLS proxy, run
+`sudo systemctl restart openkca`. To change the ports or the
+administrator's username or password, or to switch to plain HTTP behind a TLS proxy, run
 `sudo openkca setup`, which finds `/var/lib/openkca/config.yaml` by itself and
 offers to restart the service; a new password also deletes
 `initial-password`. TLS files given to the service must be readable by the
@@ -734,7 +757,9 @@ The MSI (`openkca_<version>_windows_amd64.msi` on the releases page)
 installs OpenKCA as the `OpenKCA` Windows service. The first install asks
 for HTTPS (clear the box for plain HTTP behind a TLS proxy), the TLS
 certificate and key (PEM files, copied into the data folder; empty for a
-self-issued certificate), the web UI and CRL ports and the server password.
+self-issued certificate), the web UI and CRL ports and the
+administrator's password; the username is `admin` and can be changed on the
+Profile page.
 
 | Path                                   | What                                       |
 | -------------------------------------- | ------------------------------------------ |

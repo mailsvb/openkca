@@ -164,7 +164,7 @@
     } else {
       show("login", text("h-login"), text("t-login"));
     }
-    var field = part(step).querySelector("input");
+    var field = part(step).querySelector("input[type=password]");
     field.value = "";
     field.focus();
   }
@@ -190,8 +190,7 @@
       if (step === "db" && err && err.status === 401) { ask().catch(function () {}); return; }
       if (err && (err.name === "NotAllowedError" || err.name === "AbortError")) { error(text("t-cancelled")); return; }
       error(err && err.name === "Error" && err.message ? err.message : text("t-failed"));
-      var field = part(step).querySelector("input");
-      field.select();
+      part(step).querySelector("input[type=password]").select();
     });
   }
   function form(step, url) {
@@ -200,6 +199,7 @@
     f.addEventListener("submit", function (ev) {
       ev.preventDefault();
       var body = new URLSearchParams({ password: f.elements.password.value });
+      if (f.elements.username) { body.set("username", f.elements.username.value); }
       attempt(step, function () { return call(url, { method: "POST", headers: { "X-CSRF-Token": csrf }, body: body }); });
     });
   }
@@ -732,6 +732,7 @@
   function assert(btn, purpose) {
     var db = encodeURIComponent(btn.getAttribute("data-db")), csrf = btn.getAttribute("data-csrf");
     var base = "/db/" + db + "/webauthn/" + purpose + "/";
+    stopUpgrade();
     clearError(btn);
     busy(btn, true);
     var finish = "finish" + nextQuery(btn), fields = null;
@@ -761,6 +762,7 @@
     var db = encodeURIComponent(form.getAttribute("data-db")), csrf = form.getAttribute("data-csrf");
     var base = "/db/" + db + "/webauthn/register/";
     var fields = new URLSearchParams(new FormData(form));
+    stopUpgrade();
     clearError(form);
     busy(form, true);
     post(base + "begin", csrf, fields, false)
@@ -874,6 +876,7 @@
   // open a database, and stay on the page.
   window.okcaWebAuthn = {
     signIn: function () {
+      stopUpgrade();
       return post("/login/passkey/begin", "", null, false)
         .then(function (opts) { return navigator.credentials.get(requestOptions(opts)); })
         .then(function (cred) { return post("/login/passkey/finish", "", JSON.stringify(assertionJSON(cred)), true); })
@@ -885,6 +888,7 @@
         });
     },
     openDB: function (db, csrf) {
+      stopUpgrade();
       var base = "/db/" + encodeURIComponent(db) + "/webauthn/login/";
       return post(base + "begin", csrf, null, false)
         .then(function (opts) { return navigator.credentials.get(requestOptions(opts)); })
@@ -892,19 +896,28 @@
     }
   };
 
-  // Right after a login with the server password, the password manager
+  // Right after a login with the password, the password manager
   // may add a passkey for the server login on its own (conditional
-  // create), if the browser can. Nothing is shown when it does not.
+  // create), if the browser can. Nothing is shown when it does not. A
+  // browser takes one request at a time: whatever the user starts
+  // meanwhile ends this one first (stopUpgrade).
+  var upgrading = null;
+  function stopUpgrade() {
+    if (upgrading) { upgrading.abort(); upgrading = null; }
+  }
   function upgrade(body) {
     var PKC = window.PublicKeyCredential, csrf = body.getAttribute("data-csrf");
-    if (typeof PKC.getClientCapabilities !== "function") { return; }
+    if (typeof PKC.getClientCapabilities !== "function" || typeof AbortController === "undefined") { return; }
+    var ctl = new AbortController();
+    upgrading = ctl;
     PKC.getClientCapabilities()
       .then(function (caps) {
         if (!caps || !caps.conditionalCreate) { return null; }
-        return post("/passkeys/upgrade/begin", csrf, null, false)
+        return post("/passkeys/upgrade/begin", csrf, null, false, ctl.signal)
           .then(function (opts) {
             var o = creationOptions(opts);
             o.mediation = "conditional";
+            o.signal = ctl.signal;
             return navigator.credentials.create(o);
           })
           .then(function (cred) { return post("/passkeys/upgrade/finish", csrf, JSON.stringify(attestationJSON(cred)), true); });
@@ -917,7 +930,7 @@
       });
   }
 
-  // The Passkeys and Methods pages list every passkey they accept; the
+  // The Profile and Methods pages list every passkey they accept; the
   // password manager drops the others.
   function signalAccepted(root) {
     var els = Array.prototype.slice.call(root.querySelectorAll("[data-passkey-signal]"));
@@ -925,12 +938,46 @@
     els.forEach(function (el) {
       try { signal("signalAllAcceptedCredentials", JSON.parse(el.getAttribute("data-passkey-signal"))); } catch (e) {}
     });
+    // The username the passkeys of the server login are shown with.
+    root.querySelectorAll("[data-passkey-user]").forEach(function (el) {
+      try { signal("signalCurrentUserDetails", JSON.parse(el.getAttribute("data-passkey-user"))); } catch (e) {}
+    });
   }
 
-  // Adding a passkey to the server login (name and server password).
+  // A change to the account confirmed with a passkey instead of the
+  // password: the approval it gives is sent with the form, once.
+  function confirmWithPasskey(btn) {
+    var form = btn.form, pw = form.elements.password, csrf = btn.getAttribute("data-csrf");
+    clearError(btn);
+    pw.required = false;
+    if (!form.reportValidity()) { pw.required = true; return; }
+    stopUpgrade();
+    busy(form, true);
+    post("/profile/confirm/begin", csrf, new URLSearchParams({ action: btn.getAttribute("data-confirm-passkey") }), false)
+      .then(function (opts) { return navigator.credentials.get(requestOptions(opts)); })
+      .then(function (cred) { return post("/profile/confirm/finish", csrf, JSON.stringify(assertionJSON(cred)), true); })
+      .then(function (data) {
+        busy(form, false);
+        pw.value = "";
+        form.elements.approval.value = data.approval;
+        form.requestSubmit(form.querySelector("[data-confirm-submit]"));
+      })
+      .catch(function (err) {
+        pw.required = true;
+        busy(form, false);
+        refused(err);
+        showError(btn, err);
+      });
+  }
+
+  // Adding a passkey to the server login (name and confirmation).
   function passkeyRegister(form) {
     var csrf = form.getAttribute("data-csrf");
     var fields = new URLSearchParams(new FormData(form));
+    // An approval counts once: another try needs a new confirmation.
+    form.elements.approval.value = "";
+    form.elements.password.required = true;
+    stopUpgrade();
     clearError(form);
     busy(form, true);
     post("/passkeys/register/begin", csrf, fields, false)
@@ -955,6 +1002,10 @@
     signalAccepted(root);
     root.querySelectorAll("form[data-passkey-register]").forEach(function (form) {
       form.addEventListener("submit", function (ev) { ev.preventDefault(); passkeyRegister(form); });
+    });
+    root.querySelectorAll("button[data-confirm-passkey]").forEach(function (btn) {
+      btn.hidden = false;
+      btn.addEventListener("click", function () { confirmWithPasskey(btn); });
     });
     root.querySelectorAll("button[data-webauthn]").forEach(function (btn) {
       btn.hidden = false;

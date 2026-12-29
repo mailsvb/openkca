@@ -24,7 +24,7 @@ func TestAuditPages(t *testing.T) {
 	defer events.Close()
 	ts, srv := newTestServer(t, func(c *Config) { c.Audit = events })
 	c := client(t, ts)
-	if r, _ := c.PostForm(ts.URL+"/login", url.Values{"password": {"not it"}}); r.StatusCode == http.StatusSeeOther {
+	if r, _ := c.PostForm(ts.URL+"/login", url.Values{"username": {"admin"}, "password": {"not it"}}); r.StatusCode == http.StatusSeeOther {
 		t.Fatal("wrong password accepted")
 	}
 	csrf := login(t, ts, c)
@@ -143,7 +143,7 @@ func TestAuditPages(t *testing.T) {
 	if _, err := db.Exec(`CREATE TRIGGER full BEFORE INSERT ON audit BEGIN SELECT RAISE(ABORT, 'disk full'); END`); err != nil {
 		t.Fatal(err)
 	}
-	r, _ = c.PostForm(ts.URL+"/login", url.Values{"password": {serverPassword}})
+	r, _ = c.PostForm(ts.URL+"/login", url.Values{"username": {"admin"}, "password": {serverPassword}})
 	if b := body(t, r); r.StatusCode != http.StatusInternalServerError || !strings.Contains(b, "could not be recorded") {
 		t.Errorf("login without a record: %d", r.StatusCode)
 	}

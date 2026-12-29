@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/mailsvb/openkca/internal/auth"
 	"github.com/mailsvb/openkca/internal/config"
 	"github.com/mailsvb/openkca/internal/i18n"
 )
@@ -25,16 +26,16 @@ type WizardConfig struct {
 	// Token is the one-time secret the server prints to its console and
 	// log; the form is applied only with it.
 	Token string
-	// Apply writes the configuration with the answers: the server
-	// password, HTTPS (false: plain HTTP) and the WebAuthn rp_id, "" for
+	// Apply writes the administrator's account and the configuration with
+	// the answers: username and password, HTTPS (false: plain HTTP) and the WebAuthn rp_id, "" for
 	// none.
-	Apply  func(password []byte, https bool, rpID string) error
+	Apply  func(username string, password []byte, https bool, rpID string) error
 	Logger *slog.Logger
 }
 
 // Wizard serves the setup form of the first start, before there is a
-// configuration file: the server password, HTTP or HTTPS and the host name
-// for security keys and passkeys. It is served over HTTPS with the
+// configuration file: the administrator's username and password, HTTP or
+// HTTPS and the host name for security keys and passkeys. It is served over HTTPS with the
 // self-issued certificate and guarded by a one-time token.
 type Wizard struct {
 	cfg       WizardConfig
@@ -97,7 +98,8 @@ func (z *Wizard) form(w http.ResponseWriter, r *http.Request) {
 		z.render(w, r, http.StatusOK, doneData(target))
 		return
 	}
-	z.render(w, r, http.StatusOK, map[string]any{"Token": strings.TrimSpace(r.URL.Query().Get("token")), "Scheme": "https"})
+	z.render(w, r, http.StatusOK, map[string]any{"Token": strings.TrimSpace(r.URL.Query().Get("token")), "Scheme": "https",
+		"Username": auth.DefaultUsername, "MaxUsername": auth.MaxUsername})
 }
 
 func (z *Wizard) apply(w http.ResponseWriter, r *http.Request) {
@@ -107,9 +109,11 @@ func (z *Wizard) apply(w http.ResponseWriter, r *http.Request) {
 	pw, again := []byte(r.PostFormValue("password")), []byte(r.PostFormValue("password2"))
 	defer clear(pw)
 	defer clear(again)
+	username, nameOK := auth.ValidUsername(r.PostFormValue("username"))
 	scheme := r.PostFormValue("scheme")
 	rpID := strings.ToLower(strings.TrimSpace(r.PostFormValue("rp_id")))
-	data := map[string]any{"Token": token, "Scheme": scheme, "RPID": rpID}
+	data := map[string]any{"Token": token, "Scheme": scheme, "RPID": rpID,
+		"Username": username, "MaxUsername": auth.MaxUsername}
 	fail := func(key string) {
 		data["Error"] = key
 		status := http.StatusUnprocessableEntity
@@ -123,7 +127,10 @@ func (z *Wizard) apply(w http.ResponseWriter, r *http.Request) {
 	case !z.tokenOK(token):
 		fail("setup.error.token")
 		return
-	case len(pw) < 8:
+	case !nameOK:
+		fail("setup.error.username")
+		return
+	case len(pw) < auth.MinPassword:
 		fail("setup.error.short")
 		return
 	case !bytes.Equal(pw, again):
@@ -144,14 +151,14 @@ func (z *Wizard) apply(w http.ResponseWriter, r *http.Request) {
 		z.render(w, r, http.StatusOK, doneData(z.applied))
 		return
 	}
-	if err := z.cfg.Apply(pw, scheme == "https", rpID); err != nil {
+	if err := z.cfg.Apply(username, pw, scheme == "https", rpID); err != nil {
 		z.cfg.Logger.Error("first-start setup failed", "err", err)
 		fail("setup.error.write")
 		return
 	}
 	// The browser comes back to the host and port it used for the wizard.
 	z.applied = scheme + "://" + r.Host + "/"
-	z.cfg.Logger.Info("first-start setup applied", "scheme", scheme, "rp_id", rpID)
+	z.cfg.Logger.Info("first-start setup applied", "username", username, "scheme", scheme, "rp_id", rpID)
 	z.render(w, r, http.StatusOK, doneData(z.applied))
 	close(z.done)
 }

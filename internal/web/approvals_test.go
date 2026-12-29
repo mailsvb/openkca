@@ -14,9 +14,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mailsvb/openkca/internal/approval"
 	"github.com/mailsvb/openkca/internal/audit"
 	"github.com/mailsvb/openkca/internal/db"
-	"github.com/mailsvb/openkca/internal/session"
 )
 
 // approveAll gives every critical request the approval it needs, for tests
@@ -192,8 +192,8 @@ func TestApprovals(t *testing.T) {
 		t.Error("the approval of another session is taken")
 	}
 	// Nor can anyone after its time.
-	session.ApproveFor = 0
-	t.Cleanup(func() { session.ApproveFor = 2 * time.Minute })
+	approval.For = 0
+	t.Cleanup(func() { approval.For = 2 * time.Minute })
 	if dump(approve(actDump)) {
 		t.Error("an old approval is taken")
 	}

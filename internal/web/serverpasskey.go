@@ -29,16 +29,17 @@ const preCookie = "okca_pre"
 
 const preCookiePath = "/login/passkey/"
 
-// serverUser presents the server login to the WebAuthn library: one user,
-// with every registered passkey.
+// serverUser presents the administrator to the WebAuthn library, with
+// every registered passkey.
 type serverUser struct {
 	id    []byte
+	name  string
 	creds []webauthn.Credential
 }
 
 func (u *serverUser) WebAuthnID() []byte                         { return u.id }
-func (u *serverUser) WebAuthnName() string                       { return "openkca" }
-func (u *serverUser) WebAuthnDisplayName() string                { return "OpenKCA server" }
+func (u *serverUser) WebAuthnName() string                       { return u.name }
+func (u *serverUser) WebAuthnDisplayName() string                { return u.name }
 func (u *serverUser) WebAuthnCredentials() []webauthn.Credential { return u.creds }
 func (u *serverUser) WebAuthnCredentialIDs() [][]byte            { return credentialIDs(u.creds) }
 
@@ -57,7 +58,7 @@ func passkeyCredential(k *auth.Passkey) webauthn.Credential {
 }
 
 func (s *Server) serverUser() *serverUser {
-	u := &serverUser{id: s.passkeys.UserID()}
+	u := &serverUser{id: s.passkeys.UserID(), name: s.cfg.Account.Get().Username}
 	for _, k := range s.passkeys.List() {
 		u.creds = append(u.creds, passkeyCredential(&k))
 	}
@@ -164,20 +165,14 @@ func (s *Server) passkeyLoginFinish(w http.ResponseWriter, r *http.Request) {
 		s.passkeyRefused(w, r, parsed)
 		return
 	}
-	if cred.Authenticator.CloneWarning {
-		s.log.Warn("passkey signature counter went backwards: it may be cloned", "label", k.Label, "ip", ip)
-		s.auditServerFailure(r, "server.passkey_clone_warning", k.Label)
-	}
-	if err := s.passkeys.Used(cred.ID, cred.Authenticator.SignCount); err != nil {
-		s.log.Error("saving the server passkeys", "err", err)
-	}
+	s.passkeyUsed(r, &k, cred)
 	s.srvLimit.Reset(clientKey(r))
 	ss := s.startServerSession(w, r, "passkey", &k)
 	if ss == nil {
 		s.jsonError(w, r, http.StatusInternalServerError, "login.error.audit")
 		return
 	}
-	r = r.WithContext(audit.WithActor(audit.WithClient(r.Context(), ip), ss.Actor))
+	r = r.WithContext(audit.WithActor(audit.WithClient(r.Context(), ip), s.actor(ss)))
 	redirect := "/"
 	prf := prfResult(parsed.ClientExtensionResults)
 	switch {
@@ -196,6 +191,18 @@ func (s *Server) passkeyLoginFinish(w http.ResponseWriter, r *http.Request) {
 		redirect = next
 	}
 	s.writeJSON(w, http.StatusOK, map[string]any{"redirect": redirect, "signal": s.serverSignal()})
+}
+
+// passkeyUsed records the use of a passkey, whose assertion cred is
+// verified, and warns when it may be a copy.
+func (s *Server) passkeyUsed(r *http.Request, k *auth.Passkey, cred *webauthn.Credential) {
+	if cred.Authenticator.CloneWarning {
+		s.log.Warn("passkey signature counter went backwards: it may be cloned", "label", k.Label, "ip", clientIP(r))
+		s.auditServerFailure(r, "server.passkey_clone_warning", k.Label)
+	}
+	if err := s.passkeys.Used(cred.ID, cred.Authenticator.SignCount); err != nil {
+		s.log.Error("saving the server passkeys", "err", err)
+	}
 }
 
 // openWithServerPasskey opens, for the server session ss, every
@@ -313,32 +320,37 @@ func (s *Server) verifyServerPasskey(r *http.Request, ce *ceremony) (*protocol.P
 	return parsed, cred, err
 }
 
-// passkeysPage lists the server login's passkeys.
-func (s *Server) passkeysPage(w http.ResponseWriter, r *http.Request) {
-	p := &page{Title: "passkeys.title", Data: map[string]any{
-		"WebAuthn": s.webauthn != nil, "MaxLabel": auth.MaxPasskeyLabel,
-	}}
-	if s.passkeys != nil {
-		p.Data["Passkeys"] = s.passkeys.List()
-		if s.webauthn != nil {
-			// Every view (also the one after a removal) brings the
-			// password manager up to date.
-			p.Data["Signal"] = signalJSON(s.serverSignal())
+// checkLogin checks a username and password. Which of them was wrong is
+// only in the log and the audit log; the name typed is in neither, as it
+// may be a password in the wrong field.
+func (s *Server) checkLogin(r *http.Request, username string, pw []byte) (string, int) {
+	reason := "wrong password"
+	key, status := s.limitedCheck(r, "login.error.credentials", func() bool {
+		nameOK, passwordOK := s.cfg.Account.Check(username, pw)
+		if !nameOK {
+			reason = "unknown username"
 		}
+		return nameOK && passwordOK
+	})
+	if key == "login.error.credentials" {
+		s.log.Warn("server login failed", "reason", reason, "ip", clientIP(r))
+		s.auditServerFailure(r, "server.login_failed", "password: "+reason)
 	}
-	if e := r.URL.Query().Get("error"); strings.HasPrefix(e, "login.error.") {
-		p.Data["Dialog"], p.Data["DialogError"] = r.URL.Query().Get("dialog"), e
-	}
-	if n := r.URL.Query().Get("notice"); n == "added" || n == "removed" {
-		p.Notice = "passkeys.notice." + n
-	}
-	s.render(w, r, http.StatusOK, "passkeys", p)
+	return key, status
 }
 
-// checkServerPassword checks the server password under the login rate
+// checkPassword checks the administrator's password again, for someone
+// who is signed in.
+func (s *Server) checkPassword(r *http.Request, pw []byte) (string, int) {
+	return s.limitedCheck(r, "login.error.password", func() bool {
+		return auth.CheckPassword(s.cfg.Account.Get().PasswordHash, pw)
+	})
+}
+
+// limitedCheck runs check, which hashes a password, under the login rate
 // limit, with at most two Argon2id runs at a time. It returns "" or the
-// message key and HTTP status of the failure.
-func (s *Server) checkServerPassword(r *http.Request, pw []byte) (string, int) {
+// message key and HTTP status of the failure: wrong when check says no.
+func (s *Server) limitedCheck(r *http.Request, wrong string, check func() bool) (string, int) {
 	key := clientKey(r)
 	if s.srvLimit.Blocked(key) {
 		return "login.error.ratelimit", http.StatusTooManyRequests
@@ -367,17 +379,16 @@ func (s *Server) checkServerPassword(r *http.Request, pw []byte) (string, int) {
 	if !s.srvLimit.Take(key) {
 		return "login.error.ratelimit", http.StatusTooManyRequests
 	}
-	if !auth.CheckPassword(s.cfg.PasswordHash, pw) {
+	if !check() {
 		s.srvAll.Fail("")
-		return "login.error.password", http.StatusUnauthorized
+		return wrong, http.StatusUnauthorized
 	}
 	s.srvLimit.Reset(key)
 	return "", http.StatusOK
 }
 
 // passkeyRegisterBegin starts adding a passkey to the server login. It
-// needs the server password every time, also in a session that was
-// opened with a passkey.
+// needs a confirmation every time, however the session was opened.
 func (s *Server) passkeyRegisterBegin(w http.ResponseWriter, r *http.Request) {
 	ip := clientIP(r)
 	if s.webauthn == nil || s.passkeys == nil {
@@ -401,14 +412,8 @@ func (s *Server) passkeyRegisterBegin(w http.ResponseWriter, r *http.Request) {
 		s.jsonError(w, r, http.StatusConflict, "passkeys.error.toomany")
 		return
 	}
-	pw := []byte(r.PostFormValue("password"))
-	defer clear(pw)
-	if key, status := s.checkServerPassword(r, pw); key != "" {
-		if key == "login.error.password" {
-			s.log.Warn("adding a server passkey: wrong server password", "label", label, "ip", ip)
-		} else {
-			s.log.Info("adding a server passkey refused", "reason", key, "label", label, "ip", ip)
-		}
+	if key, status := s.accountConfirmed(r, actPasskeyAdd); key != "" {
+		s.log.Info("adding a server passkey refused", "reason", key, "label", label, "ip", ip)
 		s.jsonError(w, r, status, key)
 		return
 	}
@@ -456,7 +461,7 @@ func (s *Server) passkeyRegisterFinish(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if _, ok := s.storeServerPasskey(w, r, parsed, cred, ce.label, "added"); ok {
-		s.writeJSON(w, http.StatusOK, map[string]string{"redirect": "/passkeys?notice=added"})
+		s.writeJSON(w, http.StatusOK, map[string]string{"redirect": "/profile?notice=passkey-added"})
 	}
 }
 
@@ -537,20 +542,14 @@ func (s *Server) storeServerPasskey(w http.ResponseWriter, r *http.Request, pars
 
 // passkeyDelete removes a passkey from the server login and signs out who
 // used it to sign in, in other browsers: it may be on a lost device. Like
-// adding one it needs the server password: browsers forget a removed
-// passkey.
+// adding one it needs a confirmation: browsers forget a removed passkey.
 func (s *Server) passkeyDelete(w http.ResponseWriter, r *http.Request) {
 	if s.passkeys == nil {
 		http.NotFound(w, r)
 		return
 	}
-	pw := []byte(r.PostFormValue("password"))
-	defer clear(pw)
-	if key, _ := s.checkServerPassword(r, pw); key != "" {
-		if key == "login.error.password" {
-			s.log.Warn("removing a server passkey: wrong server password", "ip", clientIP(r))
-		}
-		http.Redirect(w, r, "/passkeys?dialog="+url.QueryEscape(r.PathValue("id"))+"&error="+key, http.StatusSeeOther)
+	if key, status := s.accountConfirmed(r, actPasskeyRemove+r.PathValue("id")); key != "" {
+		s.profileRefused(w, r, status, r.PathValue("id"), key, nil)
 		return
 	}
 	label := r.PathValue("id")
@@ -581,7 +580,7 @@ func (s *Server) passkeyDelete(w http.ResponseWriter, r *http.Request) {
 		return ds.ServerID != cur && bytes.Equal(ds.Credential(), k.CredentialID)
 	})
 	s.log.Info("server passkey removed", "label", k.Label, "ip", clientIP(r), "sessions_ended", n)
-	http.Redirect(w, r, "/passkeys?notice=removed", http.StatusSeeOther)
+	http.Redirect(w, r, "/profile?notice=passkey-removed", http.StatusSeeOther)
 }
 
 // checkOrigin logs a warning when the browser's origin will not pass the
@@ -673,7 +672,7 @@ func (s *Server) passkeyRegisterAbort(w http.ResponseWriter, r *http.Request) {
 }
 
 // passkeyUpgradeBegin starts an automatic upgrade: right after a login
-// with the server password, the browser's password manager may add a
+// with the password, the browser's password manager may add a
 // passkey for the server login without asking (conditional create). The
 // offer stands once per login and for upgradeWindow: the password the
 // user just typed stands in for the one passkeyRegisterBegin asks for.
@@ -684,7 +683,7 @@ func (s *Server) passkeyUpgradeBegin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !serverSession(r).TakeUpgrade() {
-		s.log.Info("automatic server passkey refused: not right after a login with the server password", "ip", ip)
+		s.log.Info("automatic server passkey refused: not right after a login with the password", "ip", ip)
 		s.jsonError(w, r, http.StatusForbidden, "passkeys.error.upgrade")
 		return
 	}

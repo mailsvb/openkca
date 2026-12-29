@@ -51,6 +51,7 @@ type page struct {
 	Session      sessionState
 	PasskeyLogin bool
 	Here         string
+	User         string // the administrator's username, when signed in
 }
 
 // sideNav is what the sidebar lists while no database is shown: every
@@ -251,7 +252,7 @@ func (s *Server) render(w http.ResponseWriter, r *http.Request, status int, name
 	}
 	p.Activity = activityOf(r)
 	if ss := serverSession(r); ss != nil {
-		p.CSRF = ss.CSRF
+		p.CSRF, p.User = ss.CSRF, s.cfg.Account.Get().Username
 		p.PasskeyUpgrade = s.webauthn != nil && s.passkeys != nil &&
 			s.passkeys.Count() < auth.MaxPasskeys && ss.UpgradeDue()
 		p.PasskeyLogin, p.Here = s.passkeyLogin(), "/"

@@ -6,8 +6,11 @@
   {{if .Data.Insecure}}<p class="warn small" role="note" data-insecure-note hidden>{{T "login.insecure"}}</p>{{end}}
   <form method="post" action="/login">
     {{with .Data.Next}}<input type="hidden" name="next" value="{{.}}">{{end}}
+    <label class="field"><span class="field-label">{{T "login.username"}}</span>
+      <input type="text" id="username" name="username" value="{{.Data.Username}}" autocomplete="username webauthn" spellcheck="false" autocapitalize="off"{{if not .Data.Username}} autofocus{{end}} required>
+    </label>
     <label class="field"><span class="field-label">{{T "login.password"}}</span>
-      <input type="password" id="password" name="password" autocomplete="current-password webauthn" autofocus required>
+      <input type="password" id="password" name="password" autocomplete="current-password webauthn"{{if .Data.Username}} autofocus{{end}} required>
     </label>
     <button type="submit" class="block">{{T "login.submit"}}</button>
   </form>

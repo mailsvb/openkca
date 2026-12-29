@@ -10,7 +10,7 @@
   (LocalSystem). The configuration, the TLS files and the databases are in
   C:\ProgramData\OpenKCA, for SYSTEM and Administrators only, and stay there
   when OpenKCA is removed, as with the rpm. The first install asks for HTTPS,
-  the TLS certificate and key, the ports and the server password (ui.wxs) and
+  the TLS certificate and key, the ports and the administrator's password (ui.wxs) and
   writes them with "openkca setup"; an upgrade keeps the configuration.
 
   Silent install: msiexec /i openkca.msi /qn OKCA_PASSWORD=... [OKCA_HTTPS=1]

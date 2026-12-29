@@ -2,14 +2,16 @@
 # the file given with --config. Relative paths are relative to this file's
 # folder. Keep the file readable by its owner only (chmod 600) when it holds
 # database passwords. The databases, the self-issued TLS certificate and the
-# backups are always in the folder data next to this file.
+# backups are always in the folder data next to this file, and so is the
+# administrator's account (username, password, passkeys): it is made by the
+# setup wizard or "openkca setup" and changed on the Profile page.
 
 general:
   # Address to listen on; all interfaces by default.
   listen: ":9080"
   # true: OpenKCA serves HTTPS itself. false: plain HTTP, for a TLS proxy
   # (nginx, Caddy, Cloudflare Tunnel, ...) in front of OpenKCA, listed in
-  # trusted_proxies. Opened directly over plain HTTP, the server password
+  # trusted_proxies. Opened directly over plain HTTP, the password
   # and the session travel in clear text. Left out, it is false.
   https: false
   # PEM certificate and key for HTTPS. Empty: a self-issued certificate in
@@ -33,12 +35,8 @@ general:
   device_bound_sessions: true
   # Largest upload accepted (database file or items to import), in MB.
   max_upload_mb: 256
-  # Hash of the server password that protects the whole web UI.
-  # Create it with: openkca set-password
-  password_hash: ""
   # Security keys (YubiKey, Nitrokey, ...) and passkeys as unlock methods
-  # of databases, and passkeys for the server login (page Passkeys; adding
-  # one needs the server password, typed there or just before at the login).
+  # of databases, and passkeys for the server login (Profile page).
   # They are bound to rp_id, the host name you open OpenKCA
   # with (a domain name, not an IP address), and the browser must trust
   # OpenKCA's TLS certificate. Without rp_id they are not offered.

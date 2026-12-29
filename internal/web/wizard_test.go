@@ -13,6 +13,7 @@ import (
 )
 
 type applied struct {
+	user  string
 	pw    string
 	https bool
 	rpID  string
@@ -25,8 +26,8 @@ func newTestWizard(t *testing.T, fail error) (*Wizard, *[]applied) {
 		t.Fatal(err)
 	}
 	var calls []applied
-	z, err := NewWizard(WizardConfig{Catalog: cat, Token: "tok3n", Apply: func(pw []byte, https bool, rpID string) error {
-		calls = append(calls, applied{string(pw), https, rpID})
+	z, err := NewWizard(WizardConfig{Catalog: cat, Token: "tok3n", Apply: func(username string, pw []byte, https bool, rpID string) error {
+		calls = append(calls, applied{username, string(pw), https, rpID})
 		return fail
 	}})
 	if err != nil {
@@ -52,7 +53,7 @@ func wizardDo(z *Wizard, method, target string, form url.Values) (*http.Response
 }
 
 func validForm(scheme string) url.Values {
-	return url.Values{"token": {"tok3n"}, "password": {"correct horse"}, "password2": {"correct horse"},
+	return url.Values{"token": {"tok3n"}, "username": {" sven "}, "password": {"correct horse"}, "password2": {"correct horse"},
 		"scheme": {scheme}, "rp_id": {" CA.example.org "}}
 }
 
@@ -62,7 +63,7 @@ func TestWizardToken(t *testing.T) {
 	for _, target := range []string{"/", "/setup"} {
 		res, body := wizardDo(z, "GET", target, nil)
 		if res.StatusCode != http.StatusOK || !strings.Contains(body, `name="token" value=""`) ||
-			!strings.Contains(body, `name="password2"`) || strings.Contains(body, "tok3n") {
+			!strings.Contains(body, `name="username" value="admin"`) || !strings.Contains(body, `name="password2"`) || strings.Contains(body, "tok3n") {
 			t.Errorf("GET %s: %d", target, res.StatusCode)
 		}
 		if res.Header.Get("Strict-Transport-Security") != "" || res.Header.Get("Content-Security-Policy") == "" {
@@ -96,6 +97,8 @@ func TestWizardValidation(t *testing.T) {
 	z, calls := newTestWizard(t, nil)
 	for name, change := range map[string]func(url.Values){
 		"short":    func(f url.Values) { f.Set("password", "short"); f.Set("password2", "short") },
+		"username": func(f url.Values) { f.Set("username", "") },
+		"spaces":   func(f url.Values) { f.Set("username", "a b") },
 		"mismatch": func(f url.Values) { f.Set("password2", "other horse") },
 		"scheme":   func(f url.Values) { f.Set("scheme", "ftp") },
 		"ip":       func(f url.Values) { f.Set("rp_id", "192.0.2.1") },
@@ -126,7 +129,7 @@ func TestWizardApply(t *testing.T) {
 			!strings.Contains(body, `href="`+want+`"`) {
 			t.Errorf("%s: %d\n%s", scheme, res.StatusCode, body)
 		}
-		if len(*calls) != 1 || (*calls)[0] != (applied{"correct horse", scheme == "https", "ca.example.org"}) {
+		if len(*calls) != 1 || (*calls)[0] != (applied{"sven", "correct horse", scheme == "https", "ca.example.org"}) {
 			t.Errorf("%s: calls %+v", scheme, *calls)
 		}
 		select {

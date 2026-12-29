@@ -59,7 +59,8 @@ The first start has no configuration yet: OpenKCA serves a setup wizard
 over HTTPS on port 9080 with a self-issued certificate and prints a
 one-time setup token to the console. Open `https://localhost:9080/` (or
 the machine's address from elsewhere) and paste the token. The wizard also
-asks for the server password, HTTPS or plain HTTP and the host name for passkeys, writes
+asks for the administrator's username and password, HTTPS or plain HTTP and
+the host name for passkeys, writes
 `config.yaml` next to the binary (the CRL server on 9081, the data folder
 `data/` beside it), starts OpenKCA on the same port and sends the browser
 there. Run `./openkca setup` to use your own certificate or change the

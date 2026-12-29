@@ -1,6 +1,6 @@
 {{/* setup: the first-start wizard (wizard.go), shown before there is a
-     configuration file. It asks for the server password, HTTPS or plain
-     HTTP and the host name for security keys and passkeys; its last page
+     configuration file. It asks for the administrator's username and
+     password, HTTPS or plain HTTP and the host name for security keys and passkeys; its last page
      sends the browser to the configured server (meta refresh in head). */}}
 {{template "head" .}}
 <section class="login setup">
@@ -18,6 +18,10 @@
     <label class="field"><span class="field-label">{{T "setup.token"}}</span>
       <input type="text" name="token" value="{{.Token}}" autocomplete="off" spellcheck="false" autocapitalize="off" required{{if not .Token}} autofocus{{end}}>
       <span class="muted small">{{T "setup.token.help"}}</span>
+    </label>
+    <label class="field"><span class="field-label">{{T "setup.username"}}</span>
+      <input type="text" name="username" value="{{.Username}}" maxlength="{{.MaxUsername}}" autocomplete="username" spellcheck="false" autocapitalize="off" required>
+      <span class="muted small">{{T "setup.username.help"}}</span>
     </label>
     <label class="field"><span class="field-label">{{T "setup.password"}}</span>
       <input type="password" name="password" autocomplete="new-password" minlength="8" required{{if .Token}} autofocus{{end}}>

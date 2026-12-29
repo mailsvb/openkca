@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"crypto/tls"
 	"errors"
 	"flag"
@@ -13,6 +14,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"golang.org/x/term"
 
@@ -21,7 +23,7 @@ import (
 )
 
 // initialPassword is the file next to the configuration in which the rpm
-// package keeps the random server password of the first install.
+// package kept the random server password of the first install, up to 0.20.
 const initialPassword = "initial-password"
 
 // Names of the TLS files --copy-tls puts next to the configuration.
@@ -41,12 +43,14 @@ type setupFlags struct {
 	tlsCert       string
 	tlsKey        string
 	copyTLS       bool
+	username      string
 	password      string
 	passwordStdin bool
 }
 
-// setup asks for the ports, HTTPS and the server password, or takes them
-// from flags, and writes them into the configuration file.
+// setup asks for the ports, HTTPS and the administrator's username and
+// password, or takes them from flags, and writes them into the
+// configuration file and the administrator's account.
 func setup(args []string) error {
 	fs := flag.NewFlagSet("setup", flag.ExitOnError)
 	f := setupFlags{set: map[string]bool{}}
@@ -56,8 +60,9 @@ func setup(args []string) error {
 	fs.StringVar(&f.tlsCert, "tls-cert", "", "PEM certificate for HTTPS; empty with -tls-key: a self-issued one")
 	fs.StringVar(&f.tlsKey, "tls-key", "", "PEM key of -tls-cert")
 	fs.BoolVar(&f.copyTLS, "copy-tls", false, "copy -tls-cert and -tls-key next to the configuration file")
-	fs.StringVar(&f.password, "password", "", "server password, empty keeps the current one (visible to other processes: prefer -password-stdin)")
-	fs.BoolVar(&f.passwordStdin, "password-stdin", false, "read the server password from the first line of stdin")
+	fs.StringVar(&f.username, "username", "", "administrator's username, empty keeps the current one (at first: "+auth.DefaultUsername+")")
+	fs.StringVar(&f.password, "password", "", "administrator's password, empty keeps the current one (visible to other processes: prefer -password-stdin)")
+	fs.BoolVar(&f.passwordStdin, "password-stdin", false, "read the administrator's password from the first line of stdin")
 	path, err := configPath(fs, args)
 	if err != nil {
 		return err
@@ -111,6 +116,11 @@ type current struct {
 	path   string
 	b      []byte // its text, nil when there is none yet
 	values config.Settings
+	// accounts holds the administrator's account, admin what it says.
+	accounts *auth.AccountStore
+	admin    admin
+	// oldHash is set while the file has a password_hash, see openAccount.
+	oldHash bool
 }
 
 // loadCurrent reads the configuration file at path, an absolute path, if
@@ -118,6 +128,11 @@ type current struct {
 func loadCurrent(path string) (*current, error) {
 	cur := &current{path: path, values: config.Settings{
 		Listen: config.DefaultListen, CRLListen: config.DefaultCRLListen}}
+	accounts, err := auth.OpenAccount(filepath.Join(filepath.Dir(path), config.DataDirName))
+	if err != nil {
+		return nil, withAdminHint(err)
+	}
+	cur.accounts, cur.admin = accounts, currentAdmin(accounts, "")
 	b, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return cur, nil
@@ -132,7 +147,11 @@ func loadCurrent(path string) (*current, error) {
 	g := c.General
 	cur.b = b
 	cur.values = config.Settings{Listen: g.Listen, CRLListen: c.CRL.ListenAddr(), HTTPS: g.TLS(),
-		TLSCert: g.TLSCert, TLSKey: g.TLSKey, PasswordHash: g.PasswordHash, RPID: g.WebAuthn.RPID}
+		TLSCert: g.TLSCert, TLSKey: g.TLSKey, RPID: g.WebAuthn.RPID}
+	cur.oldHash = g.PasswordHash != ""
+	if auth.ValidHash(g.PasswordHash) {
+		cur.admin = currentAdmin(accounts, g.PasswordHash)
+	}
 	return cur, nil
 }
 
@@ -145,9 +164,9 @@ func withAdminHint(err error) error {
 }
 
 // runSetup asks whether to use HTTPS and with which certificate, for the
-// web UI port, the CRL port and the server password, each defaulting to the
-// current value, and writes the configuration file at path, a new one if
-// there is none. It reports whether anything changed.
+// web UI port, the CRL port and the administrator's username and password,
+// each defaulting to the current value, and writes the configuration file
+// at path, a new one if there is none. It reports whether anything changed.
 func runSetup(path string) (bool, error) {
 	if !stdinIsTerminal() {
 		return false, errors.New("setup asks questions: run it in a terminal, or give the answers as flags (openkca setup -h)")
@@ -180,15 +199,17 @@ func runSetup(path string) (bool, error) {
 	if next.CRLListen, err = askPort(in, "CRL port (plain HTTP, 0 = off)", old.CRLListen, next.Listen); err != nil {
 		return false, err
 	}
-	if next.PasswordHash, err = askServerPassword(old.PasswordHash); err != nil {
+	who, err := askAdmin(in, cur.admin)
+	if err != nil {
 		return false, err
 	}
-	return writeSettings(cur, next)
+	return writeSettings(cur, next, who)
 }
 
-// firstSetup is the setup of the first start: it asks for the server
-// password only and writes the configuration file at path, the default one
-// if there is none. It reports whether anything changed.
+// firstSetup is the setup of the first start: it asks for the
+// administrator's username and password only and writes the configuration
+// file at path, the default one if there is none. It reports whether
+// anything changed.
 func firstSetup(path string) (bool, error) {
 	if !stdinIsTerminal() {
 		return false, errors.New("setup asks questions: run it in a terminal, or give the answers as flags (openkca setup -h)")
@@ -201,34 +222,53 @@ func firstSetup(path string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	next := cur.values
-	if next.PasswordHash, err = askServerPassword(cur.values.PasswordHash); err != nil {
+	who, err := askAdmin(bufio.NewReader(os.Stdin), cur.admin)
+	if err != nil {
 		return false, err
 	}
 	if cur.b == nil {
-		fmt.Fprintln(os.Stderr, "Change HTTPS, the ports and the password later with: openkca setup")
+		fmt.Fprintln(os.Stderr, "Change HTTPS, the ports and the administrator later with: openkca setup")
 	}
-	return writeSettings(cur, next)
+	return writeSettings(cur, cur.values, who)
 }
 
-// askServerPassword asks for a new server password until one is valid and
-// returns its hash. With a current hash, Enter keeps it.
-func askServerPassword(current string) (string, error) {
+// errUsername refuses a username.
+var errUsername = fmt.Errorf("the username must have 1 to %d letters, digits or . _ - @ +", auth.MaxUsername)
+
+// askAdmin asks for the administrator's username and password until both
+// are valid; Enter keeps the username, and the password if there is one.
+func askAdmin(in *bufio.Reader, cur admin) (admin, error) {
+	who := cur
 	for {
-		prompt := "Server password for the web UI: "
-		if current != "" {
-			prompt = "Server password for the web UI (Enter keeps the current one): "
+		fmt.Fprintf(os.Stderr, "Administrator's username [%s]: ", cur.username)
+		line, err := in.ReadString('\n')
+		if err != nil && line == "" {
+			return who, err
 		}
-		pw, err := newPassword(prompt, current != "")
+		if strings.TrimSpace(line) == "" {
+			break
+		}
+		if name, ok := auth.ValidUsername(line); ok {
+			who.username = name
+			break
+		}
+		fmt.Fprintln(os.Stderr, errUsername)
+	}
+	prompt := "Password for " + who.username + ": "
+	if cur.hash != "" {
+		prompt = "Password for " + who.username + " (Enter keeps the current one): "
+	}
+	for {
+		pw, err := newPassword(prompt, cur.hash != "")
 		if err == nil {
-			if pw == nil {
-				return current, nil
+			if pw != nil {
+				who.hash = auth.HashPassword(pw)
+				clear(pw)
 			}
-			defer clear(pw)
-			return auth.HashPassword(pw), nil
+			return who, nil
 		}
 		if errors.Is(err, io.EOF) {
-			return "", err
+			return who, err
 		}
 		fmt.Fprintln(os.Stderr, err)
 	}
@@ -295,6 +335,14 @@ func setupUnattended(path string, f setupFlags) (bool, error) {
 		next.TLSCert, next.TLSKey = cert, key
 	}
 
+	who := cur.admin
+	// an empty -username keeps the current one
+	if v := strings.TrimSpace(f.username); v != "" {
+		var ok bool
+		if who.username, ok = auth.ValidUsername(v); !ok {
+			return false, errUsername
+		}
+	}
 	pw := []byte(f.password)
 	if f.passwordStdin {
 		line, err := bufio.NewReader(os.Stdin).ReadString('\n')
@@ -307,23 +355,24 @@ func setupUnattended(path string, f setupFlags) (bool, error) {
 	// an empty -password, as an installer passes it, keeps the current one
 	switch {
 	case len(pw) > 0 || f.passwordStdin:
-		if len(pw) < 8 {
-			return false, errors.New("the server password must have at least 8 characters")
+		if len(pw) < auth.MinPassword {
+			return false, errShortPassword
 		}
-		if !auth.CheckPassword(next.PasswordHash, pw) {
-			next.PasswordHash = auth.HashPassword(pw)
+		if !auth.CheckPassword(who.hash, pw) {
+			who.hash = auth.HashPassword(pw)
 		}
-	case next.PasswordHash == "":
-		return false, errors.New("there is no server password yet: give one with -password-stdin or -password")
+	case who.hash == "":
+		return false, errors.New("the administrator has no password yet: give one with -password-stdin or -password")
 	}
-	return writeSettings(cur, next)
+	return writeSettings(cur, next, who)
 }
 
 // writeSettings writes the configuration file of cur with the values of
-// next: a new file, or the changed lines only. It reports whether anything
-// changed.
-func writeSettings(cur *current, next config.Settings) (bool, error) {
+// next, a new file or the changed lines only, and the administrator's
+// account. It reports whether anything changed.
+func writeSettings(cur *current, next config.Settings, who admin) (bool, error) {
 	old, path := cur.values, cur.path
+	account := !cur.accounts.Exists() || who != cur.admin
 	var out []byte
 	if cur.b != nil {
 		var edits []config.Edit
@@ -346,14 +395,19 @@ func writeSettings(cur *current, next config.Settings) (bool, error) {
 			add("general", "tls_key", old.TLSKey, next.TLSKey)
 		}
 		add("crl", "listen", old.CRLListen, next.CRLListen)
-		add("general", "password_hash", old.PasswordHash, next.PasswordHash)
-		if len(edits) == 0 {
+		if len(edits) == 0 && !account && !cur.oldHash {
 			fmt.Fprintln(os.Stderr, "Nothing changed.")
 			return false, nil
 		}
 		var err error
 		if out, err = config.SetValues(cur.b, edits); err != nil {
 			return false, fmt.Errorf("%s: %w", path, err)
+		}
+		// The old server password has become the administrator's.
+		if cur.oldHash {
+			if out, err = withoutPasswordHash(out, filepath.Dir(path)); err != nil {
+				return false, fmt.Errorf("%s: %w", path, err)
+			}
 		}
 	} else {
 		out = config.NewFile(next)
@@ -364,12 +418,21 @@ func writeSettings(cur *current, next config.Settings) (bool, error) {
 	if _, err := config.Parse(out, filepath.Dir(path)); err != nil {
 		return false, fmt.Errorf("%s would not be valid: %w", path, err)
 	}
-	// An existing file keeps its owner and mode.
-	if err := config.WriteFile(path, out, false); err != nil {
-		return false, withAdminHint(err)
+	// The account first: a configuration without one does not start.
+	if account {
+		if err := cur.saveAdmin(who); err != nil {
+			return false, withAdminHint(err)
+		}
+		fmt.Fprintf(os.Stderr, "Wrote the administrator account %q to %s\n", who.username, cur.accounts.Path())
 	}
-	fmt.Fprintln(os.Stderr, "Wrote", path)
-	if next.PasswordHash != old.PasswordHash {
+	// An existing file keeps its owner and mode.
+	if !bytes.Equal(out, cur.b) {
+		if err := config.WriteFile(path, out, false); err != nil {
+			return false, withAdminHint(err)
+		}
+		fmt.Fprintln(os.Stderr, "Wrote", path)
+	}
+	if who.hash != cur.admin.hash {
 		initial := filepath.Join(filepath.Dir(path), initialPassword)
 		if err := os.Remove(initial); err == nil {
 			fmt.Fprintln(os.Stderr, "Removed", initial, "(the password in it is no longer valid)")
@@ -386,6 +449,27 @@ func writeSettings(cur *current, next config.Settings) (bool, error) {
 			net.JoinHostPort(host, port))
 	}
 	return true, nil
+}
+
+// saveAdmin writes the administrator's account: a new one, else what
+// changed.
+func (cur *current) saveAdmin(who admin) error {
+	if !cur.accounts.Exists() {
+		set := time.Now().UTC()
+		if who.hash == cur.admin.hash {
+			set = time.Time{} // the old server password, of unknown age
+		}
+		return cur.accounts.Create(who.username, who.hash, set)
+	}
+	if who.username != cur.admin.username {
+		if err := cur.accounts.SetUsername(who.username); err != nil {
+			return err
+		}
+	}
+	if who.hash != cur.admin.hash {
+		return cur.accounts.SetPasswordHash(who.hash)
+	}
+	return nil
 }
 
 // askYesNo asks a yes/no question; Enter answers def.
