@@ -89,7 +89,7 @@ func TestMessageKeys(t *testing.T) {
 	for _, o := range optionKeys {
 		keys = append(keys, o.label)
 	}
-	for _, st := range []store.Status{store.Supported, store.Upgradable, store.Outdated, store.Newer, store.Legacy, store.Invalid} {
+	for _, st := range []store.Status{store.Supported, store.Upgradable, store.Outdated, store.Newer, store.Legacy, store.Invalid, store.Missing} {
 		keys = append(keys, "dbstatus."+string(st))
 		if !st.Openable() {
 			keys = append(keys, "dbstatus.help."+string(st))

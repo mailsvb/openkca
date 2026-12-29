@@ -37,7 +37,7 @@ func TestConfiguredDatabases(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	bg, err := background.Open(ctx, st, names, map[string][]byte{"lab": []byte("password-lab")})
+	bg, err := background.Open(ctx, st, names, background.Secrets(map[string][]byte{"lab": []byte("password-lab")}))
 	if err != nil {
 		t.Fatal(err)
 	}

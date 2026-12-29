@@ -89,7 +89,7 @@ func (s *Server) serverSlotBegin(w http.ResponseWriter, r *http.Request) {
 		s.jsonError(w, r, http.StatusNotFound, "methods.new.server-passkey.none")
 		return
 	}
-	if !ds.Confirmed() {
+	if !s.mayAdd(r, ds) {
 		s.jsonError(w, r, http.StatusForbidden, "methods.error.confirm")
 		return
 	}
@@ -135,7 +135,7 @@ func (s *Server) serverSlotFinish(w http.ResponseWriter, r *http.Request) {
 		s.jsonError(w, r, http.StatusBadRequest, "methods.error.expired")
 		return
 	}
-	if !ds.Confirmed() {
+	if !s.mayAdd(r, ds) {
 		s.jsonError(w, r, http.StatusForbidden, "methods.error.confirm")
 		return
 	}
@@ -190,6 +190,7 @@ func (s *Server) serverSlotFinish(w http.ResponseWriter, r *http.Request) {
 		s.jsonError(w, r, http.StatusUnprocessableEntity, key)
 		return
 	}
+	s.recovered(r, ds)
 	s.log.Info("unlock method added", "db", ds.DBName, "type", m.Type, "passkey", k.Label, "ip", ip)
 	s.writeJSON(w, http.StatusOK, map[string]string{"redirect": dbPath(ds.DBName) + "methods?notice=added"})
 }

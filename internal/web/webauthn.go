@@ -423,6 +423,9 @@ func (s *Server) openSessionFor(w http.ResponseWriter, r *http.Request, serverID
 	ds := s.dbs.Create(serverID, name, h, kr, nil)
 	if m != nil {
 		ds.SetMethod(m.UUID)
+		if m.Type == vault.SlotBackupCode {
+			ds.SetRecovery(m.UUID)
+		}
 	}
 	ds.Confirm()
 	s.setCookie(w, r, dbCookie, ds.ID, dbPath(name), 0)
@@ -453,6 +456,7 @@ func (s *Server) webauthnConfirmFinish(w http.ResponseWriter, r *http.Request) {
 	}
 	kr.Wipe()
 	ds.Confirm()
+	s.recovered(r, ds)
 	s.writeJSON(w, http.StatusOK, map[string]string{"redirect": dbPath(ds.DBName) + "methods"})
 }
 
@@ -463,7 +467,7 @@ func (s *Server) registerBegin(w http.ResponseWriter, r *http.Request) {
 		s.jsonError(w, r, http.StatusNotFound, "methods.error.webauthn_off")
 		return
 	}
-	if !ds.Confirmed() {
+	if !s.mayAdd(r, ds) {
 		s.jsonError(w, r, http.StatusForbidden, "methods.error.confirm")
 		return
 	}
@@ -540,7 +544,7 @@ func (s *Server) registerFinish(w http.ResponseWriter, r *http.Request) {
 		s.jsonError(w, r, http.StatusBadRequest, "methods.error.expired")
 		return
 	}
-	if !ds.Confirmed() {
+	if !s.mayAdd(r, ds) {
 		s.jsonError(w, r, http.StatusForbidden, "methods.error.confirm")
 		return
 	}
@@ -598,7 +602,7 @@ func (s *Server) registerPRF(w http.ResponseWriter, r *http.Request) {
 		s.jsonError(w, r, http.StatusBadRequest, "methods.error.expired")
 		return
 	}
-	if !ds.Confirmed() {
+	if !s.mayAdd(r, ds) {
 		s.jsonError(w, r, http.StatusForbidden, "methods.error.confirm")
 		return
 	}
@@ -659,6 +663,7 @@ func (s *Server) storeKey(w http.ResponseWriter, r *http.Request, ds *session.Se
 		s.jsonError(w, r, http.StatusUnprocessableEntity, key)
 		return
 	}
+	s.recovered(r, ds)
 	s.log.Info("unlock method added", "db", ds.DBName, "type", m.Type, "ip", clientIP(r))
 	s.writeJSON(w, http.StatusOK, map[string]string{"redirect": dbPath(ds.DBName) + "methods?notice=added"})
 }

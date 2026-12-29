@@ -46,7 +46,8 @@
   configuration file that keeps the database open in the background,
   added and removed in the web UI without a restart). Each
   method wraps the same data key, so methods are added, renamed, changed
-  and removed without touching a private key. Changes need a confirmation
+  and removed without touching a private key. A login with the backup code
+  leads to adding a new method; the code is deleted once there is one. Changes need a confirmation
   with an existing method in the last 5 minutes (logging in counts). The
   last password cannot be removed; the one the configuration file uses
   cannot be changed or removed while the database is open in the

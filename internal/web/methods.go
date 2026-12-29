@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"net/url"
@@ -10,6 +11,7 @@ import (
 	"github.com/go-webauthn/webauthn/protocol"
 
 	"github.com/mailsvb/openkca/internal/db"
+	"github.com/mailsvb/openkca/internal/session"
 	"github.com/mailsvb/openkca/internal/store"
 	"github.com/mailsvb/openkca/internal/vault"
 )
@@ -72,14 +74,19 @@ func (s *Server) methodsData(r *http.Request) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return map[string]any{
+	data := map[string]any{
 		"Methods": rows, "Backup": backup, "Passwords": passwords, "Keys": keys,
 		"MaxPasswords": store.MaxPasswords, "MaxKeys": store.MaxWebAuthn, "MaxLabel": store.MaxLabelLength,
 		"WebAuthn": s.webauthn != nil, "MinLen": store.MinPasswordLen,
 		"Dialog": q.Get("dialog"), "DialogError": methodErrorKey(q.Get("error")),
 		"NewCards": cards, "NewOff": off, "NewKinds": newMethodKinds, "NewStep": newMethodStep(q.Get("dialog")),
 		"Signal": signal, "Background": cfg != "", "ConfigFile": s.cfg.ConfigFile,
-	}, nil
+		"Recovery": s.recovering(r, ds),
+	}
+	if f, ok := s.cfg.Background.Failure(ds.DBName); ok {
+		data["BackgroundFailure"] = &f
+	}
+	return data, nil
 }
 
 // methodsSignal is what the browser passes to the Signal API's
@@ -176,7 +183,8 @@ func (s *Server) newMethodCards(r *http.Request, passwords, keys int, backup boo
 }
 
 var methodNotices = map[string]bool{"added": true, "removed": true, "renamed": true, "password": true,
-	"rekeyed": true, "codeused": true, "background_on": true, "background_off": true, "background_off_password": true}
+	"rekeyed": true, "codeused": true, "background_on": true, "background_off": true, "background_off_password": true,
+	"background_off_failed": true}
 
 func (s *Server) methodsPage(w http.ResponseWriter, r *http.Request) {
 	p := &page{Title: "methods.title", Tab: "methods"}
@@ -275,6 +283,49 @@ func (s *Server) confirmed(w http.ResponseWriter, r *http.Request) bool {
 	return false
 }
 
+// recovering reports whether the session was opened with the backup code
+// and that code is still the only way in its user has shown (session
+// SetRecovery).
+func (s *Server) recovering(r *http.Request, ds *session.Session) bool {
+	id := ds.Recovery()
+	if id == "" {
+		return false
+	}
+	_, err := ds.Handle.Method(r.Context(), id)
+	return err == nil
+}
+
+// mayAdd reports whether the session may add an unlock method or set a new
+// password: after a recent authentication, or while recovering, without a
+// time limit. Someone who lost every other method could not authenticate
+// again and would be locked out for good.
+func (s *Server) mayAdd(r *http.Request, ds *session.Session) bool {
+	return ds.Confirmed() || s.recovering(r, ds)
+}
+
+// confirmedToAdd is confirmed for what mayAdd covers.
+func (s *Server) confirmedToAdd(w http.ResponseWriter, r *http.Request) bool {
+	return s.recovering(r, dbSession(r)) || s.confirmed(w, r)
+}
+
+// recovered ends the recovery of a session opened with the backup code,
+// after its user added or used another unlock method: the code has done its
+// work and is deleted. Should that fail, it stays valid.
+func (s *Server) recovered(r *http.Request, ds *session.Session) {
+	id := ds.Recovery()
+	if id == "" {
+		return
+	}
+	// The new method is stored: deleting the code must not depend on
+	// whether the browser still waits.
+	if err := ds.Handle.RetireBackupCode(context.WithoutCancel(r.Context()), id); err != nil {
+		s.log.Error("deleting the used backup code failed: it stays valid", "db", ds.DBName, "err", err)
+		return
+	}
+	ds.SetRecovery("")
+	s.log.Info("backup code used and deleted", "db", ds.DBName, "ip", clientIP(r))
+}
+
 // methodError maps a store error to a page error, or fails the request.
 func (s *Server) methodError(w http.ResponseWriter, r *http.Request, err error) {
 	key := ""
@@ -347,6 +398,7 @@ func (s *Server) confirmPassword(w http.ResponseWriter, r *http.Request) {
 	kr.Wipe()
 	s.keyLimit.Reset(ds.ID)
 	ds.Confirm()
+	s.recovered(r, ds)
 	if js {
 		s.writeJSON(w, http.StatusOK, map[string]bool{"confirmed": true})
 		return
@@ -370,7 +422,7 @@ func newPassword(r *http.Request) ([]byte, string) {
 }
 
 func (s *Server) addPassword(w http.ResponseWriter, r *http.Request) {
-	if !s.confirmed(w, r) {
+	if !s.confirmedToAdd(w, r) {
 		return
 	}
 	ds := dbSession(r)
@@ -384,12 +436,13 @@ func (s *Server) addPassword(w http.ResponseWriter, r *http.Request) {
 		s.methodError(w, r, err)
 		return
 	}
+	s.recovered(r, ds)
 	s.log.Info("unlock method added", "db", ds.DBName, "type", vault.SlotPassword, "ip", clientIP(r))
 	s.methodsBack(w, r, "notice=added")
 }
 
 func (s *Server) changeMethodPassword(w http.ResponseWriter, r *http.Request) {
-	if !s.confirmed(w, r) {
+	if !s.confirmedToAdd(w, r) {
 		return
 	}
 	ds := dbSession(r)
@@ -403,6 +456,7 @@ func (s *Server) changeMethodPassword(w http.ResponseWriter, r *http.Request) {
 		s.methodError(w, r, err)
 		return
 	}
+	s.recovered(r, ds)
 	s.log.Info("database password changed", "db", ds.DBName, "ip", clientIP(r))
 	s.methodsBack(w, r, "notice=password")
 }
@@ -434,7 +488,7 @@ func (s *Server) removeMethod(w http.ResponseWriter, r *http.Request) {
 
 // backupCode generates (or replaces) the backup code and shows it once.
 func (s *Server) backupCode(w http.ResponseWriter, r *http.Request) {
-	if !s.confirmed(w, r) {
+	if !s.confirmedToAdd(w, r) {
 		return
 	}
 	ds := dbSession(r)
@@ -443,6 +497,7 @@ func (s *Server) backupCode(w http.ResponseWriter, r *http.Request) {
 		s.methodError(w, r, err)
 		return
 	}
+	s.recovered(r, ds) // the new code replaced the used one
 	s.log.Info("backup code generated", "db", ds.DBName, "ip", clientIP(r))
 	s.renderMethods(w, r, http.StatusOK, &page{Notice: "methods.notice.backup", Data: map[string]any{"NewCode": code}})
 }

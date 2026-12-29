@@ -28,7 +28,6 @@ import (
 	"github.com/mailsvb/openkca/internal/audit"
 	"github.com/mailsvb/openkca/internal/auth"
 	"github.com/mailsvb/openkca/internal/background"
-	"github.com/mailsvb/openkca/internal/db"
 	"github.com/mailsvb/openkca/internal/estserver"
 	"github.com/mailsvb/openkca/internal/i18n"
 	"github.com/mailsvb/openkca/internal/pki"
@@ -48,6 +47,9 @@ const (
 	authCookie = "okca_auth"
 	dbCookie   = "okca_sess"
 )
+
+// maxLoginForm is the largest form the server login reads, in bytes.
+const maxLoginForm = 64 << 10
 
 // Config configures a Server.
 type Config struct {
@@ -634,6 +636,15 @@ func (s *Server) loginPage(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	p := s.loginForm(r)
+	// Nobody is signed in yet: refuse before reading the form, and read no
+	// more than a password needs (a larger multipart form would be spooled
+	// to the system temp folder).
+	if s.srvLimit.Blocked(clientIP(r)) {
+		p.Error = "login.error.ratelimit"
+		s.render(w, r, http.StatusTooManyRequests, "login", p)
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, maxLoginForm)
 	pw := []byte(r.PostFormValue("password"))
 	defer clear(pw)
 	if key, status := s.checkServerPassword(r, pw); key != "" {
@@ -696,7 +707,7 @@ func (s *Server) databases(w http.ResponseWriter, r *http.Request) {
 	p := &page{Title: "home.title", Side: side, Data: map[string]any{
 		"Count": len(side.Databases), "OpenCount": len(side.Open),
 		"BackgroundCount": bgDBs, "ConnectorCount": bgConns,
-		"CRLAlerts": s.crlAlerts(), "Stats": s.stats.get(),
+		"CRLAlerts": s.crlAlerts(), "Stats": s.stats.get(), "BackgroundFailures": s.cfg.Background.Failures(),
 	}}
 	q := r.URL.Query()
 	if e := q.Get("error"); strings.HasPrefix(e, "dblogin.error.") && side.DialogError == "" {
@@ -762,7 +773,7 @@ func (s *Server) dbLogin(w http.ResponseWriter, r *http.Request) {
 			openErr(err)
 			return
 		}
-		kr, err := h.UnlockBackupCode(r.Context(), r.PostFormValue("code"))
+		kr, m, err := h.UnlockBackupCode(r.Context(), r.PostFormValue("code"))
 		if err != nil {
 			if errors.Is(err, pki.ErrWrongPassword) {
 				h.AuditFailure(r.Context(), "database.unlock_failed", 0, "backup code")
@@ -776,7 +787,7 @@ func (s *Server) dbLogin(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.dbLimit.Reset(name)
-		if !s.openSession(w, r, name, h, kr, &db.UnlockMethod{Type: "backup_code", Label: "backup code"}) {
+		if !s.openSession(w, r, name, h, kr, m) {
 			back("dblogin.error.audit")
 			return
 		}

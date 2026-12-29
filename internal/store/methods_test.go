@@ -109,12 +109,24 @@ func TestUnlockMethods(t *testing.T) {
 	if bc, _ := h.DB.UnlockMethodsOfType(ctx, vault.SlotBackupCode); len(bc) != 1 {
 		t.Fatalf("%d backup codes", len(bc))
 	}
-	if _, err := h.UnlockBackupCode(ctx, code); !errors.Is(err, pki.ErrWrongPassword) {
+	if _, _, err := h.UnlockBackupCode(ctx, code); !errors.Is(err, pki.ErrWrongPassword) {
 		t.Fatalf("replaced code: %v", err)
 	}
-	same(h.UnlockBackupCode(ctx, strings.ToLower(code2)))
-	if _, err := h.UnlockBackupCode(ctx, code2); !errors.Is(err, pki.ErrWrongPassword) {
-		t.Fatalf("code used twice: %v", err)
+	bkr, bm, err := h.UnlockBackupCode(ctx, strings.ToLower(code2))
+	same(bkr, err)
+	// It stays until it is retired, which deletes nothing else.
+	bkr, _, err = h.UnlockBackupCode(ctx, code2)
+	same(bkr, err)
+	if err := h.RetireBackupCode(ctx, yk.UUID); !errors.Is(err, ErrBadMethodType) {
+		t.Fatalf("a security key retired as a backup code: %v", err)
+	}
+	for range 2 { // the second time it is gone already
+		if err := h.RetireBackupCode(ctx, bm.UUID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, _, err := h.UnlockBackupCode(ctx, code2); !errors.Is(err, pki.ErrWrongPassword) {
+		t.Fatalf("retired code: %v", err)
 	}
 
 	// Rename, change, remove.

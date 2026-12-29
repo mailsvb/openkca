@@ -292,6 +292,10 @@ func (s *Server) header(r *http.Request, ds *session.Session) *dbHeader {
 	if ds.Handle != nil && ds.Ready() {
 		h.NoBackup = !ds.Handle.HasBackupCode(r.Context())
 		h.Alerts = s.dbAlerts(r.Context(), ds, h.NoBackup)
+		if s.recovering(r, ds) {
+			h.Alerts = append([]dbAlert{{ID: "recovery", Level: "error", Msg: "status.recovery",
+				Link: dbPath(ds.DBName) + "methods?dialog=newmethod-password", LinkT: "status.recovery.link"}}, h.Alerts...)
+		}
 		if snap, err := ds.Handle.Snapshot(r.Context()); err == nil {
 			h.Expert = store.Expert(snap)
 		}
@@ -364,6 +368,10 @@ func (s *Server) dbAlerts(ctx context.Context, ds *session.Session, noBackup boo
 	}
 	if !ds.Handle.AuditSealed() {
 		out = append(out, dbAlert{ID: "auditkey", Level: "error", Msg: "status.auditkey", Link: base + "audit", LinkT: "status.auditkey.link"})
+	}
+	if f, ok := s.cfg.Background.Failure(ds.DBName); ok {
+		out = append(out, dbAlert{ID: "backgroundfailed", Level: "error", Msg: "status.background", Arg: f.Err.Error(),
+			Link: base + "methods", LinkT: "status.background.link"})
 	}
 	snap, err := ds.Handle.Snapshot(ctx)
 	if err != nil {

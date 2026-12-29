@@ -1,5 +1,5 @@
 {{template "head" .}}
-{{$db := .DB.Name}}{{$csrf := .CSRF}}{{$min := .Data.MinLen}}{{$maxl := .Data.MaxLabel}}{{$dlg := .Data.Dialog}}{{$derr := .Data.DialogError}}{{$pws := .Data.Passwords}}
+{{$db := .DB.Name}}{{$csrf := .CSRF}}{{$min := .Data.MinLen}}{{$maxl := .Data.MaxLabel}}{{$dlg := .Data.Dialog}}{{$derr := .Data.DialogError}}{{$pws := .Data.Passwords}}{{$rec := .Data.Recovery}}
 <div class="toolbar listbar"{{with .Data.Signal}} data-passkey-signal="{{.}}"{{end}}>
   <div class="newbuttons"><a class="button" href="?dialog=newmethod" data-open-dialog="dlg-newmethod" aria-label="{{T "methods.create"}}" title="{{T "methods.create"}}">{{template "icon" "plus"}}<span class="btn-label">{{T "list.create"}}</span></a></div>
 </div>
@@ -14,6 +14,20 @@
     <button type="button" class="secondary" data-download="backup-code" data-filename="{{$db}}-backup-code.txt">{{T "methods.download"}}</button>
     <button type="button" class="secondary" data-print>{{T "methods.print"}}</button>
   </div>
+</section>
+{{end}}
+
+{{with .Data.BackgroundFailure}}
+<section class="card" aria-labelledby="bgfailed-h" data-background-failure>
+  <h2 id="bgfailed-h">{{T "methods.background.failed.heading"}}</h2>
+  <p class="error">{{.Err}}</p>
+  <p>{{T "methods.background.failed.help" (time .Next)}}</p>
+  <form method="post" action="/db/{{$db}}/methods/background/stop" data-auth class="actions">
+    <input type="hidden" name="csrf" value="{{$csrf}}">
+    <input type="hidden" name="back" value="/db/{{$db}}/methods">
+    <a class="button" href="?dialog=newmethod-background">{{T "methods.background.failed.renew"}}</a>
+    <button type="submit" class="secondary">{{T "methods.background.stop"}}</button>
+  </form>
 </section>
 {{end}}
 
@@ -66,7 +80,7 @@
       {{if eq .Type "password"}}
       <details class="dialog-section" id="cp-section-{{.UUID}}">
         <summary>{{T "methods.change.submit"}}</summary>
-        <form method="post" action="/db/{{$db}}/methods/{{.UUID}}/password" data-auth>
+        <form method="post" action="/db/{{$db}}/methods/{{.UUID}}/password"{{if not $rec}} data-auth{{end}}>
           <input type="hidden" name="csrf" value="{{$csrf}}">
           <input type="hidden" name="back" value="/db/{{$db}}/methods">
           <input type="hidden" name="dialog" value="{{$id}}">
@@ -80,7 +94,7 @@
       </details>
       {{end}}
       {{if eq .Type "backup_code"}}
-      <form method="post" action="/db/{{$db}}/methods/backup-code" data-auth class="dialog-row">
+      <form method="post" action="/db/{{$db}}/methods/backup-code"{{if not $rec}} data-auth{{end}} class="dialog-row">
         <input type="hidden" name="csrf" value="{{$csrf}}">
         <input type="hidden" name="back" value="/db/{{$db}}/methods">
         <input type="hidden" name="dialog" value="{{$id}}">
@@ -127,7 +141,7 @@
 {{end}}
 {{if and (eq .Type "backup_code") (not .Configured)}}
 {{template "dlg" (dict "ID" "dlg-newcode" "Open" false "Icon" "refresh" "H" .Label "Sub" (T (print "methods.type." .Type)))}}
-      <form method="post" action="/db/{{$db}}/methods/backup-code" data-auth>
+      <form method="post" action="/db/{{$db}}/methods/backup-code"{{if not $rec}} data-auth{{end}}>
         <input type="hidden" name="csrf" value="{{$csrf}}">
         <input type="hidden" name="back" value="/db/{{$db}}/methods">
         <input type="hidden" name="dialog" value="{{$id}}">
@@ -145,7 +159,7 @@
      choice). ?dialog=newmethod opens the choice, newmethod-<kind> a kind's
      step; without JavaScript the links load the page with that step. */}}
 {{define "newmethod"}}{{$db := .DB.Name}}{{$csrf := .CSRF}}{{$maxl := .Data.MaxLabel}}{{$min := .Data.MinLen}}
-{{$step := .Data.NewStep}}{{$off := .Data.NewOff}}{{$derr := .Data.DialogError}}{{$back := print "/db/" $db "/methods"}}
+{{$step := .Data.NewStep}}{{$off := .Data.NewOff}}{{$derr := .Data.DialogError}}{{$back := print "/db/" $db "/methods"}}{{$rec := .Data.Recovery}}
 <dialog class="dialog dialog-wide stepdialog" id="dlg-newmethod" data-steps aria-labelledby="newmethod-{{or $step "choose"}}-h"{{if $step}} open data-autoopen{{end}}>
   <div class="dialog-box" data-step="choose"{{if and $step (ne $step "choose")}} hidden{{end}}>
     <span class="dialog-icon" aria-hidden="true">{{template "icon" "unlock"}}</span>
@@ -188,7 +202,7 @@
       {{$o := index $off $kind}}{{if $o}}
       <p class="warn">{{$o}}</p>
       {{else if eq $kind "password"}}
-      <form method="post" action="/db/{{$db}}/methods/password" data-auth>
+      <form method="post" action="/db/{{$db}}/methods/password"{{if not $rec}} data-auth{{end}}>
         <input type="hidden" name="csrf" value="{{$csrf}}">
         <input type="hidden" name="back" value="{{$back}}">
         <input type="hidden" name="dialog" value="newmethod-password">
@@ -202,7 +216,7 @@
         <div class="dialog-actions"><button type="submit">{{T "methods.addpw.submit"}}</button><button type="submit" class="secondary dialog-cancel" formmethod="dialog" formnovalidate>{{T "dialog.cancel"}}</button></div>
       </form>
       {{else if eq $kind "backup-code"}}
-      <form method="post" action="/db/{{$db}}/methods/backup-code" data-auth>
+      <form method="post" action="/db/{{$db}}/methods/backup-code"{{if not $rec}} data-auth{{end}}>
         <input type="hidden" name="csrf" value="{{$csrf}}">
         <input type="hidden" name="back" value="{{$back}}">
         <input type="hidden" name="dialog" value="newmethod-backup-code">
@@ -220,7 +234,7 @@
       </form>
       {{else if eq $kind "server-passkey"}}
       <p class="muted small">{{T "methods.new.server-passkey.intro"}}</p>
-      <form data-webauthn="server" data-auth data-db="{{$db}}" data-csrf="{{$csrf}}">
+      <form data-webauthn="server"{{if not $rec}} data-auth{{end}} data-db="{{$db}}" data-csrf="{{$csrf}}">
         <p class="muted small" data-webauthn-status hidden>{{T "methods.addkey.touch"}}</p>
         <p class="muted small" data-webauthn-unsupported hidden>{{T "methods.webauthn.browser"}}</p>
         <div class="dialog-actions"><button type="submit">{{T "methods.new.server-passkey.button"}}</button><button type="button" class="secondary dialog-cancel" data-close-dialog>{{T "dialog.cancel"}}</button></div>
@@ -228,7 +242,7 @@
       <p class="error" role="alert" data-webauthn-error data-cancelled="{{T "methods.error.cancelled"}}" data-failed="{{T "methods.error.webauthn"}}" hidden></p>
       {{else}}
       <p class="muted small">{{T "methods.addkey.help"}}</p>
-      <form data-webauthn="register" data-auth data-db="{{$db}}" data-csrf="{{$csrf}}">
+      <form data-webauthn="register"{{if not $rec}} data-auth{{end}} data-db="{{$db}}" data-csrf="{{$csrf}}">
         <input type="hidden" name="type" value="{{if eq $kind "passkey"}}passkey{{else}}security_key{{end}}">
         <label for="addkey-label-{{$kind}}">{{T "methods.add.label"}}</label>
         <input type="text" id="addkey-label-{{$kind}}" name="label" required maxlength="{{$maxl}}" autocomplete="off">

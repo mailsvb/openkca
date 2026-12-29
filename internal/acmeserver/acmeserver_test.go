@@ -58,7 +58,7 @@ func newFixture(t *testing.T, mod func(*acme.Config)) *fixture {
 		t.Fatal(err)
 	}
 	f := &fixture{t: t}
-	if f.bg, err = background.Open(ctx, st, []string{"dev"}, map[string][]byte{"dev": []byte(password)}); err != nil {
+	if f.bg, err = background.Open(ctx, st, []string{"dev"}, background.Secrets(map[string][]byte{"dev": []byte(password)})); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(f.bg.Close)

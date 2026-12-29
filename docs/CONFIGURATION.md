@@ -251,9 +251,19 @@ Each entry of `databases` names one OpenKCA database:
 
 A database with a `password` is opened when OpenKCA starts and stays open
 with its data key unlocked, so that OpenKCA can do CA work on it on its own.
-OpenKCA refuses to start when such a database is missing, locked by another
-process or the password is wrong. Logging into it in the web UI still needs
+Logging into it in the web UI still needs
 one of its unlock methods; the web session unlocks its own copy of the key.
+
+When such a database cannot be opened, because its file is missing, another
+process has it locked or the password is wrong, OpenKCA starts all the
+same and serves everything else. It logs the reason, shows it on the start
+page and on the database's Unlock methods page, and tries again after 5
+seconds, then less and less often, at least every 5 minutes. Each try reads
+the configuration file anew, so a corrected password or a file put back
+needs no restart. A secret that no longer fits, for instance after
+restoring an older backup, is replaced on the Unlock methods page: open
+the database there with a password and create the Background method again,
+or choose **Stop background**.
 
 The usual way to set this up is the **Background** unlock method in the
 web UI (Unlock methods → Create → Background), which takes effect at once,
@@ -266,10 +276,13 @@ in. While the database is open in the background the method cannot be
 added again; removing it takes the secret out of the file (the entry
 stays, without `password`), closes the database in the background, stops
 its connectors and automatic CRL signing, and deletes the method. People
-who have the database open in the web UI stay logged in. OpenKCA writes
-the file in place and keeps its comments and layout; it sets the mode to
+who have the database open in the web UI stay logged in. OpenKCA keeps
+the file's comments, layout and owner; it sets the mode to
 0600 when it writes a secret (except on Windows, where the installer
-restricts the folder).
+restricts the folder). It writes a new file and puts it in place of the old
+one, so a full disk or a crash cannot damage the configuration. Where that
+is not possible, such as for a single file mounted into a container, it
+writes the file in place and restores it when that fails.
 
 A plain password typed into `password` by hand keeps working as before:
 it opens one of the database's passwords. That password cannot be changed
@@ -281,7 +294,8 @@ since that would leave the background session behind. Other unlock methods
 can be added and removed as usual. Keep a configuration file with passwords
 readable by its owner only; OpenKCA warns at startup otherwise.
 
-A database without `password` is only listed under its name. Configured
+A database without `password` is only listed under its name, also while its
+file is missing. Configured
 databases come first on the login page; all other `.okca` and `.xdb` files
 directly in the data folder are listed after them and work as before.
 A configured name (the file name without `.okca`) is taken for new and
