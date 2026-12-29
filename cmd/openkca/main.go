@@ -194,7 +194,7 @@ func serve(args []string) error {
 // hasAccount reports whether there is an administrator, or a file that
 // should hold one: prepare says what is wrong with it.
 func hasAccount(cfg *config.Config) bool {
-	accounts, err := auth.OpenAccount(cfg.General.DataDir)
+	accounts, err := auth.OpenUsers(cfg.General.DataDir)
 	return err != nil || accounts.Exists()
 }
 
@@ -309,7 +309,7 @@ func run(ctx context.Context, cfg *config.Config, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	srv, err := web.New(web.Config{Store: st, Account: accounts, Catalog: cat, IdleTimeout: g.IdleTimeout, MaxSession: g.MaxSession,
+	srv, err := web.New(web.Config{Store: st, Users: accounts, Catalog: cat, IdleTimeout: g.IdleTimeout, MaxSession: g.MaxSession,
 		NoDeviceBinding: g.NoDeviceBinding(),
 		MaxUpload:       g.MaxUploadMB << 20, Logger: log, CRLAlerts: monitor.Alerts, TrustedProxies: g.Proxies,
 		WebAuthn:   web.WebAuthnConfig{RPID: g.WebAuthn.RPID, RPName: g.WebAuthn.RPName, Origins: g.WebAuthn.Origins, KeepLocked: g.WebAuthn.KeepLocked()},

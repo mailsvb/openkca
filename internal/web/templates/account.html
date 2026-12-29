@@ -1,5 +1,5 @@
-{{/* account: the profile page: the administrator's username, password,
-     passkeys and sessions (account.go). Every change of the first three is
+{{/* account: the profile page: the user's username, password, passkeys and
+     sessions (account.go). Only the administrator changes their username. Every change of the first three is
      confirmed in its dialog with the current password or a passkey
      ("confirmfields"). */}}
 {{template "head" .}}
@@ -9,7 +9,7 @@
   <h2 id="account-h">{{T "account.account"}}</h2>
   <dl class="account-list">
     <div><dt>{{T "login.username"}}</dt><dd>{{$d.Account.Username}}</dd>
-      <a class="button secondary" href="/profile?dialog=username" data-open-dialog="dlg-username" aria-label="{{T "account.username.change"}}">{{T "account.change"}}</a></div>
+      {{if $.Admin}}<a class="button secondary" href="/profile?dialog=username" data-open-dialog="dlg-username" aria-label="{{T "account.username.change"}}">{{T "account.change"}}</a>{{else}}<span class="muted small">{{T "account.username.admin"}}</span>{{end}}</div>
     <div><dt>{{T "login.password"}}</dt><dd class="muted">{{if $d.Account.PasswordSet.IsZero}}{{T "account.password.unknown"}}{{else}}{{T "account.password.set" (date $d.Account.PasswordSet)}}{{end}}</dd>
       <a class="button secondary" href="/profile?dialog=password" data-open-dialog="dlg-password" aria-label="{{T "account.password.change"}}">{{T "account.change"}}</a></div>
   </dl>
@@ -74,6 +74,7 @@
   </table></div>
 </section>
 
+{{if .Admin}}
 {{template "dlg" (dict "ID" "dlg-username" "Open" (eq $dlg "username") "Error" $derr "Icon" "account" "Title" "account.username.change")}}
       <form method="post" action="/profile/username">
         <input type="hidden" name="csrf" value="{{$csrf}}">
@@ -83,6 +84,7 @@
         {{template "confirmfields" (dict "ID" "pf-user" "CSRF" $csrf "Action" "username" "Passkey" $d.Confirm "Submit" "account.username.submit")}}
       </form>
 {{template "dialogfoot"}}
+{{end}}
 {{template "dlg" (dict "ID" "dlg-password" "Open" (eq $dlg "password") "Error" $derr "Icon" "password" "Title" "account.password.change")}}
       <form method="post" action="/profile/password">
         <input type="hidden" name="csrf" value="{{$csrf}}">

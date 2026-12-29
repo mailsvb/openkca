@@ -41,6 +41,12 @@ func (s *Server) session(r *http.Request, use bool) *auth.ServerSession {
 	if ss == nil {
 		return nil
 	}
+	// Removing or deactivating a user ends their sessions; one that was
+	// just starting then ends here.
+	if u, ok := s.users.ByID(ss.User); !ok || u.Disabled {
+		s.auth.EndWhere("user removed or deactivated", func(x *auth.ServerSession) bool { return x.ID == ss.ID })
+		return nil
+	}
 	cookie := ""
 	if c, err := r.Cookie(deviceCookie); err == nil {
 		cookie = c.Value

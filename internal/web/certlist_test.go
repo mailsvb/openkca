@@ -181,7 +181,7 @@ func TestCertStatsMatch(t *testing.T) {
 			keys[k]++
 		}
 	}
-	st := srv.computeStats(context.Background(), now)
+	st := srv.readStats(context.Background(), now).view(allDBs)
 	gotStatus, gotKeys := map[string]int{}, map[string]int{}
 	for _, s := range st.Status {
 		gotStatus[s.Key] = s.N

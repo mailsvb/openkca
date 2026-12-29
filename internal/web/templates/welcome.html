@@ -1,0 +1,39 @@
+{{/* welcome: where a one-time link leads (users.go). First only the link's
+     code, which app.js takes from the address and posts at once; then the
+     user sets a password. */}}
+{{template "head" .}}
+<section class="login">
+  <img class="login-logo" src="{{asset "logo.svg"}}" alt="" width="64" height="64">
+  <h1>{{T "app.brand.a"}}<span class="accent">{{T "app.brand.b"}}</span></h1>
+  {{with .Data}}
+  {{if .Token}}
+  <p class="subtitle">{{T "welcome.password"}}</p>
+  {{if .Insecure}}<p class="warn small" role="note" data-insecure-note hidden>{{T "login.insecure"}}</p>{{end}}
+  {{if .Error}}<p class="error" role="alert">{{T .Error}}</p>{{end}}
+  <form method="post" action="/welcome">
+    <input type="hidden" name="token" value="{{.Token}}">
+    <label class="field"><span class="field-label">{{T "login.username"}}</span>
+      <input type="text" name="username" value="{{.Username}}" autocomplete="username" readonly>
+    </label>
+    <label class="field"><span class="field-label">{{T "account.password.new"}}</span>
+      <input type="password" name="password" autocomplete="new-password" minlength="{{.MinPassword}}" autofocus required>
+    </label>
+    <label class="field"><span class="field-label">{{T "account.password.repeat"}}</span>
+      <input type="password" name="password2" autocomplete="new-password" minlength="{{.MinPassword}}" required>
+    </label>
+    <button type="submit" class="block">{{T "welcome.submit"}}</button>
+  </form>
+  {{else}}
+  <p class="subtitle">{{T "welcome.code"}}</p>
+  {{if .Error}}<p class="error" role="alert">{{T .Error}}</p>{{end}}
+  <form method="post" action="/welcome" data-welcome>
+    <label class="field"><span class="field-label">{{T "users.link.label"}}</span>
+      <input type="text" name="token" autocomplete="off" spellcheck="false" autocapitalize="off" autofocus required>
+    </label>
+    <button type="submit" class="block">{{T "welcome.next"}}</button>
+  </form>
+  <p class="small"><a href="/login">{{T "welcome.login"}}</a></p>
+  {{end}}
+  {{end}}
+</section>
+{{template "foot" .}}

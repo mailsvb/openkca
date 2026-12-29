@@ -117,7 +117,7 @@ type current struct {
 	b      []byte // its text, nil when there is none yet
 	values config.Settings
 	// accounts holds the administrator's account, admin what it says.
-	accounts *auth.AccountStore
+	accounts *auth.UserStore
 	admin    admin
 	// oldHash is set while the file has a password_hash, see openAccount.
 	oldHash bool
@@ -128,7 +128,7 @@ type current struct {
 func loadCurrent(path string) (*current, error) {
 	cur := &current{path: path, values: config.Settings{
 		Listen: config.DefaultListen, CRLListen: config.DefaultCRLListen}}
-	accounts, err := auth.OpenAccount(filepath.Join(filepath.Dir(path), config.DataDirName))
+	accounts, err := auth.OpenUsers(filepath.Join(filepath.Dir(path), config.DataDirName))
 	if err != nil {
 		return nil, withAdminHint(err)
 	}
@@ -421,6 +421,9 @@ func writeSettings(cur *current, next config.Settings, who admin) (bool, error) 
 	// The account first: a configuration without one does not start.
 	if account {
 		if err := cur.saveAdmin(who); err != nil {
+			if errors.Is(err, auth.ErrUsernameTaken) {
+				return false, fmt.Errorf("%w: %s", err, who.username)
+			}
 			return false, withAdminHint(err)
 		}
 		fmt.Fprintf(os.Stderr, "Wrote the administrator account %q to %s\n", who.username, cur.accounts.Path())
@@ -459,15 +462,15 @@ func (cur *current) saveAdmin(who admin) error {
 		if who.hash == cur.admin.hash {
 			set = time.Time{} // the old server password, of unknown age
 		}
-		return cur.accounts.Create(who.username, who.hash, set)
+		return cur.accounts.CreateAdmin(who.username, who.hash, set)
 	}
 	if who.username != cur.admin.username {
-		if err := cur.accounts.SetUsername(who.username); err != nil {
+		if err := cur.accounts.SetUsername(auth.AdministratorID, who.username); err != nil {
 			return err
 		}
 	}
 	if who.hash != cur.admin.hash {
-		return cur.accounts.SetPasswordHash(who.hash)
+		return cur.accounts.SetPasswordHash(auth.AdministratorID, who.hash)
 	}
 	return nil
 }

@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/mailsvb/openkca/internal/audit"
+	"github.com/mailsvb/openkca/internal/auth"
 )
 
 // tryLogin signs a fresh browser in and returns it, nil when refused.
@@ -50,7 +51,7 @@ func TestProfileUsernameAndPassword(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer events.Close()
-	ts, _ := newTestServer(t, func(c *Config) { c.Audit = events })
+	ts, srv := newTestServer(t, func(c *Config) { c.Audit = events })
 	c, _, form := loginBrowser(t, ts)
 	other, _ := tryLogin(t, ts, "admin", serverPassword)
 	post := func(path string, v url.Values, status int, want string) {
@@ -84,6 +85,7 @@ func TestProfileUsernameAndPassword(t *testing.T) {
 	if signedIn(t, ts.URL, other) || !signedIn(t, ts.URL, c) {
 		t.Error("a new password must sign out the other browsers only")
 	}
+	srv.srvLimit.Reset(auth.ClientKey("127.0.0.1"))
 	if a, _ := tryLogin(t, ts, "sven", serverPassword); a != nil {
 		t.Error("the old password still signs in")
 	}
@@ -101,7 +103,7 @@ func TestProfileUsernameAndPassword(t *testing.T) {
 	}
 	for _, want := range []string{"server.login|admin (password)|password", "server.username_change|admin (password)|admin → sven",
 		"server.password_change|sven (password)|", "server.login_failed|unknown|password: unknown username",
-		"server.login_failed|unknown|password: wrong password"} {
+		"server.login_failed|unknown|password: wrong password for sven"} {
 		if !found[want] {
 			t.Errorf("the audit log lacks %s in %v", want, found)
 		}
@@ -213,7 +215,7 @@ func TestProfileConfirmWithPasskey(t *testing.T) {
 	if r := form("/passkeys/"+k.ID+"/delete", url.Values{"approval": {approve("passkey-remove:" + k.ID)}}); r.StatusCode != http.StatusSeeOther {
 		t.Errorf("remove: %d", r.StatusCode)
 	}
-	if n := srv.passkeys.Count(); n != 1 {
+	if n := srv.passkeys.Total(); n != 1 {
 		t.Errorf("%d passkeys left", n)
 	}
 }

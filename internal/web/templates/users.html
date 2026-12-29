@@ -1,0 +1,34 @@
+{{/* users: everybody who can sign in, for the administrator (users.go). */}}
+{{template "head" .}}
+{{$d := .Data}}{{$dlg := or .Data.Dialog ""}}{{$derr := or .Data.DialogError ""}}
+<div class="section-head"><h1>{{T "users.heading"}}</h1>
+  <a class="button" href="/users?dialog=new" data-open-dialog="dlg-newuser">{{template "icon" "plus"}}{{T "users.new"}}</a></div>
+<p class="muted">{{T "users.intro"}}</p>
+<div class="tablewrap"><table class="list" id="tbl-users">
+  <thead><tr><th>{{T "login.username"}}</th><th>{{T "users.col.role"}}</th><th>{{T "users.col.status"}}</th><th>{{T "users.col.login"}}</th><th>{{T "users.col.passkeys"}}</th><th>{{T "users.col.sessions"}}</th></tr></thead>
+  <tbody>
+  {{range $d.Users}}
+    <tr>
+      <td><a href="{{if .Admin}}/profile{{else}}/users/{{.ID}}{{end}}">{{.Username}}</a></td>
+      <td>{{T (print "role." .Role)}}</td>
+      <td>{{template "userstatus" .}}</td>
+      <td>{{if .LastLogin.IsZero}}<span class="muted">{{T "methods.never"}}</span>{{else}}{{time .LastLogin}}{{end}}</td>
+      <td>{{.Passkeys}}</td>
+      <td>{{.Sessions}}</td>
+    </tr>
+  {{end}}
+  </tbody>
+</table></div>
+
+{{template "dlg" (dict "ID" "dlg-newuser" "Open" (eq $dlg "new") "Error" $derr "Icon" "account" "Title" "users.new")}}
+      <form method="post" action="/users">
+        <input type="hidden" name="csrf" value="{{.CSRF}}">
+        <label for="nu-name">{{T "login.username"}}</label>
+        <input type="text" id="nu-name" name="username" value="{{$d.Username}}" maxlength="{{$d.MaxUsername}}" autocomplete="off" spellcheck="false" autocapitalize="off" autofocus required>
+        <p class="muted small">{{T "users.new.help"}}</p>
+        {{template "confirmfields" (dict "ID" "nu" "CSRF" .CSRF "Action" "user-create" "Passkey" $d.Confirm "Submit" "users.new.submit")}}
+      </form>
+{{template "dialogfoot"}}
+{{template "foot" .}}
+
+{{define "userstatus"}}<span class="badge{{if eq .Status "active"}} badge-supported{{else if eq .Status "invited"}} badge-warn{{else}} badge-invalid{{end}}">{{T (print "users.status." .Status)}}</span>{{end}}

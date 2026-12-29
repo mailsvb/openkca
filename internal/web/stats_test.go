@@ -150,7 +150,7 @@ func TestCertStats(t *testing.T) {
 	c := client(t, ts)
 	csrf := login(t, ts, c)
 	// The XCA fixtures are not counted until they are converted.
-	st := srv.computeStats(context.Background(), time.Now())
+	st := srv.readStats(context.Background(), time.Now()).view(allDBs)
 	if st.Total != 0 || st.Databases != 0 || len(st.Skipped) != 3 {
 		t.Fatalf("before: %+v", st)
 	}
@@ -158,9 +158,9 @@ func TestCertStats(t *testing.T) {
 	finishConversion(t, ts, c, "sample.xdb")
 	// Read through the open handle, and again once it is closed (read only,
 	// without the lock: the database still opens afterwards).
-	open := srv.computeStats(context.Background(), time.Now())
+	open := srv.readStats(context.Background(), time.Now()).view(allDBs)
 	srv.dbs.CloseAll()
-	closed := srv.computeStats(context.Background(), time.Now())
+	closed := srv.readStats(context.Background(), time.Now()).view(allDBs)
 	for _, st := range []*certStats{open, closed} {
 		if st.Databases != 1 || st.Total == 0 || slices.Contains(st.Skipped, "sample") {
 			t.Fatalf("after: %+v", st)
@@ -186,7 +186,7 @@ func TestCertStats(t *testing.T) {
 	}
 	h.Release()
 	// Far in the future every certificate with an end date has expired.
-	late := srv.computeStats(context.Background(), time.Now().AddDate(500, 0, 0))
+	late := srv.readStats(context.Background(), time.Now().AddDate(500, 0, 0)).view(allDBs)
 	for _, s := range late.Status {
 		if s.Key == "valid" || s.Key == "expiring" {
 			t.Fatalf("in 500 years: %+v", late.Status)
@@ -222,3 +222,6 @@ func TestLayout(t *testing.T) {
 		t.Fatalf("%+v", one)
 	}
 }
+
+// allDBs is what the administrator's start page covers.
+func allDBs(string) bool { return true }

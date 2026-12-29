@@ -167,7 +167,7 @@ func (c *ceremonies) sweep() {
 }
 
 // dbUser presents one database's security keys and passkeys to the
-// WebAuthn library: OpenKCA has no users, the database is the account.
+// WebAuthn library: to it, the database is the account.
 type dbUser struct {
 	id      []byte
 	name    string
@@ -207,8 +207,8 @@ func credentialOf(m *db.UnlockMethod) webauthn.Credential {
 }
 
 // user builds the WebAuthn user of a database with its credentials: its
-// security keys and passkeys, and the server passkeys that open it (they
-// belong to the server login's user handle; see verifyServerSlot).
+// security keys and passkeys, and those server passkeys of who is signed in
+// that open it (they belong to that user's handle; see verifyServerSlot).
 func (s *Server) user(r *http.Request, h *store.Handle, label string) (*dbUser, []db.UnlockMethod, error) {
 	id, err := h.WebAuthnUser(r.Context())
 	if err != nil {
@@ -221,7 +221,7 @@ func (s *Server) user(r *http.Request, h *store.Handle, label string) (*dbUser, 
 	u := &dbUser{id: id, name: h.Name, display: label}
 	var keys []db.UnlockMethod
 	for i := range ms {
-		if ms[i].WebAuthn() {
+		if ms[i].WebAuthn() && (!ms[i].ServerPasskey() || s.ownServerPasskey(r, ms[i].CredentialID)) {
 			u.creds = append(u.creds, credentialOf(&ms[i]))
 			keys = append(keys, ms[i])
 		}
@@ -384,7 +384,7 @@ func (s *Server) verifyAssertion(r *http.Request, h *store.Handle, ce *ceremony)
 	}
 	var cred *webauthn.Credential
 	if m.ServerPasskey() {
-		cred, err = s.verifyServerSlot(u, ce, parsed)
+		cred, err = s.verifyServerSlot(r, u, ce, parsed)
 	} else {
 		cred, err = s.webauthn.ValidateLogin(u, ce.data, parsed)
 	}

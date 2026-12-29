@@ -55,12 +55,15 @@
       <dialog class="menu-panel user-panel" aria-label="{{T "user.menu"}}">
         <div class="user-panel-head">
           <span class="avatar" aria-hidden="true">{{template "icon" "account"}}</span>
-          <span><strong>{{.User}}</strong><span class="muted small">{{T "user.admin"}}</span></span>
+          <span><strong>{{.User}}</strong><span class="muted small">{{if .Admin}}{{T "role.administrator"}}{{else}}{{T "role.manager"}}{{end}}</span></span>
           {{template "menuclose"}}
         </div>
         <div class="menu-body">
         <a class="menu-item" href="/profile"{{if eq .Title "account.title"}} aria-current="page"{{end}}>{{template "icon" "account"}}{{T "user.profile"}}</a>
+        {{if .Admin}}
+        <a class="menu-item" href="/users"{{if or (eq .Title "users.title") (eq .Title "users.detail.title")}} aria-current="page"{{end}}>{{template "icon" "users"}}{{T "user.users"}}</a>
         <a class="menu-item" href="/events"{{if eq .Title "audit.server.title"}} aria-current="page"{{end}}>{{template "icon" "audit"}}{{T "user.events"}}</a>
+        {{end}}
         <div class="menu-label">{{T "theme.label"}}</div>
         {{template "theme_switch" false}}
         <hr class="menu-sep">
@@ -103,7 +106,7 @@
      session lasts (sessionState). */}}
 {{define "sessiondialog"}}{{$s := .Session}}
 <dialog class="dialog session-dialog" id="session" data-keep aria-labelledby="session-h" aria-describedby="session-text"
-  data-left="{{$s.Left}}" data-warn="{{$s.Warn}}" data-limit="{{$s.Limit}}" data-csrf="{{.CSRF}}"{{if $s.DBOpen}} data-db="{{.DB.Name}}"{{end}}
+  data-left="{{$s.Left}}" data-warn="{{$s.Warn}}" data-limit="{{$s.Limit}}" data-csrf="{{.CSRF}}" data-user="{{$s.User}}"{{if $s.DBOpen}} data-db="{{.DB.Name}}"{{end}}
   data-t-idle="{{T "session.warn.idle"}}" data-t-max="{{T "session.warn.max"}}" data-t-db="{{T "session.warn.db"}}"
   data-h-warn="{{T "session.warn.title"}}" data-h-login="{{T "session.login.title"}}" data-t-login="{{T "session.login.text"}}"
   data-h-locked="{{T "session.locked.title"}}" data-t-locked="{{T "session.locked.text"}}"
@@ -152,7 +155,7 @@
      template inside. The error page shows its message in the page instead. */}}
 {{define "toasts"}}{{$cat := ""}}{{if .Title}}{{$cat = T .Title}}{{end}}
 <section class="toasts" aria-label="{{T "toast.region"}}" data-toasts>
-{{- if and .Error (ne .Title "error.title")}}{{$m := T .Error}}{{if .ErrorArg}}{{$m = T .Error .ErrorArg}}{{end}}
+{{- if and .Error (ne .Title "error.title") (ne .Title "error.forbidden.title")}}{{$m := T .Error}}{{if .ErrorArg}}{{$m = T .Error .ErrorArg}}{{end}}
 {{template "toast" (dict "Level" "error" "Cat" $cat "Msg" $m "Activity" .Activity)}}{{end}}
 {{- if .Notice}}{{$m := T .Notice}}{{if .NoticeArg}}{{$m = T .Notice .NoticeArg}}{{end}}
 {{template "toast" (dict "Level" .NoticeLevel "Cat" $cat "Msg" $m "Activity" .Activity)}}{{end}}
@@ -239,7 +242,7 @@
      database a text says so, or an icon while the sidebar is collapsed. */}}
 {{define "nav_databases"}}
 <nav class="nav-main" aria-label="{{T "nav.databases"}}">
-  <div class="nav-section"><span>{{T "nav.databases"}}</span><a class="nav-add" href="/new"{{if eq .Title "newdb.title"}} aria-current="page"{{end}} title="{{T "create.heading"}}" aria-label="{{T "create.heading"}}">{{template "icon" "plus"}}</a></div>
+  <div class="nav-section"><span>{{T "nav.databases"}}</span>{{if .Admin}}<a class="nav-add" href="/new"{{if eq .Title "newdb.title"}} aria-current="page"{{end}} title="{{T "create.heading"}}" aria-label="{{T "create.heading"}}">{{template "icon" "plus"}}</a>{{end}}</div>
   {{with .Side}}{{$open := .Open}}
   {{range .Databases}}
     {{if index $open .Name}}

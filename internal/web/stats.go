@@ -25,8 +25,24 @@ var StatsInterval = 15 * time.Minute
 var keySlot = map[string]int{"RSA": 1, "ECDSA": 2, "Ed25519": 3, "ML-DSA": 4, "Ed448": 5, "RSA-PSS": 6,
 	"SLH-DSA": 7, "DSA": 8}
 
-// certStats are the dashboard's certificate statistics over every database
-// in the data folder.
+// statsData is what the dashboard's certificate statistics are made of:
+// every database in the data folder by itself, as not everybody sees all.
+type statsData struct {
+	Updated time.Time
+	DBs     []dbStats
+}
+
+// dbStats counts one database's live certificates.
+type dbStats struct {
+	Name, Label string
+	Skipped     bool // it could not be read
+	Total       int
+	Status      map[string]int // by certState
+	Keys        map[string]int // by keyFamily
+}
+
+// certStats are the dashboard's certificate statistics over the databases
+// the user may know about.
 type certStats struct {
 	Updated   time.Time
 	Databases int      // databases read
@@ -52,20 +68,20 @@ type pieSlice struct {
 type statsCache struct {
 	run sync.Mutex
 	mu  sync.Mutex
-	cur *certStats
+	cur *statsData
 }
 
-func (c *statsCache) get() *certStats {
+func (c *statsCache) get() *statsData {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.cur
 }
 
 // refreshStats computes the statistics again and keeps them.
-func (s *Server) refreshStats(ctx context.Context) *certStats {
+func (s *Server) refreshStats(ctx context.Context) *statsData {
 	s.stats.run.Lock()
 	defer s.stats.run.Unlock()
-	st := s.computeStats(ctx, time.Now())
+	st := s.readStats(ctx, time.Now())
 	s.stats.mu.Lock()
 	s.stats.cur = st
 	s.stats.mu.Unlock()
@@ -138,18 +154,18 @@ func keyFamily(pk pki.PublicKeyInfo) string {
 
 var statusOrder = []string{"valid", "expiring", "expired", "revoked"}
 
-// computeStats reads every database in the data folder.
-func (s *Server) computeStats(ctx context.Context, now time.Time) *certStats {
-	st := &certStats{Updated: now}
+// readStats reads every database in the data folder.
+func (s *Server) readStats(ctx context.Context, now time.Time) *statsData {
+	data := &statsData{Updated: now}
 	infos, err := s.store.Scan(ctx)
 	if err != nil {
 		s.log.Warn("listing databases for the statistics failed", "err", err)
 	}
-	status := map[string]int{}
-	keys := map[string]int{}
 	for _, info := range infos {
+		d := dbStats{Name: info.Name, Label: info.Label, Status: map[string]int{}, Keys: map[string]int{}}
 		if info.XCA || info.Status != store.Supported {
-			st.Skipped = append(st.Skipped, info.Label)
+			d.Skipped = true
+			data.DBs = append(data.DBs, d)
 			continue
 		}
 		snap, err := s.store.ReadSnapshot(ctx, info.Name)
@@ -157,18 +173,48 @@ func (s *Server) computeStats(ctx context.Context, now time.Time) *certStats {
 			if !errors.Is(err, store.ErrNotCurrent) {
 				s.log.Warn("reading a database for the statistics failed", "db", info.Name, "err", err)
 			}
-			st.Skipped = append(st.Skipped, info.Label)
+			d.Skipped = true
+			data.DBs = append(data.DBs, d)
 			continue
 		}
-		st.Databases++
 		revs := map[string]*db.Revocation{}
 		for _, r := range snap.Revocations {
 			revs[revKey(r.CAID, r.Serial)] = r
 		}
 		for _, c := range snap.Certs {
-			st.Total++
-			status[certState(c, revs, snap.Settings, now)]++
-			keys[keyFamily(certKey(c))]++
+			d.Total++
+			d.Status[certState(c, revs, snap.Settings, now)]++
+			d.Keys[keyFamily(certKey(c))]++
+		}
+		data.DBs = append(data.DBs, d)
+	}
+	return data
+}
+
+// view adds up the databases see lets through; nil before the first
+// statistics are there.
+func (data *statsData) view(see func(name string) bool) *certStats {
+	if data == nil {
+		return nil
+	}
+	st := &certStats{Updated: data.Updated}
+	status := map[string]int{}
+	keys := map[string]int{}
+	for _, d := range data.DBs {
+		switch {
+		case !see(d.Name):
+			continue
+		case d.Skipped:
+			st.Skipped = append(st.Skipped, d.Label)
+			continue
+		}
+		st.Databases++
+		st.Total += d.Total
+		for k, n := range d.Status {
+			status[k] += n
+		}
+		for k, n := range d.Keys {
+			keys[k] += n
 		}
 	}
 	for _, k := range statusOrder {
@@ -232,9 +278,13 @@ func layout(sl []pieSlice, total int) {
 }
 
 // backgroundCounts returns how many databases are open in the background
-// and how many of their connectors serve requests.
-func (s *Server) backgroundCounts(ctx context.Context) (dbs, connectors int) {
+// and how many of their connectors serve requests, of those see lets
+// through.
+func (s *Server) backgroundCounts(ctx context.Context, see func(name string) bool) (dbs, connectors int) {
 	for _, d := range s.cfg.Background.Databases() {
+		if !see(d.Name) {
+			continue
+		}
 		dbs++
 		snap, err := d.Handle.Snapshot(ctx)
 		if err != nil {
@@ -252,7 +302,7 @@ func (s *Server) backgroundCounts(ctx context.Context) (dbs, connectors int) {
 // statsRefresh computes the statistics now; htmx swaps the panel, a plain
 // form post goes back to the dashboard.
 func (s *Server) statsRefresh(w http.ResponseWriter, r *http.Request) {
-	st := s.refreshStats(r.Context())
+	st := s.refreshStats(r.Context()).view(s.visible(r))
 	if !isHTMX(r) {
 		http.Redirect(w, r, "/", http.StatusSeeOther)
 		return

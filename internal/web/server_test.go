@@ -49,14 +49,14 @@ func newTestServer(t testing.TB, opts ...func(*Config)) (*httptest.Server, *Serv
 	if err != nil {
 		t.Fatal(err)
 	}
-	account, err := auth.OpenAccount(dir)
+	account, err := auth.OpenUsers(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := account.Create(auth.DefaultUsername, auth.HashPassword([]byte(serverPassword)), time.Now()); err != nil {
+	if err := account.CreateAdmin(auth.DefaultUsername, auth.HashPassword([]byte(serverPassword)), time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	cfg := Config{Store: st, Account: account, Catalog: cat,
+	cfg := Config{Store: st, Users: account, Catalog: cat,
 		Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
 	for _, o := range opts {
 		o(&cfg)

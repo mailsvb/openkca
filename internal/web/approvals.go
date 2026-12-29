@@ -182,7 +182,7 @@ func (s *Server) confirmsWithKey(r *http.Request, ds *session.Session) bool {
 		return false
 	}
 	m, err := ds.Handle.Method(r.Context(), ds.Method())
-	return err == nil && m.WebAuthn() && (!m.ServerPasskey() || s.serverPasskeyExists(m.CredentialID))
+	return err == nil && m.WebAuthn() && (!m.ServerPasskey() || s.ownServerPasskey(r, m.CredentialID))
 }
 
 // errNoAction is an approval asked for something that is not there, such as

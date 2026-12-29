@@ -907,7 +907,7 @@ func TestConnectorOtherType(t *testing.T) {
 	if o := fx.srv.est.Owners(ctx, "other"); len(o) != 0 {
 		t.Errorf("EST owners %v", o)
 	}
-	if _, n := fx.srv.backgroundCounts(ctx); n != 1 {
+	if _, n := fx.srv.backgroundCounts(ctx, allDBs); n != 1 {
 		t.Errorf("%d connectors serve, want 1", n)
 	}
 

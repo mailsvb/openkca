@@ -1,3 +1,16 @@
+// What a tab remembers (popups, selections) is for the user it was signed in
+// as: it goes when somebody else signs in there.
+(function () {
+  "use strict";
+  var dlg = document.getElementById("session"), KEY = "openkca.user";
+  if (!dlg) { return; }
+  try {
+    var user = dlg.getAttribute("data-user"), last = sessionStorage.getItem(KEY);
+    if (last !== null && last !== user) { sessionStorage.clear(); }
+    sessionStorage.setItem(KEY, user);
+  } catch (e) { /* storage unavailable */ }
+})();
+
 // The session (dialog#session). The page knows how long it lasts and warns
 // before it ends; a user who is typing keeps it going. Once it ended, or was
 // locked, the page is covered and the user signs in again over it: a form
@@ -64,6 +77,9 @@
   // apply takes the server's answer; it returns whether the session is there.
   function apply(st, why) {
     if (!st.signed_in) { ended("login", why); return false; }
+    // Somebody else signed in, here or in another tab: this page is not
+    // theirs to see.
+    if (st.user !== text("user")) { window.location.replace("/"); return false; }
     setCSRF(st.csrf);
     if (db && !st.db_open) { ended("db"); return false; }
     contact = Date.now();
@@ -478,6 +494,22 @@
     sync();
   });
   document.addEventListener("htmx:afterSwap", sync);
+})();
+
+// A one-time link: its token is in the address's fragment, which the browser
+// does not send. It is posted, and taken out of the address and the history.
+(function () {
+  "use strict";
+  function take() {
+    var form = document.querySelector("form[data-welcome]"), token = window.location.hash.slice(1);
+    if (window.location.pathname !== "/welcome" || !token) { return; }
+    window.history.replaceState(null, "", "/welcome");
+    if (!form) { return; }
+    form.elements.token.value = token;
+    form.submit();
+  }
+  document.addEventListener("DOMContentLoaded", take);
+  window.addEventListener("hashchange", take);
 })();
 
 // Copy buttons: data-copy names the element whose text is copied.

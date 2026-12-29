@@ -224,14 +224,13 @@ func TestServerPasskeyOpensDatabases(t *testing.T) {
 	if st, _ := passkeySignIn(t, ts.URL, browser(ts), mac); st != http.StatusUnauthorized {
 		t.Fatalf("removed passkey signed in: %d", st)
 	}
-	st, _, raw = postJSON(t, p, ts.URL+"/db/beta/webauthn/login/begin", pcsrf, "", nil)
-	if st != http.StatusOK {
-		t.Fatalf("beta login begin: %d %s", st, raw)
+	if st, _, raw := postJSON(t, p, ts.URL+"/db/beta/webauthn/login/begin", pcsrf, "", nil); st != http.StatusNotFound {
+		t.Fatalf("beta still opens with a removed passkey: %d %s", st, raw)
 	}
-	if st, _, _ := postJSON(t, p, ts.URL+"/db/beta/webauthn/login/finish", pcsrf, "application/json", mac.get(t, raw)); st != http.StatusUnauthorized {
-		t.Fatalf("removed server passkey opened beta: %d", st)
+	_, _, raw = postJSON(t, q, ts.URL+"/db/alpha/webauthn/login/begin", qcsrf, "", nil)
+	if ids := strings.Join(allowedIDs(t, raw), " "); strings.Contains(ids, b64u(mac.id)) || !strings.Contains(ids, b64u(other.id)) {
+		t.Fatalf("alpha still opens with a removed passkey: %s", raw)
 	}
-	srv.dbLimit.Reset("beta")
 	r, _ = c.Get(ts.URL + "/db/alpha/methods")
 	if page := body(t, r); !strings.Contains(page, "removed from the server login") {
 		t.Fatal("orphaned server passkey not marked")

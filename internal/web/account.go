@@ -14,8 +14,9 @@ import (
 	"github.com/mailsvb/openkca/internal/auth"
 )
 
-// The profile of the administrator: username, password, passkeys and
-// sessions. A signed-in browser alone changes nothing of the first three:
+// The profile of who is signed in: username, password, passkeys and
+// sessions. Only the administrator changes usernames, their own here. A
+// signed-in browser alone changes nothing of the first three:
 // each change needs the current password, or a passkey of the server login
 // used for just that change (package approval).
 
@@ -53,25 +54,25 @@ func (s *Server) profileRefused(w http.ResponseWriter, r *http.Request, status i
 }
 
 func (s *Server) renderProfile(w http.ResponseWriter, r *http.Request, status int, data map[string]any, notice string) {
-	a := s.cfg.Account.Get()
+	a := s.currentUser(r)
 	data["Account"] = a
 	if data["Username"] == nil {
 		data["Username"] = a.Username
 	}
 	data["MaxUsername"], data["MaxLabel"], data["MinPassword"] = auth.MaxUsername, auth.MaxPasskeyLabel, auth.MinPassword
-	data["WebAuthn"], data["Confirm"] = s.webauthn != nil, s.passkeyLogin()
+	data["WebAuthn"], data["Confirm"] = s.webauthn != nil, s.hasPasskey(r)
 	if s.passkeys != nil {
-		data["Passkeys"] = s.passkeys.List()
+		data["Passkeys"] = s.passkeys.List(a.ID)
 		if s.webauthn != nil {
 			// Every view brings the password manager up to date: which
 			// passkeys there still are, and what the account is called.
-			data["Signal"] = signalJSON(s.serverSignal())
-			if b, err := json.Marshal(protocol.NewSignalCurrentUserDetails(s.cfg.WebAuthn.RPID, s.serverUser())); err == nil {
+			data["Signal"] = signalJSON(s.serverSignal(a))
+			if b, err := json.Marshal(protocol.NewSignalCurrentUserDetails(s.cfg.WebAuthn.RPID, s.serverUser(a))); err == nil {
 				data["UserSignal"] = string(b)
 			}
 		}
 	}
-	rows := s.sessionRows(r)
+	rows := s.sessionRows(r, a.ID)
 	data["Sessions"], data["Others"] = rows, len(rows)-1
 	data["Idle"], data["Max"] = shortDuration(s.cfg.IdleTimeout), shortDuration(s.cfg.MaxSession)
 	s.render(w, r, status, "account", &page{Title: "account.title", Notice: notice, Data: data})
@@ -107,18 +108,23 @@ func (s *Server) changeUsername(w http.ResponseWriter, r *http.Request) {
 		refuse(http.StatusUnprocessableEntity, "account.error.username")
 		return
 	}
+	u := s.currentUser(r)
+	if name != u.Username && s.nameTaken(name, u.ID) {
+		refuse(http.StatusConflict, "users.error.taken")
+		return
+	}
 	if key, status := s.accountConfirmed(r, actUsername); key != "" {
 		refuse(status, key)
 		return
 	}
-	old := s.cfg.Account.Get().Username
+	old := u.Username
 	if name != old {
 		detail := old + " → " + name
 		if err := s.auditServer(r.Context(), "server.username_change", detail); err != nil {
 			s.fail(w, r, err)
 			return
 		}
-		if err := s.cfg.Account.SetUsername(name); err != nil {
+		if err := s.users.SetUsername(u.ID, name); err != nil {
 			s.auditServerFailure(r, "server.username_change", detail)
 			s.fail(w, r, err)
 			return
@@ -128,7 +134,7 @@ func (s *Server) changeUsername(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/profile?notice=username", http.StatusSeeOther)
 }
 
-// changePassword sets a new password and signs out every other browser:
+// changePassword sets a new password and signs the user out in every other browser:
 // whoever knew the old one must not stay signed in.
 func (s *Server) changePassword(w http.ResponseWriter, r *http.Request) {
 	pw, again := []byte(r.PostFormValue("new_password")), []byte(r.PostFormValue("new_password2"))
@@ -151,22 +157,29 @@ func (s *Server) changePassword(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
-	if err := s.cfg.Account.SetPasswordHash(auth.HashPassword(pw)); err != nil {
+	if err := s.users.SetPasswordHash(serverSession(r).User, auth.HashPassword(pw)); err != nil {
 		s.auditServerFailure(r, "server.password_change", "")
 		s.fail(w, r, err)
 		return
 	}
-	cur := serverSession(r).ID
-	n := s.auth.EndWhere("password changed", func(ss *auth.ServerSession) bool { return ss.ID != cur })
-	s.log.Info("administrator's password changed", "ip", clientIP(r), "sessions_ended", n)
+	cur := serverSession(r)
+	n := s.auth.EndWhere("password changed", func(ss *auth.ServerSession) bool { return ss.User == cur.User && ss.ID != cur.ID })
+	s.log.Info("password changed", "username", s.currentUser(r).Username, "ip", clientIP(r), "sessions_ended", n)
 	http.Redirect(w, r, "/profile?notice=password", http.StatusSeeOther)
 }
 
 // describeChange names a change for the audit log, "" for one that does not
-// exist.
-func (s *Server) describeChange(action string) string {
+// exist or is not for who is signed in.
+func (s *Server) describeChange(r *http.Request, action string) string {
+	u := s.currentUser(r)
+	if what := s.describeUserChange(action); what != "" && u.Admin() {
+		return what
+	}
 	switch action {
 	case actUsername:
+		if !u.Admin() {
+			return ""
+		}
 		return "change the username"
 	case actPassword:
 		return "change the password"
@@ -174,7 +187,7 @@ func (s *Server) describeChange(action string) string {
 		return "add a passkey"
 	}
 	if id, ok := strings.CutPrefix(action, actPasskeyRemove); ok {
-		for _, k := range s.passkeys.List() {
+		for _, k := range s.passkeys.List(u.ID) {
 			if k.ID == id {
 				return fmt.Sprintf("remove the passkey %q", k.Label)
 			}
@@ -187,12 +200,12 @@ func (s *Server) describeChange(action string) string {
 // of the server login.
 func (s *Server) profileConfirmBegin(w http.ResponseWriter, r *http.Request) {
 	ip := clientIP(r)
-	if !s.passkeyLogin() {
+	if !s.hasPasskey(r) {
 		s.jsonError(w, r, http.StatusNotFound, "passkeys.error.none")
 		return
 	}
 	action := r.PostFormValue("action")
-	if s.describeChange(action) == "" {
+	if s.describeChange(r, action) == "" {
 		s.jsonError(w, r, http.StatusNotFound, "account.error.approval")
 		return
 	}
@@ -201,7 +214,7 @@ func (s *Server) profileConfirmBegin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.checkOrigin(r, "confirm")
-	opts, data, err := s.webauthn.BeginLogin(s.serverUser(), webauthn.WithUserVerification(protocol.VerificationRequired))
+	opts, data, err := s.webauthn.BeginLogin(s.serverUser(s.currentUser(r)), webauthn.WithUserVerification(protocol.VerificationRequired))
 	if err != nil {
 		s.log.Error("confirming a change with a passkey", logAttrs([]any{"ip", ip}, webauthnErrAttrs(err))...)
 		s.jsonError(w, r, http.StatusInternalServerError, "passkeys.error.webauthn")
@@ -216,11 +229,11 @@ func (s *Server) profileConfirmBegin(w http.ResponseWriter, r *http.Request) {
 func (s *Server) profileConfirmFinish(w http.ResponseWriter, r *http.Request) {
 	ip := clientIP(r)
 	ce := s.ceremonies.take(ceremonyKey(serverSession(r).ID, "server-confirm", ""))
-	if ce == nil || !s.passkeyLogin() {
+	if ce == nil || !s.hasPasskey(r) {
 		s.jsonError(w, r, http.StatusBadRequest, "methods.error.expired")
 		return
 	}
-	what := s.describeChange(ce.approve)
+	what := s.describeChange(r, ce.approve)
 	if what == "" { // the passkey to remove is gone
 		s.jsonError(w, r, http.StatusNotFound, "account.error.approval")
 		return
@@ -236,7 +249,7 @@ func (s *Server) profileConfirmFinish(w http.ResponseWriter, r *http.Request) {
 		s.passkeyRefused(w, r, parsed)
 		return
 	}
-	s.srvLimit.Reset(clientKey(r))
+	s.srvLimit.Forgive(clientKey(r))
 	if err := s.auditServer(r.Context(), "server.approve", fmt.Sprintf("%s (passkey %q)", what, k.Label)); err != nil {
 		s.jsonError(w, r, http.StatusInternalServerError, "error.internal")
 		return
@@ -255,7 +268,7 @@ func (s *Server) verifyConfirmation(r *http.Request, ce *ceremony) (auth.Passkey
 	if err != nil {
 		return auth.Passkey{}, nil, err
 	}
-	cred, err := s.webauthn.ValidateLogin(s.serverUser(), ce.data, parsed)
+	cred, err := s.webauthn.ValidateLogin(s.serverUser(s.currentUser(r)), ce.data, parsed)
 	if err != nil {
 		return auth.Passkey{}, parsed, err
 	}

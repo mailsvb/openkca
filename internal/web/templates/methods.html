@@ -22,6 +22,7 @@
   <h2 id="bgfailed-h">{{T "methods.background.failed.heading"}}</h2>
   <p class="error">{{.Err}}</p>
   <p>{{T "methods.background.failed.help" (time .Next)}}</p>
+  {{if not $.Admin}}<p class="muted small">{{T "methods.background.admin"}}</p>{{else}}
   <form method="post" action="/db/{{$db}}/methods/background/stop" data-approve="methods/background/stop" class="actions">
     <input type="hidden" name="approval" value="{{$.DB.Approval}}">
     <input type="hidden" name="csrf" value="{{$csrf}}">
@@ -29,6 +30,7 @@
     <a class="button" href="?dialog=newmethod-background">{{T "methods.background.failed.renew"}}</a>
     <button type="submit" class="secondary">{{T "methods.background.stop"}}</button>
   </form>
+  {{end}}
 </section>
 {{end}}
 
@@ -42,6 +44,7 @@
       <td class="col-name"><a href="?dialog=method-{{.UUID}}" data-open-dialog="dlg-method-{{.UUID}}" tabindex="-1">{{.Label}}</a>
         {{if .Configured}} <span class="badge badge-background" title="{{T "methods.badge.configured.help"}}">{{T "methods.badge.configured"}}</span>{{end}}
         {{if .Current}} <span class="badge">{{T "methods.badge.current"}}</span>{{end}}
+        {{with .Owner}} <span class="badge" title="{{T "methods.server.owner.help"}}">{{.}}</span>{{end}}
         {{if .Orphan}} <span class="badge badge-warn" title="{{T "methods.server.orphan"}}">{{T "methods.server.orphan.badge"}}</span>{{end}}
         {{if .Unused}} <span class="badge badge-warn" title="{{T "methods.background.unused"}}">{{T "methods.background.unused.badge"}}</span>{{end}}</td>
       <td>{{date .Created}}</td>
@@ -54,7 +57,7 @@
         {{end}}
         <hr class="menu-sep">
         {{if and (eq .Type "password") (le $pws 1) (not .Configured)}}<button type="button" class="menu-item danger" disabled title="{{T "methods.error.last"}}">{{template "icon" "trash"}}{{T "methods.remove.submit"}}</button>
-        {{else}}<a class="menu-item danger" href="?dialog=method-{{.UUID}}" data-open-dialog="dlg-remove-{{.UUID}}">{{template "icon" "trash"}}{{if and .Configured (ne .Type "background")}}{{T "methods.background.stop"}}{{else}}{{T "methods.remove.submit"}}{{end}}</a>{{end}}
+        {{else if or $.Admin (not .Configured)}}<a class="menu-item danger" href="?dialog=method-{{.UUID}}" data-open-dialog="dlg-remove-{{.UUID}}">{{template "icon" "trash"}}{{if and .Configured (ne .Type "background")}}{{T "methods.background.stop"}}{{else}}{{T "methods.remove.submit"}}{{end}}</a>{{end}}
       {{template "rowmenufoot"}}
     </tr>
   {{end}}
@@ -110,7 +113,9 @@
       {{end}}
       {{$last := and (eq .Type "password") (le $pws 1)}}
       <div class="dialog-actions dialog-actions-split">
-        {{if .Configured}}
+        {{if and .Configured (not $.Admin)}}
+        <span class="muted small">{{T "methods.background.admin"}}</span>
+        {{else if .Configured}}
         <form method="post" action="/db/{{$db}}/methods/background/stop" data-approve="methods/background/stop">
           <input type="hidden" name="approval" value="{{$.DB.Approval}}">
           <input type="hidden" name="csrf" value="{{$csrf}}">
@@ -135,7 +140,7 @@
 {{template "dialogfoot"}}
 {{/* The row menu's dialogs, which ask before a method is removed or the
      backup code replaced. A failure shows in the method's own dialog. */}}
-{{if not $last}}
+{{if and (not $last) (or $.Admin (not .Configured))}}
 {{template "dlg" (dict "ID" (print "dlg-remove-" .UUID) "Open" false "Icon" "trash" "Danger" true "H" .Label "Sub" (T (print "methods.type." .Type)))}}
       <form method="post" action="/db/{{$db}}/methods/{{if .Configured}}background/stop{{else}}{{.UUID}}/remove{{end}}" data-approve="methods/{{if .Configured}}background/stop{{else}}{{.UUID}}/remove{{end}}">
         <input type="hidden" name="approval" value="{{$.DB.Approval}}">

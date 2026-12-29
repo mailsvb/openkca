@@ -4,13 +4,27 @@
 
 **Server login**
 
-- One administrator account, made at the first start (`admin` unless you
-  choose another username). Sign in with username and password, or with a
-  passkey alone (with `general.webauthn.rp_id` set).
-- The **Profile** page (account menu) changes the username and the
-  password, adds and removes passkeys, and lists and ends sessions. Each
-  change to the first three is confirmed with the current password or a
-  registered passkey. A new password signs out all other browsers.
+- Several users with two roles. The **administrator** is made at the first
+  start and there is always exactly one: that account cannot be deleted or
+  deactivated, and nobody else can get the role. Everyone else is a
+  **manager** and can open every database they know a password of, and do
+  everything in it. Only the administrator manages users, sees the server
+  events, creates and imports databases, and keeps databases open in the
+  background.
+- The **Users** page (account menu, administrator only) creates, renames,
+  deactivates and deletes managers, resets passwords, removes passkeys and
+  ends sessions. New users, and those whose password was reset, set their own
+  password with a one-time link, valid for 24 hours; the administrator never
+  knows it.
+- The administrator's username is `admin` unless you choose another one.
+  Sign in with username and password, or with a passkey alone (with
+  `general.webauthn.rp_id` set).
+- The **Profile** page (account menu) is everybody's own: it changes the
+  password, adds and removes passkeys, and lists and ends sessions; the
+  administrator also changes their username there. Changes to the account,
+  the user's own or another's, are confirmed with the current password or a
+  registered passkey. A new password signs the user out in all other
+  browsers.
 - Register one passkey per device. Any of them signs in, each can be
   removed on its own, and the password stays as a fallback.
 - Passkeys appear in the login field's autofill list next to saved
@@ -24,7 +38,7 @@
 - New security keys and passkeys may use post-quantum ML-DSA signatures
   where the authenticator offers them.
 - One gesture for the server and the databases: a database can let a
-  server passkey open it (Unlock methods → Server passkey). Signing in with
+  server passkey of yours open it (Unlock methods → Server passkey). Signing in with
   that passkey then opens the database too, and goes straight to it when
   it is the only one; the passkey must support the PRF extension.
 
