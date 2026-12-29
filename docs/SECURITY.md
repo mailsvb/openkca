@@ -13,6 +13,18 @@
   compared with `Host`), the login included.
 - A login ends after 30 minutes without use and after 12 hours in any case
   (`general.idle_timeout`, `general.max_session`), and closes the databases it opened.
+- The browser has one cookie, a random 256-bit session token. Over TLS it is
+  named `__Host-okca`: browsers take such a cookie only from this very host over
+  TLS, so a subdomain cannot plant one. The server keeps only the token's
+  SHA-256 hash, in memory, and gives out a new token at every login. The open
+  databases belong to that session and have no cookie of their own.
+- A page asks how long its session lasts without making it last longer. When
+  it ended, or with *Lock now*, the databases are closed, their keys wiped and
+  the page is covered until the user signed in again. What was typed stays
+  in the page meanwhile, in the browser's memory only.
+- The page to return to after a login must be a path on this server.
+- *Sessions* in the account menu lists every signed-in browser and ends
+  single ones or all others.
 - Before anyone is signed in, the login reads at most 64 KiB of a request,
   and nothing from an address that is rate limited.
 - With `general.webauthn.rp_id` set, passkeys can replace the server

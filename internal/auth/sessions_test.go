@@ -53,13 +53,15 @@ func TestSessionsEnd(t *testing.T) {
 	s.Max = 10 * time.Hour
 	ended := map[string]string{}
 	s.OnEnd = func(ss *ServerSession, reason string) { ended[ss.Actor] = reason }
+	tokens := map[string]string{}
 	add := func(actor, passkey string, created, seen time.Duration) *ServerSession {
-		ss := s.Create(actor, passkey, "192.0.2.1")
+		ss, token := s.Create(Login{Actor: actor, Passkey: passkey, Client: "192.0.2.1"})
+		tokens[actor] = token
 		ss.created, ss.lastSeen = time.Now().Add(-created), time.Now().Add(-seen)
 		return ss
 	}
 	// In use all the time, but signed in too long ago.
-	if old := add("old", "", 11*time.Hour, time.Minute); s.Get(old.ID) != nil {
+	if add("old", "", 11*time.Hour, time.Minute); s.Get(tokens["old"]) != nil {
 		t.Error("a session outlives its maximum")
 	}
 	add("idle", "", 2*time.Hour, 2*time.Hour)
@@ -78,7 +80,45 @@ func TestSessionsEnd(t *testing.T) {
 			t.Errorf("%s: %q, want %q", a, ended[a], r)
 		}
 	}
-	if len(ended) != len(want) || s.Get(keep.ID) == nil {
+	if len(ended) != len(want) || s.Get(tokens["keep"]) == nil {
 		t.Errorf("ended: %v", ended)
+	}
+}
+
+// The server keeps only a hash of the token, which is no token itself.
+func TestSessionToken(t *testing.T) {
+	s := NewSessions(time.Hour)
+	ss, token := s.Create(Login{Actor: "password"})
+	if ss.ID == token || s.Get(token) != ss || s.Get(ss.ID) != nil || s.Get("") != nil {
+		t.Fatal("a session's ID works as its token")
+	}
+	for id := range s.m {
+		if id == token {
+			t.Fatal("the token is stored")
+		}
+	}
+}
+
+func TestSessionsLeft(t *testing.T) {
+	s := NewSessions(time.Hour)
+	s.Max = 10 * time.Hour
+	ss, token := s.Create(Login{})
+	ss.lastSeen = time.Now().Add(-50 * time.Minute)
+	if s.Look(token) != ss {
+		t.Fatal("gone")
+	}
+	if left, extends := s.Left(ss); !extends || left > 11*time.Minute {
+		t.Fatalf("after looking: %v %v", left, extends)
+	}
+	s.Get(token)
+	if left, extends := s.Left(ss); !extends || left < 59*time.Minute {
+		t.Fatalf("after using: %v %v", left, extends)
+	}
+	ss.created = time.Now().Add(-9*time.Hour - 30*time.Minute)
+	if left, extends := s.Left(ss); extends || left > 31*time.Minute {
+		t.Fatalf("near the maximum: %v %v", left, extends)
+	}
+	if l := s.List(); len(l) != 1 || l[0].ID != ss.ID {
+		t.Fatalf("list: %+v", l)
 	}
 }

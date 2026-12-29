@@ -2,6 +2,7 @@ package web
 
 import (
 	"bytes"
+	"cmp"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
@@ -17,6 +18,7 @@ import (
 	"github.com/go-webauthn/webauthn/protocol/webauthncose"
 	"github.com/go-webauthn/webauthn/webauthn"
 
+	"github.com/mailsvb/openkca/internal/auth"
 	"github.com/mailsvb/openkca/internal/db"
 	"github.com/mailsvb/openkca/internal/pki"
 	"github.com/mailsvb/openkca/internal/session"
@@ -431,23 +433,24 @@ func (s *Server) webauthnLoginFinish(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.dbLimit.Reset(name)
-	if !s.openSession(w, r, name, h, kr, m) {
+	if !s.openSession(r, name, h, kr, m) {
 		s.jsonError(w, r, http.StatusInternalServerError, "dblogin.error.audit")
 		return
 	}
-	s.writeJSON(w, http.StatusOK, map[string]string{"redirect": dbPath(name)})
+	next := safeNext(r.URL.Query().Get("next"), dbPath(name))
+	s.writeJSON(w, http.StatusOK, map[string]string{"redirect": cmp.Or(next, dbPath(name))})
 }
 
 // openSession starts a database session after a successful login: it owns
 // h and kr from here on. It returns false when the login cannot be
 // recorded in the audit log: then the database stays closed.
-func (s *Server) openSession(w http.ResponseWriter, r *http.Request, name string, h *store.Handle, kr *vault.Keyring, m *db.UnlockMethod) bool {
-	return s.openSessionFor(w, r, serverSession(r).ID, name, h, kr, m)
+func (s *Server) openSession(r *http.Request, name string, h *store.Handle, kr *vault.Keyring, m *db.UnlockMethod) bool {
+	return s.openSessionFor(r, serverSession(r), name, h, kr, m)
 }
 
-// openSessionFor is openSession for the server session serverID: the
+// openSessionFor is openSession for the server session ss: the
 // server passkey login opens databases while it starts that session.
-func (s *Server) openSessionFor(w http.ResponseWriter, r *http.Request, serverID, name string, h *store.Handle, kr *vault.Keyring, m *db.UnlockMethod) bool {
+func (s *Server) openSessionFor(r *http.Request, ss *auth.ServerSession, name string, h *store.Handle, kr *vault.Keyring, m *db.UnlockMethod) bool {
 	detail := ""
 	if m != nil {
 		detail = fmt.Sprintf("%s %q", m.Type, m.Label)
@@ -457,15 +460,8 @@ func (s *Server) openSessionFor(w http.ResponseWriter, r *http.Request, serverID
 		h.Release()
 		return false
 	}
-	if c, err := r.Cookie(dbCookie); err == nil {
-		s.dbs.End(c.Value, "opened again")
-	}
-	ds := s.dbs.Create(serverID, name, h, kr, nil)
-	if ss := serverSession(r); ss != nil {
-		ds.SetUser(ss.Actor, clientIP(r))
-	} else if ss := s.auth.Get(serverID); ss != nil { // the login itself opens it
-		ds.SetUser(ss.Actor, clientIP(r))
-	}
+	ds := s.dbs.Create(ss.ID, name, h, kr, nil)
+	ds.SetUser(ss.Actor, clientIP(r))
 	if m != nil {
 		ds.SetMethod(m.UUID)
 		ds.SetCredential(m.CredentialID)
@@ -474,7 +470,6 @@ func (s *Server) openSessionFor(w http.ResponseWriter, r *http.Request, serverID
 		}
 	}
 	ds.Confirm()
-	s.setCookie(w, r, dbCookie, ds.ID, dbPath(name), 0)
 	s.log.Info("database opened", "db", name, "ip", clientIP(r), "method", detail)
 	return true
 }

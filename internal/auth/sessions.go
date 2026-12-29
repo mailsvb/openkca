@@ -2,9 +2,11 @@ package auth
 
 import (
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
 	"net/netip"
+	"slices"
 	"sync"
 	"time"
 )
@@ -18,14 +20,29 @@ func NewID() string {
 	return base64.RawURLEncoding.EncodeToString(b)
 }
 
+// tokenID returns the ID of the session a token belongs to. Only the
+// browser has the token: the server keeps its hash, so that neither its
+// memory nor a list of sessions gives one away. The token is random, so a
+// plain hash is enough.
+func tokenID(token string) string {
+	h := sha256.Sum256([]byte(token))
+	return base64.RawURLEncoding.EncodeToString(h[:])
+}
+
+// Login says how and from where a user signed in.
+type Login struct {
+	Actor   string // for the audit log: "password" or `passkey "<name>"`
+	Passkey string // the ID of the server passkey they used, "" for the password
+	Client  string // their address
+	Agent   string // their browser's User-Agent
+}
+
 // ServerSession proves the server password for one browser.
 type ServerSession struct {
-	ID       string
-	CSRF     string
-	Lang     string // explicit language choice, "" = Accept-Language
-	Actor    string // how the user signed in, for the audit log: "password" or `passkey "<name>"`
-	Passkey  string // the ID of the server passkey it was opened with, "" for the password
-	Client   string // the address the user signed in from, for the audit log
+	ID   string // names the session; the browser's token is not stored
+	CSRF string
+	Lang string // explicit language choice, "" = Accept-Language
+	Login
 	created  time.Time
 	lastSeen time.Time
 
@@ -108,29 +125,36 @@ func NewSessions(idle time.Duration) *Sessions {
 	return &Sessions{Idle: idle, m: map[string]*ServerSession{}}
 }
 
-// Create starts a new session; actor says how the user signed in, passkey
-// is the ID of the server passkey they used ("" for the password) and
-// client their address.
-func (s *Sessions) Create(actor, passkey, client string) *ServerSession {
+// Create starts a new session and returns it with the token for the
+// browser.
+func (s *Sessions) Create(l Login) (ss *ServerSession, token string) {
 	now := time.Now()
-	ss := &ServerSession{ID: NewID(), CSRF: NewID(), Actor: actor, Passkey: passkey, Client: client, created: now, lastSeen: now}
+	token = NewID()
+	ss = &ServerSession{ID: tokenID(token), CSRF: NewID(), Login: l, created: now, lastSeen: now}
 	s.mu.Lock()
 	s.m[ss.ID] = ss
 	s.mu.Unlock()
-	return ss
+	return ss, token
 }
 
-// Get returns a live session and refreshes its idle timer.
-func (s *Sessions) Get(id string) *ServerSession {
+// Get returns the live session of a token and refreshes its idle timer.
+func (s *Sessions) Get(token string) *ServerSession { return s.get(token, true) }
+
+// Look is Get without refreshing the idle timer: asking how long a session
+// lasts must not make it last longer.
+func (s *Sessions) Look(token string) *ServerSession { return s.get(token, false) }
+
+func (s *Sessions) get(token string, use bool) *ServerSession {
+	id := tokenID(token)
 	s.mu.Lock()
 	ss, ok := s.m[id]
 	reason := ""
 	if ok {
 		now := time.Now()
-		if reason = s.expired(ss, now); reason == "" {
-			ss.lastSeen = now
-		} else {
+		if reason = s.expired(ss, now); reason != "" {
 			delete(s.m, id)
+		} else if use {
+			ss.lastSeen = now
 		}
 	}
 	s.mu.Unlock()
@@ -142,6 +166,43 @@ func (s *Sessions) Get(id string) *ServerSession {
 		return nil
 	}
 	return ss
+}
+
+// Left returns how long a session lasts when it is not used any more, and
+// whether using it helps: not when its maximum duration ends it.
+func (s *Sessions) Left(ss *ServerSession) (left time.Duration, extends bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := time.Now()
+	left = s.Idle - now.Sub(ss.lastSeen)
+	if s.Max > 0 {
+		if m := s.Max - now.Sub(ss.created); m <= left {
+			return m, false
+		}
+	}
+	return left, true
+}
+
+// Info describes a session for a list.
+type Info struct {
+	ID string
+	Login
+	Created, LastSeen time.Time
+}
+
+// List returns the live sessions, the most recently used first.
+func (s *Sessions) List() []Info {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := time.Now()
+	var out []Info
+	for _, ss := range s.m {
+		if s.expired(ss, now) == "" {
+			out = append(out, Info{ID: ss.ID, Login: ss.Login, Created: ss.created, LastSeen: ss.lastSeen})
+		}
+	}
+	slices.SortFunc(out, func(a, b Info) int { return b.LastSeen.Compare(a.LastSeen) })
+	return out
 }
 
 // End removes a session because its user signed out.

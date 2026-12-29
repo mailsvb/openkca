@@ -202,47 +202,70 @@ type Manager struct {
 	OnEnd func(s *Session, reason string)
 
 	mu sync.Mutex
-	m  map[string]*Session
+	m  map[key]*Session
 }
+
+// key names a session: a server session has each database open once.
+type key struct{ serverID, dbName string }
 
 // NewManager creates an empty manager.
 func NewManager(idle time.Duration) *Manager {
-	return &Manager{Idle: idle, m: map[string]*Session{}}
+	return &Manager{Idle: idle, m: map[key]*Session{}}
 }
 
-// Create starts a session. It takes ownership of h (released on End) and
+// Create starts a session, in place of the one the server session has on
+// that database already. It takes ownership of h (released on End) and
 // of kr, or, for a database being converted, waits for conv.
 func (m *Manager) Create(serverID, dbName string, h *store.Handle, kr *vault.Keyring, conv *store.Conversion) *Session {
 	s := &Session{ID: auth.NewID(), ServerID: serverID, DBName: dbName, Handle: h,
 		keyring: kr, conversion: conv, lastSeen: time.Now()}
+	k := key{serverID, dbName}
 	m.mu.Lock()
-	m.m[s.ID] = s
+	old := m.m[k]
+	m.m[k] = s
 	m.mu.Unlock()
+	if old != nil {
+		m.close(old, "opened again")
+	}
 	return s
 }
 
-// Get returns a live session for id that belongs to serverID and dbName.
-func (m *Manager) Get(id, serverID, dbName string) *Session {
+// Get returns the live session of a server session on a database and
+// refreshes its idle timer.
+func (m *Manager) Get(serverID, dbName string) *Session {
+	s := m.Look(serverID, dbName)
+	if s != nil {
+		s.mu.Lock()
+		s.lastSeen = time.Now()
+		s.mu.Unlock()
+	}
+	return s
+}
+
+// Look is Get without refreshing the idle timer.
+func (m *Manager) Look(serverID, dbName string) *Session {
+	k := key{serverID, dbName}
 	m.mu.Lock()
-	s, ok := m.m[id]
+	s, ok := m.m[k]
 	if !ok {
 		m.mu.Unlock()
 		return nil
 	}
 	if s.idle(m.Idle) {
-		delete(m.m, id)
+		delete(m.m, k)
 		m.mu.Unlock()
 		m.close(s, auth.EndIdle)
 		return nil
 	}
 	m.mu.Unlock()
-	if s.ServerID != serverID || s.DBName != dbName {
-		return nil
-	}
-	s.mu.Lock()
-	s.lastSeen = time.Now()
-	s.mu.Unlock()
 	return s
+}
+
+// Left returns how long a session lasts when it is not used any more.
+func (m *Manager) Left(s *Session) time.Duration {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return m.Idle - time.Since(s.lastSeen)
 }
 
 func (m *Manager) close(s *Session, reason string) {
@@ -258,13 +281,7 @@ func (m *Manager) close(s *Session, reason string) {
 
 // End closes one session, for reason.
 func (m *Manager) End(id, reason string) {
-	m.mu.Lock()
-	s, ok := m.m[id]
-	delete(m.m, id)
-	m.mu.Unlock()
-	if ok {
-		m.close(s, reason)
-	}
+	m.EndWhere(reason, func(s *Session) bool { return s.ID == id })
 }
 
 // EndServer closes every database session of one server session.

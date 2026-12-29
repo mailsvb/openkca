@@ -5,6 +5,7 @@
   <p class="subtitle">{{T "login.subtitle"}}</p>
   {{if .Data.Insecure}}<p class="warn small" role="note" data-insecure-note hidden>{{T "login.insecure"}}</p>{{end}}
   <form method="post" action="/login">
+    {{with .Data.Next}}<input type="hidden" name="next" value="{{.}}">{{end}}
     <label class="field"><span class="field-label">{{T "login.password"}}</span>
       <input type="password" id="password" name="password" autocomplete="current-password webauthn" autofocus required>
     </label>
@@ -13,7 +14,7 @@
   {{if .Data.Passkeys}}
   <div class="passkey-login" data-passkey-section hidden>
     <div class="or-divider"><span>{{T "login.or"}}</span></div>
-    <button type="button" class="secondary block" data-passkey-login hidden>{{template "icon" "passkey"}}{{T "login.passkey"}}</button>
+    <button type="button" class="secondary block" data-passkey-login{{with .Data.Next}} data-next="{{.}}"{{end}} hidden>{{template "icon" "passkey"}}{{T "login.passkey"}}</button>
     <p class="error" role="alert" data-webauthn-error data-cancelled="{{T "passkeys.error.cancelled"}}" data-failed="{{T "passkeys.error.webauthn"}}" hidden></p>
   </div>
   {{end}}

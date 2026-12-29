@@ -45,6 +45,12 @@ type page struct {
 	// PasskeyUpgrade asks the browser to offer the user a passkey for the
 	// server login, right after a login with the password (set by render).
 	PasskeyUpgrade bool
+	// Session is how long the session lasts, for the browser to follow
+	// (dialog#session), PasskeyLogin whether it can sign in again with a
+	// passkey, and Here this page's address (set by render).
+	Session      sessionState
+	PasskeyLogin bool
+	Here         string
 }
 
 // sideNav is what the sidebar lists while no database is shown: every
@@ -56,6 +62,7 @@ type sideNav struct {
 	Open        map[string]bool
 	Selected    string
 	DialogError string // a dblogin.error.* key for the Selected database
+	Next        string // the page of the Selected database to go on with, "" for its first
 	WebAuthn    bool
 }
 
@@ -244,6 +251,15 @@ func (s *Server) render(w http.ResponseWriter, r *http.Request, status int, name
 		p.CSRF = ss.CSRF
 		p.PasskeyUpgrade = s.webauthn != nil && s.passkeys != nil &&
 			s.passkeys.Count() < auth.MaxPasskeys && ss.UpgradeDue()
+		p.PasskeyLogin, p.Here = s.passkeyLogin(), "/"
+		if r.Method == http.MethodGet {
+			p.Here = r.URL.EscapedPath()
+		}
+		name := ""
+		if ds := dbSession(r); ds != nil && ds.Ready() {
+			name = ds.DBName
+		}
+		p.Session = s.sessionState(ss, name)
 	}
 	if ds := dbSession(r); ds != nil && p.DB == nil {
 		p.DB = s.header(r, ds)
@@ -279,6 +295,9 @@ func (s *Server) sideNav(r *http.Request) *sideNav {
 	}
 	if e := r.URL.Query().Get("error"); strings.HasPrefix(e, "dblogin.error.") && n.Selected != "" {
 		n.DialogError = e
+	}
+	if n.Selected != "" {
+		n.Next = safeNext(r.URL.Query().Get("next"), dbPath(n.Selected))
 	}
 	return n
 }

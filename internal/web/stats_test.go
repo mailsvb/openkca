@@ -92,7 +92,7 @@ func TestToolsInsideDatabase(t *testing.T) {
 	c.PostForm(ts.URL+"/", url.Values{"name": {"tools"}, "password": {"password1"}, "password2": {"password1"}, "csrf": {csrf}})
 	// Without a session the database's tools send to its password dialog.
 	r, _ := c.Get(ts.URL + "/db/tools/oid")
-	if r.StatusCode != http.StatusSeeOther || r.Header.Get("Location") != "/?db=tools" {
+	if r.StatusCode != http.StatusSeeOther || r.Header.Get("Location") != "/?db=tools&next=%2Fdb%2Ftools%2Foid" {
 		t.Fatalf("closed database: %d %s", r.StatusCode, r.Header.Get("Location"))
 	}
 	c.PostForm(ts.URL+"/db/tools/login", url.Values{"password": {"password1"}, "csrf": {csrf}})

@@ -157,14 +157,8 @@ func TestServerLoginFlow(t *testing.T) {
 	if loc := r.Header.Get("Location"); loc != "/db/sample.xdb/converting" {
 		t.Fatalf("db login redirect %q", loc)
 	}
-	var sess *http.Cookie
-	for _, ck := range r.Cookies() {
-		if ck.Name == dbCookie {
-			sess = ck
-		}
-	}
-	if sess == nil || sess.Path != "/db/sample.xdb/" || !sess.Secure || !sess.HttpOnly || sess.SameSite != http.SameSiteStrictMode {
-		t.Fatalf("database cookie %+v", sess)
+	if len(r.Cookies()) != 0 {
+		t.Fatalf("opening a database sets cookies: %v", r.Cookies())
 	}
 	r2, _ := c.Get(ts.URL + "/db/sample.xdb/certs")
 	if loc := r2.Header.Get("Location"); loc != "/db/sample.xdb/converting" {

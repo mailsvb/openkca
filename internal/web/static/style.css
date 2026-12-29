@@ -725,6 +725,11 @@ dialog.dialog {
   background: var(--surface); color: var(--text);
   box-shadow: var(--elev-3), 0 0 0 1px rgb(255 255 255 / .03);
 }
+.session-dialog [hidden] { display: none; } /* one step at a time */
+/* Once the session ended the page behind the sign-in is hidden, not only
+   dimmed. */
+dialog.session-dialog.ended::backdrop { background: #f3f6fa; backdrop-filter: none; opacity: 1; }
+:root[data-theme="dark"] dialog.session-dialog.ended::backdrop { background: #0a1630; }
 dialog.dialog::backdrop {
   background: var(--overlay);
   -webkit-backdrop-filter: blur(3px); backdrop-filter: blur(3px);
