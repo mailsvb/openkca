@@ -207,6 +207,9 @@ type pgpKeyForm struct {
 	Usages      []string
 }
 
+// Action is what to approve before the private key is downloaded.
+func (f *pgpKeyForm) Action() string { return exportAction([]int64{f.Key.ID}) }
+
 func (s *Server) pgpKeyForm(r *http.Request, snap *db.Snapshot) (*pgpKeyForm, bool) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil {
@@ -461,14 +464,14 @@ func (s *Server) pgpKeyDownload(w http.ResponseWriter, r *http.Request) {
 		fail("pgpkey.error.noprivate", "")
 		return
 	}
-	if secret && !s.confirmedAt(w, r, r.URL.EscapedPath()) {
-		return
-	}
 	pw, pw2 := []byte(r.PostFormValue("password")), []byte(r.PostFormValue("password2"))
 	defer clear(pw)
 	defer clear(pw2)
 	if !bytes.Equal(pw, pw2) {
 		fail("export.error.mismatch", "")
+		return
+	}
+	if secret && !s.approvedAt(w, r, f.Action(), r.URL.EscapedPath()) {
 		return
 	}
 	keyTry, ok := s.tryKeyPassword(r, ds)

@@ -4,18 +4,19 @@
 {{else}}{{template "backhead" (dict "Back" (print "/db/" $db "/" .Tab) "BackT" (print "nav.backto." .Tab) "Title" (T "export.heading"))}}{{end}}
 <section class="card">
   <p class="muted">{{T "export.items" (len $f.Items)}}: {{range $i, $it := $f.Items}}{{if $i}}, {{end}}{{$it.Name}}{{end}}</p>
-  {{template "exportform" (dict "F" $f "DB" $db "CSRF" .CSRF "P" "")}}
+  {{template "exportform" (dict "F" $f "DB" $db "CSRF" .CSRF "Approval" .DB.Approval "P" "")}}
 </section>
 {{template "exportshow" $f}}
 {{template "foot" .}}
 
 {{/* exportform: the export form, on the export page and in an item's export
-     dialog. Takes F (the exportForm), DB, CSRF and P (an id prefix). The
+     dialog. Takes F (the exportForm), DB, CSRF, Approval and P (an id prefix). The
      script shows what applies to the chosen format (the data attributes of
      its option) and opens "Show as" in the overlay (exportshow), which has
      to be on the page next to the form. */}}
 {{define "exportform"}}{{$f := .F}}{{$db := .DB}}{{$eff := $f.Effective}}
-  <form method="post" action="/db/{{$db}}/export" class="stack wide" data-export-form data-auth-if="option[data-private]:checked">
+  <form method="post" action="/db/{{$db}}/export" class="stack wide" data-export-form data-approve="{{$f.Action}}" data-approve-if="option[data-private]:checked">
+    <input type="hidden" name="approval" value="{{$.Approval}}">
     <p class="error" role="alert" data-export-error hidden></p>
     <input type="hidden" name="csrf" value="{{$.CSRF}}">
     {{range $f.IDs}}<input type="hidden" name="id" value="{{.}}">{{end}}

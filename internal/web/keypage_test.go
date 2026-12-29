@@ -14,6 +14,7 @@ import (
 // opens its dialog again.
 func TestKeyPageAndStatus(t *testing.T) {
 	ts, _ := newTestServer(t)
+	approveAll(ts)
 	c := client(t, ts)
 	csrf := login(t, ts, c)
 	post := func(path string, v url.Values) *http.Response {

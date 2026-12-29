@@ -249,6 +249,7 @@ var codeRE = regexp.MustCompile(`id="backup-code" class="backupcode">([0-9A-Z-]+
 
 func TestWebAuthnAndBackupCode(t *testing.T) {
 	ts, _ := newWebAuthnServer(t)
+	approving := approveAll(ts)
 	c := client(t, ts)
 	csrf := login(t, ts, c)
 	form := func(path string, v url.Values) *http.Response {
@@ -395,8 +396,8 @@ func TestWebAuthnAndBackupCode(t *testing.T) {
 		t.Fatalf("code used twice: %s", loc)
 	}
 
-	// Without a fresh confirmation nothing changes; a password or a key
-	// confirms.
+	// Without an approval nothing changes; a password or a key gives it.
+	approving.Store(false)
 	session.ConfirmFor = 0
 	t.Cleanup(func() { session.ConfirmFor = 2 * time.Minute })
 	form("/db/wa/login", url.Values{"password": {"password1"}})
@@ -418,14 +419,15 @@ func TestWebAuthnAndBackupCode(t *testing.T) {
 	if loc := form("/db/wa/methods/confirm", url.Values{"password": {"wrong password"}}).Header.Get("Location"); !strings.Contains(loc, "error=confirm_password") {
 		t.Fatalf("confirm with a wrong password: %s", loc)
 	}
-	st, _, raw := postJSON(t, c, ts.URL+"/db/wa/webauthn/confirm/begin", csrf, "", nil)
+	st, _, raw := postJSON(t, c, ts.URL+"/db/wa/webauthn/confirm/begin", csrf, "application/x-www-form-urlencoded", []byte("approve=methods/password"))
 	if st != http.StatusOK {
 		t.Fatalf("confirm begin: %d %s", st, raw)
 	}
-	if st, out, _ := postJSON(t, c, ts.URL+"/db/wa/webauthn/confirm/finish", csrf, "application/json", phone.get(t, raw)); st != http.StatusOK || !strings.Contains(out["redirect"].(string), "/methods") {
+	st, out, _ := postJSON(t, c, ts.URL+"/db/wa/webauthn/confirm/finish", csrf, "application/json", phone.get(t, raw))
+	if st != http.StatusOK || !strings.Contains(out["redirect"].(string), "/methods") {
 		t.Fatalf("confirm with a passkey: %d %v", st, out)
 	}
-	if loc := form("/db/wa/methods/password", url.Values{"label": {"x"}, "password": {"password2"}, "password2": {"password2"}}).Header.Get("Location"); !strings.Contains(loc, "notice=added") {
+	if loc := form("/db/wa/methods/password", url.Values{"label": {"x"}, "password": {"password2"}, "password2": {"password2"}, "approval": {out["approval"].(string)}}).Header.Get("Location"); !strings.Contains(loc, "notice=added") {
 		t.Fatalf("change after confirmation: %s", loc)
 	}
 

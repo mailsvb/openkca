@@ -84,6 +84,9 @@ type sshKeyForm struct {
 	Flavor      string
 }
 
+// Action is what to approve before the private key is downloaded.
+func (f *sshKeyForm) Action() string { return exportAction([]int64{f.Key.ID}) }
+
 // sshKeyForm describes a key for its SSH page; false if the item is not a
 // key SSH can use.
 func (s *Server) sshKeyForm(r *http.Request, snap *db.Snapshot) (*sshKeyForm, bool) {
@@ -133,12 +136,8 @@ func (s *Server) sshKeyPage(w http.ResponseWriter, r *http.Request) {
 	s.render(w, r, http.StatusOK, "sshkey", p)
 }
 
-// sshKeyDownload sends a key pair as a ZIP archive. It needs a recent
-// authentication.
+// sshKeyDownload sends a key pair as a ZIP archive. It needs an approval.
 func (s *Server) sshKeyDownload(w http.ResponseWriter, r *http.Request) {
-	if !s.confirmedAt(w, r, r.URL.EscapedPath()) {
-		return
-	}
 	ds := dbSession(r)
 	snap, err := ds.Handle.Snapshot(r.Context())
 	if err != nil {
@@ -163,6 +162,9 @@ func (s *Server) sshKeyDownload(w http.ResponseWriter, r *http.Request) {
 	defer clear(pw2)
 	if !bytes.Equal(pw, pw2) {
 		fail("export.error.mismatch")
+		return
+	}
+	if !s.approvedAt(w, r, f.Action(), r.URL.EscapedPath()) {
 		return
 	}
 	keyTry, ok := s.tryKeyPassword(r, ds)

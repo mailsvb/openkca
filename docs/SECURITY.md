@@ -55,8 +55,8 @@
   `server_passkey`): every server passkey login asks for the passkey's PRF
   output for one fixed salt (a discoverable login cannot ask per passkey),
   and that output wraps the database's data key as for a database passkey.
-  The method is added like any other: in a confirmed database session,
-  with a touch of that passkey. It is bound to that one passkey's PRF
+  The method is added like any other: after a confirmation, with a touch
+  of that passkey. It is bound to that one passkey's PRF
   secret, so neither the server password nor another passkey opens the
   database, and adding a server passkey gives no access to databases. At
   the login the output opens each such database and is cleared; it is not
@@ -73,9 +73,16 @@
   RS256, in that order.
 - Database passwords need at least 8 characters. A database is only as
   strong as its weakest unlock method.
-- Adding, changing or removing an unlock method, changing options, taking out
-  private keys (export, dump, SSH and OpenPGP downloads) and a new connector
-  password need a login or a confirmation with an existing method in the last 2 minutes.
+- Taking out private keys (export, dump, SSH and OpenPGP downloads) and
+  every change to the unlock methods are confirmed one by one, with a
+  password, security key or passkey of the database: a login does not
+  count, however recent. The dialog names the action. Its confirmation
+  allows just that action on those items, once, within 2 minutes, and only
+  in the page that asked: another browser with a copy of the session cookie
+  cannot use it. It is recorded in the audit log, with the method used.
+  Replacing the data key asks for the password that stays, which confirms it.
+- Changing options and a new connector password need a login or a
+  confirmation in the last 2 minutes.
 - Removing or changing a method closes the database in other browsers that
   opened it with that method. It does not revoke it in copies of the file
   made before (OpenKCA deletes its own backups). To lock out a lost key or

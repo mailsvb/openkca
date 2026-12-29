@@ -7,11 +7,8 @@ import (
 	"net/url"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/go-webauthn/webauthn/protocol"
-
-	"github.com/mailsvb/openkca/internal/session"
 )
 
 // prfEval returns the PRF salt for every credential that assertion
@@ -67,6 +64,7 @@ func serverSlot(t *testing.T, ts string, c *http.Client, csrf, name string, k *s
 
 func TestServerPasskeyOpensDatabases(t *testing.T) {
 	ts, srv := newWebAuthnServer(t)
+	approving := approveAll(ts)
 	c := browser(ts)
 	csrf := login(t, ts, c)
 	form := func(path string, v url.Values) *http.Response {
@@ -98,14 +96,13 @@ func TestServerPasskeyOpensDatabases(t *testing.T) {
 	for _, name := range []string{"alpha", "beta"} {
 		form("/", url.Values{"name": {name}, "password": {"password1"}, "password2": {"password1"}})
 	}
-	// Adding one needs a confirmed session.
-	session.ConfirmFor = 0
+	// Adding one needs an approval.
 	form("/db/beta/login", url.Values{"password": {"password1"}})
-	session.ConfirmFor = 2 * time.Minute
+	approving.Store(false)
 	if st, _ := serverSlot(t, ts.URL, c, csrf, "beta", mac); st != http.StatusForbidden {
-		t.Fatalf("server passkey without confirmation: %d", st)
+		t.Fatalf("server passkey without an approval: %d", st)
 	}
-	form("/db/beta/login", url.Values{"password": {"password1"}})
+	approving.Store(true)
 	if st, out := serverSlot(t, ts.URL, c, csrf, "beta", mac); st != http.StatusOK || !strings.Contains(out["redirect"].(string), "notice=added") {
 		t.Fatalf("server passkey for beta: %d %v", st, out)
 	}

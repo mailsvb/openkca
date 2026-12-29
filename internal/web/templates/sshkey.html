@@ -15,7 +15,8 @@
 {{if $f.Private}}
 <section class="card">
   <h2>{{T "sshkey.download"}}</h2>
-  <form method="post" action="/db/{{$db}}/item/{{$f.Key.ID}}/ssh" class="stack wide" data-auth>
+  <form method="post" action="/db/{{$db}}/item/{{$f.Key.ID}}/ssh" class="stack wide" data-approve="{{$f.Action}}">
+    <input type="hidden" name="approval" value="{{$.DB.Approval}}">
     <input type="hidden" name="csrf" value="{{.CSRF}}">
     <fieldset class="formats">
       <legend>{{T "export.format"}}</legend>

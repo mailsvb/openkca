@@ -162,6 +162,8 @@ svg.icon { display: block; flex: none; }
 }
 .inline { display: inline; margin: 0; }
 .right { margin-left: auto; }
+.approve-what { font-weight: 600; overflow-wrap: anywhere; }
+.approve-what, .approve-what + p { margin: 0; }
 .muted { color: var(--muted); }
 .small { font-size: .85rem; }
 .mono { font-family: var(--mono); overflow-wrap: anywhere; }

@@ -67,7 +67,7 @@ func TestMessageKeys(t *testing.T) {
 			keys = append(keys, m[1])
 		}
 	}
-	goKeyRE := regexp.MustCompile(`"((?:login|dblogin|error|keycheck|status|session|sessions|private|options|databases|tab|editor|newkey|newsshkey|sshkey|newpgpkey|pgpkey|dbpw|item|keypw|create|import|ca|rev|crlgen|renew|oid|trash|audit|converted|converting|methods|connector|passkeys|home|stats|newdb|inspect|setup|acme)\.[a-z_.]*[a-z])"`)
+	goKeyRE := regexp.MustCompile(`"((?:approve|login|dblogin|error|keycheck|status|session|sessions|private|options|databases|tab|editor|newkey|newsshkey|sshkey|newpgpkey|pgpkey|dbpw|item|keypw|create|import|ca|rev|crlgen|renew|oid|trash|audit|converted|converting|methods|connector|passkeys|home|stats|newdb|inspect|setup|acme)\.[a-z_.]*[a-z])"`)
 	gofiles, _ := filepath.Glob("*.go")
 	for _, f := range gofiles {
 		if strings.HasSuffix(f, "_test.go") {
@@ -184,7 +184,7 @@ func TestMessageKeys(t *testing.T) {
 		"acme.account_deactivate", "acme.account_delete", "acme.eab_create", "acme.eab_delete", "acme.issue", "acme.revoke",
 		"acme.order_accept", "acme.order_reject", "acme.order_delete", "acme.authorization_deactivate",
 		"audit.key", "audit.verify", "audit.export", "crl.auto_failed", "key.unlock_failed", "database.background_on",
-		"database.background_off", "server.start", "server.stop", "server.login", "server.login_failed", "server.logout",
+		"database.background_off", "database.approve", "server.start", "server.stop", "server.login", "server.login_failed", "server.logout",
 		"server.passkey_add", "server.passkey_remove", "server.passkey_clone_warning", "server.database_create",
 		"server.database_upload", "server.database_import", "ocsp.responder", "ocsp.mode"} {
 		if audit.Category(a) == "" {

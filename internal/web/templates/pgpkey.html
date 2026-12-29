@@ -37,7 +37,8 @@
 </section>
 <section class="card">
   <h2>{{T "pgpkey.download"}}</h2>
-  <form method="post" action="/db/{{$db}}/item/{{$id}}/pgp" class="stack wide" data-auth-if="input[data-private]:checked">
+  <form method="post" action="/db/{{$db}}/item/{{$id}}/pgp" class="stack wide" data-approve="{{$f.Action}}" data-approve-if="input[data-private]:checked">
+    <input type="hidden" name="approval" value="{{$.DB.Approval}}">
     <input type="hidden" name="csrf" value="{{$csrf}}">
     <fieldset class="formats">
       <legend>{{T "export.format"}}</legend>

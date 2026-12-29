@@ -26,28 +26,29 @@ type Session struct {
 	conversion *store.Conversion
 	lastSeen   time.Time
 	pending    Wipeable
-	method     string    // the unlock method the session was opened with
-	confirmed  time.Time // until when changes to unlock methods are allowed
-	recovery   string    // see SetRecovery
-	credential string    // the WebAuthn credential ID it was opened with
-	actor      string    // who opened it, and from where
+	method     string              // the unlock method the session was opened with
+	confirmed  time.Time           // until when options may be changed
+	approvals  map[string]approval // by token, see Approve
+	recovery   string              // see SetRecovery
+	credential string              // the WebAuthn credential ID it was opened with
+	actor      string              // who opened it, and from where
 	client     string
 }
 
 // ConfirmFor is how long a login or a re-confirmation allows changes to
-// the options and the unlock methods (a variable for tests).
+// the options (a variable for tests). What takes out private keys or
+// changes the unlock methods needs an approval of its own (Approve).
 var ConfirmFor = 2 * time.Minute
 
 // Confirm records that the user just proved an unlock method again (or
-// logged in): changes to the unlock methods are allowed for ConfirmFor.
+// logged in): changes to the options are allowed for ConfirmFor.
 func (s *Session) Confirm() {
 	s.mu.Lock()
 	s.confirmed = time.Now().Add(ConfirmFor)
 	s.mu.Unlock()
 }
 
-// Confirmed reports whether changes to the options and unlock methods are
-// allowed.
+// Confirmed reports whether changes to the options are allowed.
 func (s *Session) Confirmed() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()

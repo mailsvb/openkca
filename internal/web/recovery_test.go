@@ -9,9 +9,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
-
-	"github.com/mailsvb/openkca/internal/session"
 )
 
 // TestLoginFormLimit: the server login reads no more than a password
@@ -80,6 +77,7 @@ func TestLoginFormLimit(t *testing.T) {
 // way in without a time limit, and the code works until it did.
 func TestBackupCodeRecovery(t *testing.T) {
 	ts, _ := newWebAuthnServer(t)
+	approving := approveAll(ts)
 	c := browser(ts)
 	csrf := login(t, ts, c)
 	form := func(path string, v url.Values) string {
@@ -106,9 +104,7 @@ func TestBackupCodeRecovery(t *testing.T) {
 	code := newCode()
 	form("/db/wa/logout", url.Values{})
 
-	// The window after a login is over at once from here on.
-	session.ConfirmFor = 0
-	t.Cleanup(func() { session.ConfirmFor = 2 * time.Minute })
+	approving.Store(false)
 	enter := func(code string) string {
 		return form("/db/wa/login", url.Values{"method": {"backup_code"}, "code": {code}})
 	}
@@ -126,7 +122,7 @@ func TestBackupCodeRecovery(t *testing.T) {
 	}
 	// Only adding is free: everything else needs an authentication.
 	id := methodIDRE.FindStringSubmatch(page)[1]
-	for _, path := range []string{"/methods/" + id + "/remove", "/methods/" + id + "/rename", "/methods/rekey", "/methods/background"} {
+	for _, path := range []string{"/methods/" + id + "/remove", "/methods/" + id + "/rename", "/methods/background"} {
 		if l := form("/db/wa"+path, url.Values{"label": {"x"}, "password": {"password1"}}); !strings.Contains(l, "reauth=1") {
 			t.Fatalf("%s without authentication: %s", path, l)
 		}
@@ -166,11 +162,11 @@ func TestBackupCodeRecovery(t *testing.T) {
 		},
 		"new code": func() { newCode() },
 	} {
-		session.ConfirmFor = 2 * time.Minute
+		approving.Store(true)
 		form("/db/wa/login", url.Values{"password": {"password2"}})
 		code := newCode()
 		form("/db/wa/logout", url.Values{})
-		session.ConfirmFor = 0
+		approving.Store(false)
 		enter(code)
 		add()
 		form("/db/wa/logout", url.Values{})

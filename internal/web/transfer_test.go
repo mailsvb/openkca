@@ -26,6 +26,7 @@ var chainOffRE = regexp.MustCompile(`name="chain" value="1" disabled`)
 
 func TestExportChainAndShow(t *testing.T) {
 	ts, _ := newTestServer(t)
+	approveAll(ts)
 	c := client(t, ts)
 	csrf := login(t, ts, c)
 	send := func(path string, v url.Values, accept string) (*http.Response, string) {
@@ -120,6 +121,7 @@ func TestExportChainAndShow(t *testing.T) {
 
 func TestTransferPages(t *testing.T) {
 	ts, _ := newTestServer(t)
+	approveAll(ts)
 	c := client(t, ts)
 	csrf := login(t, ts, c)
 	post := func(path string, v url.Values) *http.Response {

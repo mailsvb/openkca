@@ -44,6 +44,7 @@ func TestConfiguredDatabases(t *testing.T) {
 	t.Cleanup(bg.Close)
 
 	c := client(t, ts)
+	approveAll(ts)
 	csrf := login(t, ts, c)
 	r, _ := c.Get(ts.URL + "/")
 	page := body(t, r)

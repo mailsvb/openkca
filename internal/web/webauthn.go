@@ -74,6 +74,8 @@ type ceremony struct {
 	expires time.Time
 	client  string // who started it before signing in, "" afterwards
 
+	approve string // the action a confirmation approves
+
 	// registration
 	typ, label string
 	prfSalt    []byte
@@ -310,7 +312,7 @@ func (s *Server) assertionOptions(u *dbUser, keys []db.UnlockMethod) (*protocol.
 
 // webauthnBegin starts an assertion with every security key and passkey of
 // the database: purpose "login" opens it, "confirm" re-confirms an open
-// session.
+// session and approves the action in the field approve, if any.
 func (s *Server) webauthnBegin(purpose string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if s.webauthn == nil {
@@ -319,6 +321,7 @@ func (s *Server) webauthnBegin(purpose string) http.HandlerFunc {
 		}
 		name := r.PathValue("name")
 		var h *store.Handle
+		action := ""
 		if purpose == "login" {
 			if s.dbLimit.Blocked(name) {
 				s.jsonError(w, r, http.StatusTooManyRequests, "dblogin.error.ratelimit")
@@ -332,7 +335,12 @@ func (s *Server) webauthnBegin(purpose string) http.HandlerFunc {
 			defer hd.Release()
 			h = hd
 		} else {
-			h = dbSession(r).Handle
+			ds := dbSession(r)
+			h, action = ds.Handle, r.PostFormValue("approve")
+			if _, _, ok := s.describeAction(r, ds, action); action != "" && !ok {
+				s.jsonError(w, r, http.StatusNotFound, "methods.error.approve")
+				return
+			}
 		}
 		u, keys, err := s.user(r, h, name)
 		if err != nil {
@@ -350,7 +358,7 @@ func (s *Server) webauthnBegin(purpose string) http.HandlerFunc {
 			s.jsonError(w, r, http.StatusInternalServerError, "methods.error.webauthn")
 			return
 		}
-		s.ceremonies.put(ceremonyKey(serverSession(r).ID, purpose, name), &ceremony{data: *data})
+		s.ceremonies.put(ceremonyKey(serverSession(r).ID, purpose, name), &ceremony{data: *data, approve: action})
 		s.writeJSON(w, http.StatusOK, opts)
 	}
 }
@@ -487,7 +495,7 @@ func (s *Server) webauthnConfirmFinish(w http.ResponseWriter, r *http.Request) {
 		s.jsonError(w, r, http.StatusTooManyRequests, "keycheck.ratelimit")
 		return
 	}
-	kr, _, err := s.verifyAssertion(r, ds.Handle, ce)
+	kr, m, err := s.verifyAssertion(r, ds.Handle, ce)
 	if err != nil {
 		ds.Handle.AuditFailure(r.Context(), "database.unlock_failed", 0, "confirmation with a security key or passkey")
 		s.log.Warn("re-confirmation with a security key or passkey failed", logAttrs([]any{"db", ds.DBName, "ip", clientIP(r)}, webauthnErrAttrs(err))...)
@@ -496,20 +504,20 @@ func (s *Server) webauthnConfirmFinish(w http.ResponseWriter, r *http.Request) {
 	}
 	kr.Wipe()
 	s.keyLimit.Reset(ds.ID)
-	ds.Confirm()
-	s.recovered(r, ds)
-	s.writeJSON(w, http.StatusOK, map[string]string{"redirect": dbPath(ds.DBName) + "methods"})
+	token, err := s.proved(r, ds, m, ce.approve)
+	if err != nil {
+		s.jsonError(w, r, http.StatusConflict, "methods.error.approve")
+		return
+	}
+	s.writeJSON(w, http.StatusOK, map[string]string{"redirect": dbPath(ds.DBName) + "methods", "approval": token})
 }
 
-// registerBegin starts adding a security key or passkey.
+// registerBegin starts adding a security key or passkey. It needs an
+// approval, which holds for the ceremony it starts.
 func (s *Server) registerBegin(w http.ResponseWriter, r *http.Request) {
 	ds := dbSession(r)
 	if s.webauthn == nil {
 		s.jsonError(w, r, http.StatusNotFound, "methods.error.webauthn_off")
-		return
-	}
-	if !s.mayAdd(r, ds) {
-		s.jsonError(w, r, http.StatusForbidden, "methods.error.confirm")
 		return
 	}
 	typ, label := r.PostFormValue("type"), strings.TrimSpace(r.PostFormValue("label"))
@@ -539,6 +547,9 @@ func (s *Server) registerBegin(w http.ResponseWriter, r *http.Request) {
 			c := credentialOf(&keys[i])
 			exclude = append(exclude, c.Descriptor())
 		}
+	}
+	if !s.mayAdd(w, r, actAddKey) {
+		return
 	}
 	salt := make([]byte, prfSaltLen)
 	rand.Read(salt)
@@ -583,10 +594,6 @@ func (s *Server) registerFinish(w http.ResponseWriter, r *http.Request) {
 	ce := s.ceremonies.take(key)
 	if ce == nil || s.webauthn == nil || ce.cred != nil {
 		s.jsonError(w, r, http.StatusBadRequest, "methods.error.expired")
-		return
-	}
-	if !s.mayAdd(r, ds) {
-		s.jsonError(w, r, http.StatusForbidden, "methods.error.confirm")
 		return
 	}
 	body, err := readBody(r)
@@ -641,10 +648,6 @@ func (s *Server) registerPRF(w http.ResponseWriter, r *http.Request) {
 	ce := s.ceremonies.take(ceremonyKey(serverSession(r).ID, "register", ds.DBName))
 	if ce == nil || s.webauthn == nil || ce.cred == nil {
 		s.jsonError(w, r, http.StatusBadRequest, "methods.error.expired")
-		return
-	}
-	if !s.mayAdd(r, ds) {
-		s.jsonError(w, r, http.StatusForbidden, "methods.error.confirm")
 		return
 	}
 	body, err := readBody(r)

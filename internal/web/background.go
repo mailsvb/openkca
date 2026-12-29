@@ -53,7 +53,7 @@ func configErrorKey(err error) string {
 // addBackground creates the Background method and keeps the database open
 // with it.
 func (s *Server) addBackground(w http.ResponseWriter, r *http.Request) {
-	if !s.confirmed(w, r) {
+	if !s.approved(w, r, actBackground) {
 		return
 	}
 	ds := dbSession(r)
@@ -118,7 +118,7 @@ func (s *Server) addBackground(w http.ResponseWriter, r *http.Request) {
 // a password set in the file by hand stays an unlock method. A database
 // that could not be opened in the background is no longer tried.
 func (s *Server) stopBackground(w http.ResponseWriter, r *http.Request) {
-	if !s.confirmed(w, r) {
+	if !s.approved(w, r, actBackgroundStop) {
 		return
 	}
 	ds := dbSession(r)

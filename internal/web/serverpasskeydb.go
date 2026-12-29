@@ -89,10 +89,6 @@ func (s *Server) serverSlotBegin(w http.ResponseWriter, r *http.Request) {
 		s.jsonError(w, r, http.StatusNotFound, "methods.new.server-passkey.none")
 		return
 	}
-	if !s.mayAdd(r, ds) {
-		s.jsonError(w, r, http.StatusForbidden, "methods.error.confirm")
-		return
-	}
 	ms, err := ds.Handle.Methods(r.Context())
 	if err != nil {
 		s.jsonError(w, r, http.StatusInternalServerError, "methods.error.webauthn")
@@ -113,6 +109,9 @@ func (s *Server) serverSlotBegin(w http.ResponseWriter, r *http.Request) {
 		s.jsonError(w, r, http.StatusConflict, "methods.error.serverpasskey_all")
 		return
 	}
+	if !s.mayAdd(w, r, actAddServerPasskey) {
+		return
+	}
 	salt := s.passkeys.PRFSalt()
 	opts, data, err := s.webauthn.BeginLogin(u, webauthn.WithUserVerification(protocol.VerificationRequired),
 		webauthn.WithAssertionExtensions(webauthn.WithExtensionPRF(protocol.PRFValues{First: salt})))
@@ -125,7 +124,8 @@ func (s *Server) serverSlotBegin(w http.ResponseWriter, r *http.Request) {
 	s.writeJSON(w, http.StatusOK, opts)
 }
 
-// serverSlotFinish checks the assertion and stores the server passkey as
+// serverSlotFinish needs no approval: only serverSlotBegin, which had one,
+// starts the ceremony. It checks the assertion and stores the server passkey as
 // an unlock method of the database, named like the passkey.
 func (s *Server) serverSlotFinish(w http.ResponseWriter, r *http.Request) {
 	ds := dbSession(r)
@@ -133,10 +133,6 @@ func (s *Server) serverSlotFinish(w http.ResponseWriter, r *http.Request) {
 	ce := s.ceremonies.take(ceremonyKey(serverSession(r).ID, "server-slot", ds.DBName))
 	if ce == nil || s.webauthn == nil || s.passkeys == nil {
 		s.jsonError(w, r, http.StatusBadRequest, "methods.error.expired")
-		return
-	}
-	if !s.mayAdd(r, ds) {
-		s.jsonError(w, r, http.StatusForbidden, "methods.error.confirm")
 		return
 	}
 	body, err := readBody(r)

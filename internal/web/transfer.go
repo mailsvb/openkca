@@ -55,6 +55,9 @@ type exportForm struct {
 	Filename  string
 }
 
+// Action is what to approve before the private keys are exported.
+func (f *exportForm) Action() string { return exportAction(f.IDs) }
+
 // Choice is the chosen format.
 func (f *exportForm) Choice() exportChoice {
 	for _, c := range f.Formats {
@@ -199,16 +202,6 @@ func (s *Server) exportSubmit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	format := f.Effective()
-	// Whoever finds a session open must not be able to walk away with the
-	// private keys.
-	if format.Flags&codec.FPrivate != 0 && !ds.Confirmed() {
-		if asJSON {
-			s.jsonError(w, r, http.StatusForbidden, "methods.error.confirm")
-			return
-		}
-		s.confirmedAt(w, r, dbPath(ds.DBName)+"export?"+url.Values{"id": r.PostForm["id"]}.Encode())
-		return
-	}
 	action := r.PostFormValue("action")
 	show := action == "show-text" || action == "show-base64"
 	if action == "show-text" && !format.Text() {
@@ -225,6 +218,18 @@ func (s *Server) exportSubmit(w http.ResponseWriter, r *http.Request) {
 		}
 		if !bytes.Equal(pw, pw2) {
 			fail("export.error.mismatch")
+			return
+		}
+	}
+	// Whoever finds a session open must not be able to walk away with the
+	// private keys.
+	if format.Flags&codec.FPrivate != 0 {
+		if asJSON {
+			if !ds.TakeApproval(r.PostFormValue("approval"), f.Action()) {
+				s.jsonError(w, r, http.StatusForbidden, "methods.error.confirm")
+				return
+			}
+		} else if !s.approvedAt(w, r, f.Action(), dbPath(ds.DBName)+"export?"+url.Values{"id": r.PostForm["id"]}.Encode()) {
 			return
 		}
 	}
@@ -506,11 +511,8 @@ func (s *Server) importCommit(w http.ResponseWriter, r *http.Request) {
 }
 
 // dump downloads the whole database, private keys included, as a ZIP
-// archive of PEM files. It needs a recent authentication.
+// archive of PEM files. It needs an approval.
 func (s *Server) dump(w http.ResponseWriter, r *http.Request) {
-	if !s.confirmed(w, r) {
-		return
-	}
 	ds := dbSession(r)
 	kr := ds.Keyring()
 	pw, pw2 := []byte(r.PostFormValue("password")), []byte(r.PostFormValue("password2"))
@@ -518,6 +520,9 @@ func (s *Server) dump(w http.ResponseWriter, r *http.Request) {
 	defer clear(pw2)
 	if len(pw) == 0 || string(pw) != string(pw2) {
 		s.backWith(w, r, "error=dump.error.password")
+		return
+	}
+	if !s.approved(w, r, actDump) {
 		return
 	}
 	var buf bytes.Buffer

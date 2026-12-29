@@ -42,6 +42,7 @@ func TestBackgroundMethod(t *testing.T) {
 	t.Cleanup(func() { stop(); <-done; bg.Close() })
 	ts, _ := newTestServer(t, func(c *Config) { c.Store, c.Background, c.ConfigFile = st, bg, file })
 
+	approveAll(ts)
 	c := client(t, ts)
 	csrf := login(t, ts, c)
 	r, _ := c.PostForm(ts.URL+"/db/lab/login", url.Values{"password": {"password-lab"}, "csrf": {csrf}})
@@ -183,6 +184,7 @@ func TestBackgroundFailure(t *testing.T) {
 			}
 			t.Cleanup(bg.Close)
 			ts, _ := newTestServer(t, func(c *Config) { c.Store, c.Background, c.ConfigFile = st, bg, file })
+			approveAll(ts)
 			c := client(t, ts)
 			csrf := login(t, ts, c)
 			r, _ := c.Get(ts.URL + "/")

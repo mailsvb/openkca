@@ -734,15 +734,20 @@
     var base = "/db/" + db + "/webauthn/" + purpose + "/";
     clearError(btn);
     busy(btn, true);
-    var finish = "finish" + nextQuery(btn);
-    post(base + "begin", csrf, null, false)
+    var finish = "finish" + nextQuery(btn), fields = null;
+    if (btn.tagName === "FORM") {
+      fields = new URLSearchParams(new FormData(btn));
+    } else if (btn.hasAttribute("data-approve")) {
+      fields = new URLSearchParams({ approve: btn.getAttribute("data-approve") });
+    }
+    post(base + "begin", csrf, fields, false)
       .then(function (opts) { return navigator.credentials.get(requestOptions(opts)); })
       .then(function (cred) { return post(base + finish, csrf, JSON.stringify(assertionJSON(cred)), true); })
       .then(function (data) {
         // In the authentication dialog the pending change goes on instead.
         if (btn.hasAttribute("data-reauth-key")) {
           busy(btn, false);
-          document.dispatchEvent(new CustomEvent("okca:reauthed"));
+          document.dispatchEvent(new CustomEvent("okca:reauthed", { detail: data.approval }));
           return;
         }
         window.location.assign(data.redirect);
@@ -1720,15 +1725,17 @@
   });
 })();
 
-// Changes to the options and unlock methods and taking out private keys
-// (forms with data-auth, or with data-auth-if while an element matches that
-// selector) need a login or confirmation within the last 2 minutes. Before
-// sending, ask the
-// server; outside the window the authentication dialog asks for a
-// password, security key or passkey, then the change is sent.
+// Forms that need the user to prove who they are first. data-auth: a
+// login or confirmation within the last 2 minutes will do. data-approve
+// (with data-approve-if: only while an element matches that selector)
+// names an action that is confirmed every time: the answer is a token that
+// allows it once, sent in the form's field "approval". Before sending, ask
+// the server; if needed the authentication dialog asks for a password,
+// security key or passkey, then the form is sent.
 (function () {
   "use strict";
-  var pending = null;
+  var pending = null; // the form that waits for the dialog
+  var held = null;    // an approval given before its form was sent
   function dialog() { return document.getElementById("reauth"); }
   function proceed(p) {
     p.form.setAttribute("data-authed", "");
@@ -1738,35 +1745,64 @@
       p.form.submit();
     }
   }
-  function reauthed() {
-    var dlg = dialog();
-    if (dlg && dlg.open) { dlg.close(); }
-    var p = pending;
-    pending = null;
-    if (p) { proceed(p); } else { window.location.reload(); }
+  function approve(p, token) {
+    var field = p.form.querySelector("input[name=approval]");
+    if (field) { field.value = token || ""; }
+    proceed(p);
   }
-  document.addEventListener("okca:reauthed", reauthed);
+  function reauthed(token) {
+    var dlg = dialog(), p = pending, action = dlg ? dlg.querySelector("input[name=approve]").value : "";
+    pending = null;
+    if (dlg && dlg.open) { dlg.close(); }
+    if (p) { approve(p, token); return; }
+    if (action) { held = { action: action, token: token }; return; }
+    window.location.reload();
+  }
+  document.addEventListener("okca:reauthed", function (ev) { reauthed(ev.detail); });
+  // ask opens the dialog for the pending form; data is the server's answer.
+  function ask(dlg, action, data) {
+    var err = dlg.querySelector("[data-reauth-error]"), key = dlg.querySelector("[data-reauth-key]");
+    if (err) { err.hidden = true; }
+    dlg.querySelector("[data-webauthn-error]").hidden = true;
+    dlg.querySelector("input[name=approve]").value = action;
+    if (key) { key.setAttribute("data-approve", action); }
+    dlg.querySelector("[data-reauth-what]").textContent = data.text || "";
+    dlg.querySelector("[data-reauth-what]").hidden = !action;
+    dlg.querySelector("[data-reauth-once]").hidden = !action;
+    dlg.querySelector("[data-reauth-window]").hidden = !!action;
+    window.okcaShowDialog(dlg);
+    // Opened with a security key or passkey: ask for it right away.
+    if (data.key && key && !key.hidden && !key.disabled) { key.click(); }
+  }
   document.addEventListener("submit", function (ev) {
     var form = ev.target;
-    if (!form.matches || !form.matches("form[data-auth], form[data-auth-if]")) { return; }
-    if (!form.hasAttribute("data-auth") && !form.querySelector(form.getAttribute("data-auth-if"))) { return; }
+    if (!form.matches || !form.matches("form[data-auth], form[data-approve]")) { return; }
+    var only = form.getAttribute("data-approve-if"), action = form.getAttribute("data-approve") || "";
+    if (only && !form.querySelector(only)) { return; }
     // Cancel buttons close the dialog.
     if (ev.submitter && ev.submitter.getAttribute("formmethod") === "dialog") { return; }
     if (form.hasAttribute("data-authed")) { form.removeAttribute("data-authed"); return; }
+    // Two passwords that differ are refused before anything else.
+    var pw = form.querySelector("input[name=password]"), pw2 = form.querySelector("input[name=password2]");
+    if (pw && pw2 && !pw.disabled && pw.value !== pw2.value) { return; }
     var dlg = dialog();
     if (!dlg || !window.fetch) { return; } // the server asks instead
     ev.preventDefault();
     ev.stopImmediatePropagation();
     var p = { form: form, submitter: ev.submitter };
-    fetch("/db/" + encodeURIComponent(dlg.querySelector("form[data-reauth]").getAttribute("data-db")) + "/auth",
-      { credentials: "same-origin", headers: { "Accept": "application/json" } })
-      .then(function (res) { return res.json(); })
+    if (action && held && held.action === action) {
+      var token = held.token;
+      held = null;
+      approve(p, token);
+      return;
+    }
+    fetch("/db/" + encodeURIComponent(dlg.querySelector("form[data-reauth]").getAttribute("data-db")) + "/auth" +
+      (action ? "?approve=" + encodeURIComponent(action) : ""), { credentials: "same-origin", headers: { "Accept": "application/json" } })
+      .then(function (res) { if (!res.ok) { throw new Error(); } return res.json(); })
       .then(function (data) {
         if (data.confirmed) { proceed(p); return; }
         pending = p;
-        var err = dlg.querySelector("[data-reauth-error]");
-        if (err) { err.hidden = true; }
-        window.okcaShowDialog(dlg);
+        ask(dlg, action, data);
       })
       .catch(function () { proceed(p); });
   }, true);
@@ -1785,7 +1821,7 @@
           btn.disabled = false;
           if (res.ok && data.confirmed) {
             form.reset();
-            reauthed();
+            reauthed(data.approval);
             return;
           }
           if (err) { err.textContent = data.error || ""; err.hidden = false; }
@@ -1795,13 +1831,14 @@
       })
       .catch(function () { btn.disabled = false; });
   });
-  // Without a pending change (the dialog opened on load) closing it drops
-  // the parameter that opened it.
+  // Closed without an answer, the waiting form is not sent; a dialog opened
+  // on load drops the parameters that opened it.
   document.addEventListener("close", function (ev) {
     if (ev.target.id !== "reauth") { return; }
+    pending = null;
     var url = new URL(location.href);
     if (url.searchParams.has("reauth")) {
-      ["reauth", "reauth_error"].forEach(function (k) { url.searchParams.delete(k); });
+      ["reauth", "reauth_error", "approve"].forEach(function (k) { url.searchParams.delete(k); });
       history.replaceState(null, "", url.pathname + url.search + url.hash);
     }
   }, true);
@@ -1841,7 +1878,7 @@
 (function () {
   "use strict";
   // Parameters that are not part of the page's address (render.go oneTimeParams).
-  var ONCE = ["notice", "n", "error", "dialog", "reauth", "reauth_error", "activity", "row", "rowdialog", "rowerror"];
+  var ONCE = ["notice", "n", "error", "dialog", "reauth", "reauth_error", "approve", "approval", "activity", "row", "rowdialog", "rowerror"];
   function here() {
     var url = new URL(location.href);
     ONCE.forEach(function (k) { url.searchParams.delete(k); });
