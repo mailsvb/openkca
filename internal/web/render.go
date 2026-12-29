@@ -81,6 +81,9 @@ type dbHeader struct {
 	Expert      bool          // the database shows expert fields
 	Reauth      bool          // open the authentication dialog on load
 	ReauthError string        // its error, a message key
+	Approve     string        // the action it approves, "" for none
+	ApproveText string        // what that does
+	Approval    string        // an approval just given, for the page's forms (without JavaScript)
 	Dialog      string        // the database menu dialog open on load: "dump", "rekey", "import" or "import-review"
 	DialogError string        // its error, a message key
 	MaxUploadMB int64         // the import size limit
@@ -335,10 +338,16 @@ func (s *Server) header(r *http.Request, ds *session.Session) *dbHeader {
 	}
 	if q.Get("reauth") != "" {
 		h.Reauth = true
+		if a := q.Get("approve"); a != "" && ds.Handle != nil && ds.Ready() {
+			// Nothing to ask for what is gone, such as a removed method.
+			text, _, ok := s.describeAction(r, ds, a)
+			h.Reauth, h.Approve, h.ApproveText = ok, a, text
+		}
 		if e := methodErrorKey(q.Get("reauth_error")); e != "" {
 			h.ReauthError = e
 		}
 	}
+	h.Approval = q.Get("approval")
 	h.MaxUploadMB = s.cfg.MaxUpload >> 20
 	if d := q.Get("dialog"); d == "dump" || d == "rekey" || d == "import" || d == "import-review" {
 		h.Dialog = d
@@ -361,7 +370,7 @@ func (s *Server) header(r *http.Request, ds *session.Session) *dbHeader {
 
 // oneTimeParams are the parameters that do not belong to a page's
 // address: notices, errors and open dialogs (app.js has the same list).
-var oneTimeParams = []string{"notice", "n", "error", "dialog", "reauth", "reauth_error", "activity", "row", "rowdialog", "rowerror"}
+var oneTimeParams = []string{"notice", "n", "error", "dialog", "reauth", "reauth_error", "approve", "approval", "activity", "row", "rowdialog", "rowerror"}
 
 // hereURI is the request's path and query without the one-time parameters.
 func hereURI(r *http.Request) string {

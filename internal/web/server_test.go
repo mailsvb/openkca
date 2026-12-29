@@ -322,6 +322,7 @@ func TestCreateImportUpgrade(t *testing.T) {
 
 func TestEditorFlow(t *testing.T) {
 	ts, srv := newTestServer(t)
+	approveAll(ts)
 	c := client(t, ts)
 	csrf := login(t, ts, c)
 	post := func(path string, v url.Values) *http.Response {

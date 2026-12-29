@@ -22,7 +22,8 @@
   <h2 id="bgfailed-h">{{T "methods.background.failed.heading"}}</h2>
   <p class="error">{{.Err}}</p>
   <p>{{T "methods.background.failed.help" (time .Next)}}</p>
-  <form method="post" action="/db/{{$db}}/methods/background/stop" data-auth class="actions">
+  <form method="post" action="/db/{{$db}}/methods/background/stop" data-approve="methods/background/stop" class="actions">
+    <input type="hidden" name="approval" value="{{$.DB.Approval}}">
     <input type="hidden" name="csrf" value="{{$csrf}}">
     <input type="hidden" name="back" value="/db/{{$db}}/methods">
     <a class="button" href="?dialog=newmethod-background">{{T "methods.background.failed.renew"}}</a>
@@ -65,7 +66,8 @@
 
 {{range .Data.Methods}}{{$id := print "method-" .UUID}}{{$open := eq $dlg $id}}
 {{template "dlg" (dict "ID" (print "dlg-" $id) "Open" $open "Error" $derr "Icon" .Type "H" .Label "Sub" (T (print "methods.type." .Type)))}}
-      <form method="post" action="/db/{{$db}}/methods/{{.UUID}}/rename" data-auth>
+      <form method="post" action="/db/{{$db}}/methods/{{.UUID}}/rename" data-approve="methods/{{.UUID}}/rename">
+        <input type="hidden" name="approval" value="{{$.DB.Approval}}">
         <input type="hidden" name="csrf" value="{{$csrf}}">
         <input type="hidden" name="back" value="/db/{{$db}}/methods">
         <input type="hidden" name="dialog" value="{{$id}}">
@@ -81,7 +83,8 @@
       {{if eq .Type "password"}}
       <details class="dialog-section" id="cp-section-{{.UUID}}">
         <summary>{{T "methods.change.submit"}}</summary>
-        <form method="post" action="/db/{{$db}}/methods/{{.UUID}}/password"{{if not $rec}} data-auth{{end}}>
+        <form method="post" action="/db/{{$db}}/methods/{{.UUID}}/password"{{if not $rec}} data-approve="methods/{{.UUID}}/password"{{end}}>
+          <input type="hidden" name="approval" value="{{$.DB.Approval}}">
           <input type="hidden" name="csrf" value="{{$csrf}}">
           <input type="hidden" name="back" value="/db/{{$db}}/methods">
           <input type="hidden" name="dialog" value="{{$id}}">
@@ -95,7 +98,8 @@
       </details>
       {{end}}
       {{if eq .Type "backup_code"}}
-      <form method="post" action="/db/{{$db}}/methods/backup-code"{{if not $rec}} data-auth{{end}} class="dialog-row">
+      <form method="post" action="/db/{{$db}}/methods/backup-code"{{if not $rec}} data-approve="methods/backup-code"{{end}} class="dialog-row">
+        <input type="hidden" name="approval" value="{{$.DB.Approval}}">
         <input type="hidden" name="csrf" value="{{$csrf}}">
         <input type="hidden" name="back" value="/db/{{$db}}/methods">
         <input type="hidden" name="dialog" value="{{$id}}">
@@ -107,7 +111,8 @@
       {{$last := and (eq .Type "password") (le $pws 1)}}
       <div class="dialog-actions dialog-actions-split">
         {{if .Configured}}
-        <form method="post" action="/db/{{$db}}/methods/background/stop" data-auth>
+        <form method="post" action="/db/{{$db}}/methods/background/stop" data-approve="methods/background/stop">
+          <input type="hidden" name="approval" value="{{$.DB.Approval}}">
           <input type="hidden" name="csrf" value="{{$csrf}}">
           <input type="hidden" name="back" value="/db/{{$db}}/methods">
           <input type="hidden" name="dialog" value="{{$id}}">
@@ -116,7 +121,8 @@
         {{else if $last}}
         <button type="button" class="danger" disabled title="{{T "methods.error.last"}}">{{T "methods.remove.submit"}}</button>
         {{else}}
-        <form method="post" action="/db/{{$db}}/methods/{{.UUID}}/remove" data-auth>
+        <form method="post" action="/db/{{$db}}/methods/{{.UUID}}/remove" data-approve="methods/{{.UUID}}/remove">
+          <input type="hidden" name="approval" value="{{$.DB.Approval}}">
           <input type="hidden" name="csrf" value="{{$csrf}}">
           <input type="hidden" name="back" value="/db/{{$db}}/methods">
           <input type="hidden" name="dialog" value="{{$id}}">
@@ -131,7 +137,8 @@
      backup code replaced. A failure shows in the method's own dialog. */}}
 {{if not $last}}
 {{template "dlg" (dict "ID" (print "dlg-remove-" .UUID) "Open" false "Icon" "trash" "Danger" true "H" .Label "Sub" (T (print "methods.type." .Type)))}}
-      <form method="post" action="/db/{{$db}}/methods/{{if .Configured}}background/stop{{else}}{{.UUID}}/remove{{end}}" data-auth>
+      <form method="post" action="/db/{{$db}}/methods/{{if .Configured}}background/stop{{else}}{{.UUID}}/remove{{end}}" data-approve="methods/{{if .Configured}}background/stop{{else}}{{.UUID}}/remove{{end}}">
+        <input type="hidden" name="approval" value="{{$.DB.Approval}}">
         <input type="hidden" name="csrf" value="{{$csrf}}">
         <input type="hidden" name="back" value="/db/{{$db}}/methods">
         <input type="hidden" name="dialog" value="{{$id}}">
@@ -142,7 +149,8 @@
 {{end}}
 {{if and (eq .Type "backup_code") (not .Configured)}}
 {{template "dlg" (dict "ID" "dlg-newcode" "Open" false "Icon" "refresh" "H" .Label "Sub" (T (print "methods.type." .Type)))}}
-      <form method="post" action="/db/{{$db}}/methods/backup-code"{{if not $rec}} data-auth{{end}}>
+      <form method="post" action="/db/{{$db}}/methods/backup-code"{{if not $rec}} data-approve="methods/backup-code"{{end}}>
+        <input type="hidden" name="approval" value="{{$.DB.Approval}}">
         <input type="hidden" name="csrf" value="{{$csrf}}">
         <input type="hidden" name="back" value="/db/{{$db}}/methods">
         <input type="hidden" name="dialog" value="{{$id}}">
@@ -203,7 +211,8 @@
       {{$o := index $off $kind}}{{if $o}}
       <p class="warn">{{$o}}</p>
       {{else if eq $kind "password"}}
-      <form method="post" action="/db/{{$db}}/methods/password"{{if not $rec}} data-auth{{end}}>
+      <form method="post" action="/db/{{$db}}/methods/password"{{if not $rec}} data-approve="methods/password"{{end}}>
+        <input type="hidden" name="approval" value="{{$.DB.Approval}}">
         <input type="hidden" name="csrf" value="{{$csrf}}">
         <input type="hidden" name="back" value="{{$back}}">
         <input type="hidden" name="dialog" value="newmethod-password">
@@ -217,7 +226,8 @@
         <div class="dialog-actions"><button type="submit">{{T "methods.addpw.submit"}}</button><button type="submit" class="secondary dialog-cancel" formmethod="dialog" formnovalidate>{{T "dialog.cancel"}}</button></div>
       </form>
       {{else if eq $kind "backup-code"}}
-      <form method="post" action="/db/{{$db}}/methods/backup-code"{{if not $rec}} data-auth{{end}}>
+      <form method="post" action="/db/{{$db}}/methods/backup-code"{{if not $rec}} data-approve="methods/backup-code"{{end}}>
+        <input type="hidden" name="approval" value="{{$.DB.Approval}}">
         <input type="hidden" name="csrf" value="{{$csrf}}">
         <input type="hidden" name="back" value="{{$back}}">
         <input type="hidden" name="dialog" value="newmethod-backup-code">
@@ -225,7 +235,8 @@
         <div class="dialog-actions"><button type="submit">{{T "methods.backup.generate"}}</button><button type="submit" class="secondary dialog-cancel" formmethod="dialog" formnovalidate>{{T "dialog.cancel"}}</button></div>
       </form>
       {{else if eq $kind "background"}}
-      <form method="post" action="/db/{{$db}}/methods/background" data-auth>
+      <form method="post" action="/db/{{$db}}/methods/background" data-approve="methods/background">
+        <input type="hidden" name="approval" value="{{$.DB.Approval}}">
         <input type="hidden" name="csrf" value="{{$csrf}}">
         <input type="hidden" name="back" value="{{$back}}">
         <input type="hidden" name="dialog" value="newmethod-background">
@@ -235,7 +246,8 @@
       </form>
       {{else if eq $kind "server-passkey"}}
       <p class="muted small">{{T "methods.new.server-passkey.intro"}}</p>
-      <form data-webauthn="server"{{if not $rec}} data-auth{{end}} data-db="{{$db}}" data-csrf="{{$csrf}}">
+      <form data-webauthn="server"{{if not $rec}} data-approve="methods/server-passkey"{{end}} data-db="{{$db}}" data-csrf="{{$csrf}}">
+        <input type="hidden" name="approval" value="{{$.DB.Approval}}">
         <p class="muted small" data-webauthn-status hidden>{{T "methods.addkey.touch"}}</p>
         <p class="muted small" data-webauthn-unsupported hidden>{{T "methods.webauthn.browser"}}</p>
         <div class="dialog-actions"><button type="submit">{{T "methods.new.server-passkey.button"}}</button><button type="button" class="secondary dialog-cancel" data-close-dialog>{{T "dialog.cancel"}}</button></div>
@@ -243,7 +255,8 @@
       <p class="error" role="alert" data-webauthn-error data-cancelled="{{T "methods.error.cancelled"}}" data-failed="{{T "methods.error.webauthn"}}" hidden></p>
       {{else}}
       <p class="muted small">{{T "methods.addkey.help"}}</p>
-      <form data-webauthn="register"{{if not $rec}} data-auth{{end}} data-db="{{$db}}" data-csrf="{{$csrf}}">
+      <form data-webauthn="register"{{if not $rec}} data-approve="methods/key"{{end}} data-db="{{$db}}" data-csrf="{{$csrf}}">
+        <input type="hidden" name="approval" value="{{$.DB.Approval}}">
         <input type="hidden" name="type" value="{{if eq $kind "passkey"}}passkey{{else}}security_key{{end}}">
         <label for="addkey-label-{{$kind}}">{{T "methods.add.label"}}</label>
         <input type="text" id="addkey-label-{{$kind}}" name="label" required maxlength="{{$maxl}}" autocomplete="off">

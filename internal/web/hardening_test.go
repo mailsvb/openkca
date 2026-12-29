@@ -13,7 +13,6 @@ import (
 
 	"github.com/mailsvb/openkca/internal/audit"
 	"github.com/mailsvb/openkca/internal/auth"
-	"github.com/mailsvb/openkca/internal/session"
 	"github.com/mailsvb/openkca/internal/vault"
 )
 
@@ -31,11 +30,6 @@ func loginBrowser(t *testing.T, ts *httptest.Server) (c *http.Client, csrf strin
 		}
 		return r
 	}
-}
-
-func unconfirmed(t *testing.T) {
-	session.ConfirmFor = 0
-	t.Cleanup(func() { session.ConfirmFor = 2 * time.Minute })
 }
 
 // TestCrossOriginRefused: another website cannot use up the login attempts
@@ -140,13 +134,12 @@ func TestSlowLogin(t *testing.T) {
 	}
 }
 
-// TestPrivateKeysNeedConfirmation: an open session alone does not give away
-// private keys; public parts need nothing.
+// TestPrivateKeysNeedConfirmation: an open session alone, just logged in,
+// does not give away private keys; public parts need nothing.
 func TestPrivateKeysNeedConfirmation(t *testing.T) {
 	ts, srv := newTestServer(t)
 	c, csrf, form := loginBrowser(t, ts)
 	form("/", url.Values{"name": {"wa"}, "password": {"password1"}, "password2": {"password1"}})
-	unconfirmed(t)
 	form("/db/wa/login", url.Values{"password": {"password1"}})
 	r := form("/db/wa/new/key", url.Values{"name": {"k"}, "type": {"EC:P-256"}})
 	body(t, r)
@@ -196,10 +189,9 @@ func TestPrivateKeysNeedConfirmation(t *testing.T) {
 	if r, _ := c.Do(req); r.StatusCode != http.StatusForbidden {
 		t.Errorf("shown as text: %d", r.StatusCode)
 	}
-	session.ConfirmFor = 2 * time.Minute
-	form("/db/wa/auth", url.Values{"password": {"password1"}})
+	approveAll(ts)
 	if r := export(private); r.StatusCode != http.StatusOK || !strings.Contains(body(t, r), "PRIVATE KEY") {
-		t.Errorf("confirmed: %d", r.StatusCode)
+		t.Errorf("approved: %d", r.StatusCode)
 	}
 }
 
@@ -209,6 +201,7 @@ func TestPrivateKeysNeedConfirmation(t *testing.T) {
 // passkey can confirm.
 func TestRemovalEndsSessions(t *testing.T) {
 	ts, srv := newWebAuthnServer(t)
+	approveAll(ts)
 	c, csrf, form := loginBrowser(t, ts)
 	mac := newSoftKey(true, false)
 	addServerPasskey(t, ts.URL, c, csrf, mac, "Mac", serverPassword)
