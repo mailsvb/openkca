@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"errors"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -335,27 +336,27 @@ func TestChecksEndWithOrder(t *testing.T) {
 }
 
 // TestChecksPerAccount: an account with many names whose hosts do not
-// answer leaves room for the others.
+// answer leaves room for the others. Its connections hang until the end of
+// the test, however slow the machine is: had the other account to wait for
+// one of its checks to end, more than maxPerAccount would hang by then.
 func TestChecksPerAccount(t *testing.T) {
 	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	f, d, hosts := checked(t, nil)
 	var mu sync.Mutex
-	open, most := 0, 0
+	open := 0
+	release := make(chan struct{})
+	defer close(release)
 	f.h.dial = func(ctx context.Context, network, addr string) (net.Conn, error) {
 		if !strings.HasPrefix(addr, "10.0.9.") {
 			return hosts.Dial(ctx, network, addr)
 		}
 		mu.Lock()
 		open++
-		most = max(most, open)
 		mu.Unlock()
-		<-ctx.Done()
-		mu.Lock()
-		open--
-		mu.Unlock()
-		return nil, ctx.Err()
+		<-release
+		return nil, errors.New("no answer")
 	}
 	busy := fast(f.registered())
 	for i := range 2 * maxChecks {
@@ -372,19 +373,18 @@ func TestChecksPerAccount(t *testing.T) {
 		}
 	}
 	f.run()
-	until(t, "the checks of the busy account", func() bool { mu.Lock(); defer mu.Unlock(); return open == maxPerAccount })
-	start := time.Now()
+	until(t, "the checks of the busy account", func() bool { mu.Lock(); defer mu.Unlock(); return open >= maxPerAccount })
 	c := fast(f.registered())
 	o, ch := begin(ctx, t, c, "a.internal")
 	v, _ := c.DNS01ChallengeRecord(ch.Token)
 	d.TXT("_acme-challenge.a.internal", v)
-	if z, err := c.WaitAuthorization(ctx, o.AuthzURLs[0]); err != nil || z.Status != client.StatusValid || time.Since(start) > 3*time.Second {
-		t.Errorf("the other account waited %s: %+v %v", time.Since(start), z, err)
+	if z, err := c.WaitAuthorization(ctx, o.AuthzURLs[0]); err != nil || z.Status != client.StatusValid {
+		t.Errorf("the other account: %+v %v", z, err)
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	if most != maxPerAccount {
-		t.Errorf("%d checks of one account at the same time, want %d", most, maxPerAccount)
+	if open != maxPerAccount {
+		t.Errorf("%d checks of the busy account hang, want %d", open, maxPerAccount)
 	}
 }
 
