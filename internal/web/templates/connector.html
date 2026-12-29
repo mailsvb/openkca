@@ -5,9 +5,9 @@
   <h1 title="{{$c.Name}}">{{$c.Name}} <span class="badge">{{T (print "connector.type." $c.Type)}}</span></h1>
   <details class="menu keymenu">
     <summary class="button secondary" title="{{T "actions.options"}}" aria-label="{{T "actions.options"}}">{{template "icon" "options"}}<span class="btn-label">{{T "actions.options"}}</span></summary>
-    <div class="menu-panel">
+    <dialog class="menu-panel" aria-label="{{T "actions.options"}}">{{template "menuhead" (T "actions.options")}}
 {{template "connectoractions" .}}
-    </div>
+    {{template "menufoot"}}
   </details>
 </div>
 {{with .Data.Password}}

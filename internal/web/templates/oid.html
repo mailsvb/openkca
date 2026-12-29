@@ -13,10 +13,10 @@
   </form>
   <details class="menu settings">
     <summary class="button secondary icon-only" title="{{T "list.settings"}}" aria-label="{{T "list.settings"}}">{{template "icon" "options"}}</summary>
-    <div class="menu-panel colmenu" data-table="tbl-oid">
+    <dialog class="menu-panel colmenu" data-table="tbl-oid" aria-label="{{T "list.settings"}}">{{template "menuhead" (T "list.settings")}}
       <div class="menu-label">{{T "list.columns"}}</div>
       <label class="menu-item"><input type="checkbox" data-col="kind" checked> {{T "oid.kind"}}</label>
-    </div>
+    {{template "menufoot"}}
   </details>
 </div>
 <div class="tablewrap">

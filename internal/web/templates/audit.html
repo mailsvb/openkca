@@ -44,7 +44,7 @@
     </form>
     <details class="menu">
       <summary class="button secondary">{{T "audit.export"}}</summary>
-      <div class="menu-panel">
+      <dialog class="menu-panel" aria-label="{{T "audit.export"}}">{{template "menuhead" (T "audit.export")}}
         <form method="post" action="{{$d.Base}}/export">
           <input type="hidden" name="csrf" value="{{.CSRF}}">
           <input type="hidden" name="q" value="{{$d.F.Text}}">
@@ -55,7 +55,7 @@
           <button type="submit" class="menu-item" name="format" value="csv">{{T "audit.export.csv"}}</button>
           <button type="submit" class="menu-item" name="format" value="jsonl">{{T "audit.export.jsonl"}}</button>
         </form>
-      </div>
+      {{template "menufoot"}}
     </details>
   </div>
 </div>
