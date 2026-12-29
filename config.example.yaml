@@ -26,6 +26,11 @@ general:
   idle_timeout: 30m
   # A login lasts no longer than this, also while it is used (at least 5m).
   max_session: 12h
+  # Tie every login to the device it was made on, in browsers that can
+  # (Device Bound Session Credentials: Chrome with a TPM or Secure Enclave,
+  # over HTTPS with a certificate the browser trusts). Stolen session
+  # cookies are then of no use elsewhere. Others are not affected.
+  device_bound_sessions: true
   # Largest upload accepted (database file or items to import), in MB.
   max_upload_mb: 256
   # Hash of the server password that protects the whole web UI.

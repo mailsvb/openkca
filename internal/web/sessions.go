@@ -59,7 +59,7 @@ func (s *Server) sessionState(ss *auth.ServerSession, dbName string) sessionStat
 // sessionStatus tells the browser how its session is doing. It needs none.
 // Only this website's own scripts can read the answer.
 func (s *Server) sessionStatus(w http.ResponseWriter, r *http.Request) {
-	s.writeJSON(w, http.StatusOK, s.sessionState(s.auth.Look(sessionToken(r)), r.URL.Query().Get("db")))
+	s.writeJSON(w, http.StatusOK, s.sessionState(s.session(r, false), r.URL.Query().Get("db")))
 }
 
 // sessionExtend counts as use of the session and of the database of ?db=:

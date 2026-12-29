@@ -62,8 +62,10 @@ type Config struct {
 	Catalog      *i18n.Catalog
 	IdleTimeout  time.Duration
 	MaxSession   time.Duration // how long a login lasts at most
-	MaxUpload    int64         // import size limit in bytes
-	Logger       *slog.Logger
+	// NoDeviceBinding does not bind sessions to their device (package dbsc).
+	NoDeviceBinding bool
+	MaxUpload       int64 // import size limit in bytes
+	Logger          *slog.Logger
 	// CRLAlerts returns the published CRLs that expire soon or expired.
 	CRLAlerts func() []pubserve.Alert
 	// WebAuthn enables security keys and passkeys as unlock methods.
@@ -228,6 +230,8 @@ func (s *Server) routes() {
 	m.HandleFunc("POST /login/passkey/abort", s.passkeyLoginAbort)
 	m.HandleFunc("POST /logout", s.requireServer(s.logout))
 	m.HandleFunc("GET /session", s.sessionStatus) // answers without a session too
+	m.HandleFunc("POST "+bindPath, s.deviceBind)
+	m.HandleFunc("POST "+refreshPath, s.deviceRefresh)
 	m.HandleFunc("POST /session/extend", s.requireServer(s.sessionExtend))
 	m.HandleFunc("POST /session/lock", s.requireServer(s.sessionLock))
 	m.HandleFunc("GET /sessions", s.requireServer(s.sessionsPage))
@@ -587,7 +591,7 @@ func isHTMX(r *http.Request) bool { return r.Header.Get("HX-Request") == "true" 
 // the CSRF token.
 func (s *Server) requireServer(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		ss := s.auth.Get(sessionToken(r))
+		ss := s.session(r, true)
 		if ss == nil {
 			switch {
 			case isHTMX(r): // app.js asks to sign in over the page instead
@@ -698,7 +702,7 @@ func dbPath(name string) string { return "/db/" + name + "/" }
 
 func (s *Server) loginPage(w http.ResponseWriter, r *http.Request) {
 	next := safeNext(r.URL.Query().Get("next"), "/")
-	if s.auth.Get(sessionToken(r)) != nil {
+	if s.session(r, true) != nil {
 		http.Redirect(w, r, cmp.Or(next, "/"), http.StatusSeeOther)
 		return
 	}
@@ -769,6 +773,7 @@ func (s *Server) startServerSession(w http.ResponseWriter, r *http.Request, meth
 	}
 	ss, token := s.auth.Create(auth.Login{Actor: actor, Passkey: passkey, Client: clientIP(r), Agent: userAgent(r)})
 	s.setCookie(w, r, sessionCookie(r), token, "/", 0)
+	s.offerDevice(w, r, ss)
 	attrs := []any{"ip", clientIP(r), "method", method}
 	if k != nil {
 		attrs = append(attrs, "passkey", k.Label)
@@ -786,8 +791,12 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
 // through also when that cannot be written.
 func (s *Server) signOut(w http.ResponseWriter, r *http.Request, detail string) {
 	s.auditServer(r.Context(), "server.logout", detail)
-	s.auth.End(serverSession(r).ID)
+	ss := serverSession(r)
+	s.auth.End(ss.ID)
 	s.setCookie(w, r, sessionCookie(r), "", "/", -1)
+	if ss.Device.ID() != "" {
+		s.setCookie(w, r, deviceCookie, "", "/", -1)
+	}
 }
 
 func (s *Server) databases(w http.ResponseWriter, r *http.Request) {

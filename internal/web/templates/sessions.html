@@ -9,7 +9,8 @@
     {{range .Data.Sessions}}
       <tr{{if .Current}} data-current{{end}}>
         <td>{{if and .Browser .OS}}{{T "sessions.device" .Browser .OS}}{{else if or .Browser .OS}}{{.Browser}}{{.OS}}{{else}}{{T "sessions.device.unknown"}}{{end}}
-          {{if .Current}} <span class="badge">{{T "sessions.current"}}</span>{{end}}</td>
+          {{if .Current}} <span class="badge">{{T "sessions.current"}}</span>{{end}}
+          {{if .Bound}} <span class="badge badge-supported" title="{{T "sessions.bound.help"}}">{{T "sessions.bound"}}</span>{{end}}</td>
         <td>{{.Actor}}</td>
         <td>{{.Client}}</td>
         <td>{{time .Created}}</td>

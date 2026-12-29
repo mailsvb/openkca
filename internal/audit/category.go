@@ -8,7 +8,7 @@ var Categories = []string{"access", "keys", "certs", "ca", "connectors", "databa
 
 var categoryPrefixes = map[string][]string{
 	"access": {"database.unlock", "database.lock", "database.approve", "database.background_", "method.", "backupcode.", "server.login", "server.logout",
-		"server.passkey_"},
+		"server.passkey_", "server.session_"},
 	"keys":       {"key.", "pgp."},
 	"certs":      {"cert.", "request.", "template.", "item.", "items."},
 	"ca":         {"ca.", "crl.", "ocsp."},

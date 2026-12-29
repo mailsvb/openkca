@@ -10,6 +10,7 @@
 //	  trusted_proxies: []           # proxies whose X-Forwarded-For counts
 //	  idle_timeout: 30m
 //	  max_session: 12h              # a login lasts no longer than this
+//	  device_bound_sessions: true   # tie logins to their device, in browsers that can
 //	  max_upload_mb: 256
 //	  password_hash: "$argon2id$…"  # from "openkca set-password"
 //	  webauthn:                     # optional: security keys and passkeys
@@ -208,10 +209,13 @@ type General struct {
 	TLSKey      string        `yaml:"tls_key"`
 	IdleTimeout time.Duration `yaml:"idle_timeout"`
 	// MaxSession ends a login after so long, also while it is used.
-	MaxSession   time.Duration `yaml:"max_session"`
-	MaxUploadMB  int64         `yaml:"max_upload_mb"`
-	PasswordHash string        `yaml:"password_hash"`
-	WebAuthn     WebAuthn      `yaml:"webauthn"`
+	MaxSession time.Duration `yaml:"max_session"`
+	// DeviceBoundSessions is false to not bind logins to their device; left
+	// out, it is true.
+	DeviceBoundSessions *bool    `yaml:"device_bound_sessions"`
+	MaxUploadMB         int64    `yaml:"max_upload_mb"`
+	PasswordHash        string   `yaml:"password_hash"`
+	WebAuthn            WebAuthn `yaml:"webauthn"`
 	// TrustedProxies are the addresses (IP or CIDR) of reverse proxies
 	// whose X-Forwarded-For and X-Forwarded-Proto headers are believed.
 	TrustedProxies []string `yaml:"trusted_proxies"`
@@ -232,6 +236,11 @@ type WebAuthn struct {
 	// the server login, only in the database's own login; left out, it is
 	// true.
 	OpenDatabases *bool `yaml:"open_databases"`
+}
+
+// NoDeviceBinding reports whether logins are not bound to their device.
+func (g General) NoDeviceBinding() bool {
+	return g.DeviceBoundSessions != nil && !*g.DeviceBoundSessions
 }
 
 // KeepLocked reports whether the server login leaves every database locked.

@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"strings"
 )
 
 // Algorithms lists the signature algorithms accepted for account keys.
@@ -164,6 +165,33 @@ func ParseJWS(b []byte) (*JWS, error) {
 	}
 	return &JWS{Alg: h.Alg, Nonce: h.Nonce, URL: h.URL, KID: h.KID, JWK: h.JWK, Payload: payload,
 		signed: []byte(*m.Protected + "." + *m.Payload), sig: sig}, nil
+}
+
+// ParseCompact reads a signed token in the compact serialization (a JWT).
+// Unlike ParseJWS it takes one that does not name its signer's key.
+func ParseCompact(token string) (*JWS, error) {
+	parts := strings.Split(token, ".")
+	if len(parts) != 3 {
+		return nil, errors.New("the token does not have three parts")
+	}
+	head, err := b64.DecodeString(parts[0])
+	payload, err2 := b64.DecodeString(parts[1])
+	sig, err3 := b64.DecodeString(parts[2])
+	if errors.Join(err, err2, err3) != nil {
+		return nil, errors.New("the token is not base64url without padding")
+	}
+	var h struct {
+		Alg  string          `json:"alg"`
+		JWK  json.RawMessage `json:"jwk"`
+		Crit json.RawMessage `json:"crit"`
+	}
+	if err := json.Unmarshal(head, &h); err != nil {
+		return nil, errors.New("the token's header is malformed")
+	}
+	if h.Crit != nil {
+		return nil, errors.New("the token uses extensions that are not supported")
+	}
+	return &JWS{Alg: h.Alg, JWK: h.JWK, Payload: payload, signed: []byte(parts[0] + "." + parts[1]), sig: sig}, nil
 }
 
 // Verify checks the signature with the key k, whose type decides which

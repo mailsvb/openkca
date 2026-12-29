@@ -185,7 +185,7 @@ func TestMessageKeys(t *testing.T) {
 		"acme.order_accept", "acme.order_reject", "acme.order_delete", "acme.authorization_deactivate",
 		"audit.key", "audit.verify", "audit.export", "crl.auto_failed", "key.unlock_failed", "database.background_on",
 		"database.background_off", "database.approve", "server.start", "server.stop", "server.login", "server.login_failed", "server.logout",
-		"server.passkey_add", "server.passkey_remove", "server.passkey_clone_warning", "server.database_create",
+		"server.passkey_add", "server.passkey_remove", "server.passkey_clone_warning", "server.session_refused", "server.database_create",
 		"server.database_upload", "server.database_import", "ocsp.responder", "ocsp.mode"} {
 		if audit.Category(a) == "" {
 			t.Errorf("the audit action %s has no category", a)

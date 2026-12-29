@@ -42,7 +42,8 @@
   going), signing in again over the page so that a half-filled form is not
   lost and is then sent, *Lock now*, a list of signed-in browsers to end,
   and links that lead to their page after signing in. All tabs of a browser
-  follow along.
+  follow along. Chrome binds a session to its device, so that stolen
+  cookies are of no use elsewhere (Device Bound Session Credentials).
 - Unlock methods: a database opens with any of its passwords (up to 5, at
   least 8 characters each), security keys such as a YubiKey, passkeys and
   passkeys of the server login (up to 16 together, through WebAuthn with
