@@ -365,7 +365,7 @@ func writeSettings(cur *current, next config.Settings) (bool, error) {
 		return false, fmt.Errorf("%s would not be valid: %w", path, err)
 	}
 	// An existing file keeps its owner and mode.
-	if err := os.WriteFile(path, out, 0o600); err != nil {
+	if err := config.WriteFile(path, out, false); err != nil {
 		return false, withAdminHint(err)
 	}
 	fmt.Fprintln(os.Stderr, "Wrote", path)
