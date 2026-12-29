@@ -43,6 +43,7 @@ const (
 	Newer      Status = "newer"      // a newer XCA or OpenKCA schema: refused
 	Legacy     Status = "legacy"     // pre-2.0 XCA binary format: refused
 	Invalid    Status = "invalid"    // not an XCA or OpenKCA database
+	Missing    Status = "missing"    // listed in the configuration file, but there is no such file
 )
 
 // Openable reports whether a database with this status can be logged into.
@@ -223,9 +224,10 @@ type Configured struct {
 
 // Configure registers the databases of the configuration file. Their name
 // in URLs and folders is the file name without .okca; a database in a
-// subfolder must not share it with a file directly in the data folder.
-// Each file must exist and be an OpenKCA database of the current schema. It
-// returns the names in the order given.
+// subfolder must not share it with a file directly in the data folder. A
+// file that is missing or cannot be opened is logged and stays configured:
+// one bad database must not keep the others from being served. It returns
+// the names in the order given.
 func (s *Store) Configure(ctx context.Context, dbs []Configured) ([]string, error) {
 	conf := map[string]Configured{}
 	var names []string
@@ -257,30 +259,30 @@ func (s *Store) Configure(ctx context.Context, dbs []Configured) ([]string, erro
 		names = append(names, name)
 	}
 	s.confMu.Lock()
-	prev, prevNames := s.conf, s.confNames
 	s.conf, s.confNames = conf, names
 	s.confMu.Unlock()
-	restore := func() {
-		s.confMu.Lock()
-		s.conf, s.confNames = prev, prevNames
-		s.confMu.Unlock()
-	}
 	for _, name := range names {
-		info, err := s.Lookup(ctx, name)
-		if err != nil {
-			restore()
-			return nil, fmt.Errorf("%s: %w", conf[name].Label, err)
-		}
-		if info.Status != Supported {
-			restore()
-			msg := string(info.Status)
-			if info.Detail != "" {
-				msg += ": " + info.Detail
-			}
-			return nil, fmt.Errorf("%s: %s cannot be opened (%s)", info.Label, info.Path, msg)
+		if info := s.lookupConfigured(ctx, name); info.Status != Supported {
+			slog.Error("a database of the configuration file cannot be opened", "name", info.Label, "path", info.Path,
+				"status", info.Status, "detail", info.Detail)
 		}
 	}
 	return names, nil
+}
+
+// lookupConfigured is Lookup for a configured database: one whose file is
+// missing or cannot be read has a status that says so.
+func (s *Store) lookupConfigured(ctx context.Context, name string) Info {
+	info, err := s.Lookup(ctx, name)
+	if err == nil {
+		return info
+	}
+	c, _ := s.ConfiguredDB(name)
+	info = Info{Name: name, Path: c.Path, Status: Invalid, Detail: err.Error(), Label: c.Label, Configured: true, Background: c.Background}
+	if errors.Is(err, os.ErrNotExist) {
+		info.Status = Missing
+	}
+	return info
 }
 
 // isConfigured reports whether a configured database has this name (in
@@ -388,13 +390,7 @@ func (s *Store) Scan(ctx context.Context) ([]Info, error) {
 	}
 	var out, conf []Info
 	for _, name := range s.confNamesList() {
-		info, err := s.Lookup(ctx, name)
-		if err != nil {
-			c, _ := s.ConfiguredDB(name)
-			slog.Warn("configured database not found", "db", name, "path", c.Path, "err", err)
-			continue
-		}
-		conf = append(conf, info)
+		conf = append(conf, s.lookupConfigured(ctx, name))
 	}
 	for _, e := range entries {
 		var name string

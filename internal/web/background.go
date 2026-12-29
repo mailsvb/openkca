@@ -106,7 +106,8 @@ func (s *Server) addBackground(w http.ResponseWriter, r *http.Request) {
 
 // stopBackground closes the database in the background and takes its
 // secret out of the configuration file. A Background method is removed;
-// a password set in the file by hand stays an unlock method.
+// a password set in the file by hand stays an unlock method. A database
+// that could not be opened in the background is no longer tried.
 func (s *Server) stopBackground(w http.ResponseWriter, r *http.Request) {
 	if !s.confirmed(w, r) {
 		return
@@ -114,7 +115,8 @@ func (s *Server) stopBackground(w http.ResponseWriter, r *http.Request) {
 	ds := dbSession(r)
 	s.bgMu.Lock()
 	defer s.bgMu.Unlock()
-	if s.cfg.Background.Get(ds.DBName) == nil || s.cfg.ConfigFile == "" {
+	_, failed := s.cfg.Background.Failure(ds.DBName)
+	if s.cfg.Background.Get(ds.DBName) == nil && !failed || s.cfg.ConfigFile == "" {
 		s.failBack(w, r, "background_off")
 		return
 	}
@@ -137,9 +139,15 @@ func (s *Server) stopBackground(w http.ResponseWriter, r *http.Request) {
 		s.failBack(w, r, "config")
 		return
 	}
-	s.cfg.Background.Remove(ds.DBName)
+	open := s.cfg.Background.Remove(ds.DBName)
+	s.cfg.Background.Forget(ds.DBName)
 	s.store.SetBackground(ds.DBName, label, false)
 	s.log.Info("database no longer kept open in the background", "db", ds.DBName, "config", s.cfg.ConfigFile, "ip", clientIP(r))
+	if !open {
+		ds.Handle.Audit(ctx, "database.background_off", 0, "could not be opened; no longer tried")
+		s.methodsBack(w, r, "notice=background_off_failed")
+		return
+	}
 	if m == nil || m.Type != vault.SlotBackground {
 		s.methodsBack(w, r, "notice=background_off_password")
 		return

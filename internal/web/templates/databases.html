@@ -32,6 +32,9 @@
     <span class="label">{{T "home.stat.crlalerts"}}</span>
   </div>
 </div>
+{{range .Data.BackgroundFailures}}
+<p class="error" data-background-failure="{{.Name}}">{{T "home.background.failed" .Label .Err (time .Next)}}</p>
+{{end}}
 {{range .Data.CRLAlerts}}
 <p class="{{if .Expired}}error{{else}}warn{{end}}">{{if .Expired}}{{T "crlalert.expired" .Issuer .DBLabel (time .NextUpdate)}}{{else}}{{T "crlalert.expiring" .Issuer .DBLabel (time .NextUpdate)}}{{end}}</p>
 {{end}}

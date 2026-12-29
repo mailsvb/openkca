@@ -149,42 +149,59 @@ func (h *Handle) UnlockSecret(ctx context.Context, m *db.UnlockMethod, prf []byt
 	return kr, nil
 }
 
-// UnlockBackupCode opens the DEK with the backup code and deletes the
-// code: it is used once. A wrong code returns pki.ErrWrongPassword.
-func (h *Handle) UnlockBackupCode(ctx context.Context, code string) (*vault.Keyring, error) {
+// UnlockBackupCode opens the DEK with the backup code and returns its
+// method. The code stays until RetireBackupCode deletes it: whoever needs it
+// has no other way in, so it may go only once there is one again. A wrong
+// code returns pki.ErrWrongPassword.
+func (h *Handle) UnlockBackupCode(ctx context.Context, code string) (*vault.Keyring, *db.UnlockMethod, error) {
 	ms, err := h.DB.UnlockMethodsOfType(ctx, vault.SlotBackupCode)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	secret, err := vault.ParseBackupCode(code)
 	if err != nil || len(ms) == 0 {
-		return nil, pki.ErrWrongPassword
+		return nil, nil, pki.ErrWrongPassword
 	}
 	defer clear(secret)
-	m := ms[0]
+	m := &ms[0]
 	kr, err := vault.UnwrapSlot(m.UUID, m.Type, m.KDF, m.Wrapped, secret, cost(ctx, h.DB))
 	if err != nil {
 		if errors.Is(err, vault.ErrWrongPassword) {
-			return nil, pki.ErrWrongPassword
+			return nil, nil, pki.ErrWrongPassword
 		}
-		return nil, err
+		return nil, nil, err
 	}
-	if err := h.OpenAudit(ctx, kr); err != nil {
-		kr.Wipe()
-		return nil, fmt.Errorf("opening the audit log: %w", err)
+	if err := h.opened(ctx, kr, m, m.SignCount); err != nil {
+		return nil, nil, err
 	}
-	err = h.DB.Write(ctx, func(tx *db.Tx) error {
-		if err := tx.DeleteUnlockMethod(ctx, m.UUID); err != nil {
+	return kr, m, nil
+}
+
+// RetireBackupCode deletes the backup code with UUID id after a login with
+// it, once the user has another unlock method. A code that is gone already
+// (replaced or removed) is no error.
+func (h *Handle) RetireBackupCode(ctx context.Context, id string) error {
+	if m, err := h.Method(ctx, id); errors.Is(err, db.ErrNoMethod) {
+		return nil
+	} else if err != nil {
+		return err
+	} else if m.Type != vault.SlotBackupCode {
+		return ErrBadMethodType
+	}
+	err := h.DB.Write(ctx, func(tx *db.Tx) error {
+		if err := tx.DeleteUnlockMethod(ctx, id); err != nil {
 			return err
 		}
 		return tx.Audit(ctx, "backupcode.used", 0, "used to log in and deleted")
 	})
+	if errors.Is(err, db.ErrNoMethod) {
+		return nil
+	}
 	if err != nil {
-		kr.Wipe()
-		return nil, err
+		return err
 	}
 	h.methodsChanged(ctx)
-	return kr, nil
+	return nil
 }
 
 // touch records a method's use; failure only costs the record.

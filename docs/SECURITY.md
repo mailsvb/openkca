@@ -5,6 +5,8 @@
 - One server password protects the whole UI; a database's unlock methods
   still apply after it. Both logins are rate limited, and at most two Argon2id runs
   happen at a time, so parallel login attempts cannot exhaust memory.
+- Before anyone is signed in, the login reads at most 64 KiB of a request,
+  and nothing from an address that is rate limited.
 - With `general.webauthn.rp_id` set, passkeys can replace the server
   password at the login (any number of devices, up to 32). They prove who
   signs in (discoverable WebAuthn assertion with user verification), and
@@ -60,8 +62,11 @@
   verified too (challenge, origin, signature, user verification) with
   `github.com/go-webauthn/webauthn`. A synced passkey makes the account it
   syncs with a way into the database.
-- The backup code is 128 random bits, shown once, and deleted when it is
-  used to log in.
+- The backup code is 128 random bits and shown once. A login with it is
+  for getting back in: that session may add an unlock method or set a new
+  password without a further confirmation, and once it did, or confirmed
+  with another method, the code is deleted. Until then it stays valid, so
+  that a closed browser or a restart does not lock its owner out for good.
 - A database configured with a `password` has its data key in memory for
   as long as OpenKCA runs, and the password is stored in plain text in the
   configuration file: anyone who can read that file or the process memory

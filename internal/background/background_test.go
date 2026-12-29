@@ -1,11 +1,14 @@
 package background
 
 import (
+	"bytes"
 	"context"
 	"crypto/x509"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -38,8 +41,8 @@ func newStore(t *testing.T, names ...string) *store.Store {
 func TestOpenAndClose(t *testing.T) {
 	ctx := context.Background()
 	s := newStore(t, "one", "two", "three")
-	h, err := Open(ctx, s, []string{"one", "two", "three"}, map[string][]byte{
-		"one": []byte("password-one"), "three": []byte("password-three")})
+	h, err := Open(ctx, s, []string{"one", "two", "three"}, Secrets(map[string][]byte{
+		"one": []byte("password-one"), "three": []byte("password-three")}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -107,20 +110,96 @@ func TestOpenAndClose(t *testing.T) {
 	}
 }
 
-func TestOpenWrongPassword(t *testing.T) {
+// TestOpenFails: a database that cannot be opened does not keep the others
+// closed. It is tried again, with the secret the configuration has then,
+// until it opens.
+func TestOpenFails(t *testing.T) {
+	oldMin, oldMax := RetryMin, RetryMax
+	RetryMin, RetryMax = 10*time.Millisecond, 20*time.Millisecond
+	t.Cleanup(func() { RetryMin, RetryMax = oldMin, oldMax })
 	ctx := context.Background()
-	s := newStore(t, "one", "two")
-	_, err := Open(ctx, s, []string{"one", "two"}, map[string][]byte{
-		"one": []byte("password-one"), "two": []byte("nope")})
-	if err == nil || !strings.Contains(err.Error(), `"TWO"`) || !strings.Contains(err.Error(), "password is wrong") {
-		t.Fatalf("err = %v", err)
+	s := newStore(t, "wrong", "gone", "good", "dropped")
+	gone := filepath.Join(s.Dir, "gone.okca")
+	if err := os.Rename(gone, gone+".away"); err != nil {
+		t.Fatal(err)
 	}
-	// "one" was released again: a second Open works
-	h, err := Open(ctx, s, []string{"one"}, map[string][]byte{"one": []byte("password-one")})
+	var mu sync.Mutex
+	secrets := map[string][]byte{"wrong": []byte("nope"), "gone": []byte("password-gone"),
+		"good": []byte("password-good"), "dropped": []byte("nope")}
+	h, err := Open(ctx, s, []string{"wrong", "gone", "good", "dropped"}, func(name string) ([]byte, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		return bytes.Clone(secrets[name]), nil
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	h.Close()
+	if h.Get("good") == nil || len(h.Databases()) != 1 {
+		t.Fatalf("open: %+v", h.Databases())
+	}
+	fs := h.Failures()
+	if len(fs) != 3 || fs[0].Label != "WRONG" || !errors.Is(fs[0].Err, errWrongSecret) || !errors.Is(fs[1].Err, os.ErrNotExist) {
+		t.Fatalf("failures: %+v", fs)
+	}
+	runCtx, stop := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() { h.Run(runCtx); close(done) }()
+	t.Cleanup(func() { stop(); <-done; h.Close() })
+	waitFor := func(what string, ok func() bool) {
+		t.Helper()
+		for range 500 {
+			if ok() {
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Fatalf("%s: %+v", what, h.Failures())
+	}
+	first := fs[0].Next
+	waitFor("no second try", func() bool { f, _ := h.Failure("wrong"); return f.Next.After(first.Add(RetryMax)) })
+	if h.Get("wrong") != nil {
+		t.Fatal("opened with a wrong secret")
+	}
+	// The file is back, the secret corrected, the other one taken out.
+	if err := os.Rename(gone+".away", gone); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	secrets["wrong"] = []byte("password-wrong")
+	delete(secrets, "dropped")
+	mu.Unlock()
+	waitFor("not opened", func() bool { return len(h.Failures()) == 0 })
+	for _, n := range []string{"wrong", "gone"} {
+		if d := h.Get(n); d == nil || d.Keyring() == nil || d.Handle.ConfiguredMethod() == "" {
+			t.Fatalf("%s is not open", n)
+		}
+	}
+	if c, _ := s.ConfiguredDB("dropped"); h.Get("dropped") != nil || c.Background {
+		t.Fatal("dropped is still kept open")
+	}
+	// The wrong secret is in the database's audit log once, not per try.
+	log, err := h.Get("wrong").Handle.AuditLog(ctx, 0, 0, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	for _, e := range log {
+		if e.Action == "database.unlock_failed" {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Fatalf("%d failures in the audit log", n)
+	}
+}
+
+func TestOpenCancelled(t *testing.T) {
+	s := newStore(t, "one")
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := Open(ctx, s, []string{"one"}, Secrets(map[string][]byte{"one": []byte("password-one")})); !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v", err)
+	}
 }
 
 func TestNilHolder(t *testing.T) {
@@ -137,7 +216,7 @@ func TestRunSignsCRLs(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	s := newStore(t, "one")
-	h, err := Open(ctx, s, []string{"one"}, map[string][]byte{"one": []byte("password-one")})
+	h, err := Open(ctx, s, []string{"one"}, Secrets(map[string][]byte{"one": []byte("password-one")}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -299,7 +378,7 @@ func TestRunOCSP(t *testing.T) {
 	defer cancel()
 	s := newStore(t, "one")
 	s.OCSP = true
-	h, err := Open(ctx, s, []string{"one"}, map[string][]byte{"one": []byte("password-one")})
+	h, err := Open(ctx, s, []string{"one"}, Secrets(map[string][]byte{"one": []byte("password-one")}))
 	if err != nil {
 		t.Fatal(err)
 	}

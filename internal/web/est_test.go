@@ -52,7 +52,7 @@ func newESTFixture(t *testing.T, opts ...func(*Config)) *estFixture {
 		if err := cfg.Store.Create(ctx, "dev", pw, vault.Default); err != nil {
 			t.Fatal(err)
 		}
-		bg, err := background.Open(ctx, cfg.Store, []string{"dev"}, map[string][]byte{"dev": pw})
+		bg, err := background.Open(ctx, cfg.Store, []string{"dev"}, background.Secrets(map[string][]byte{"dev": pw}))
 		if err != nil {
 			t.Fatal(err)
 		}

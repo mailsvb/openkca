@@ -22,7 +22,7 @@ import (
 //
 // The file is checked before it is written and keeps its owner; with a
 // password in it, its mode becomes 0600 (except on Windows, whose folder
-// ACLs the installer restricts).
+// ACLs the installer restricts). A failure leaves it as it was (WriteFile).
 func SetDatabasePassword(file, dbPath, name, password string) error {
 	b, err := os.ReadFile(file)
 	if err != nil {
@@ -44,17 +44,7 @@ func SetDatabasePassword(file, dbPath, name, password string) error {
 	if d, ok := c.database(dbPath); !ok && password != "" || ok && d.Password != password {
 		return fmt.Errorf("%s: the database's password could not be set", file)
 	}
-	fi, err := os.Stat(file)
-	if err != nil {
-		return err
-	}
-	if err := os.WriteFile(file, out, fi.Mode().Perm()); err != nil {
-		return err
-	}
-	if password != "" && runtime.GOOS != "windows" && fi.Mode().Perm()&0o077 != 0 {
-		return os.Chmod(file, 0o600)
-	}
-	return nil
+	return WriteFile(file, out, password != "")
 }
 
 // database returns the configured database whose file is path.

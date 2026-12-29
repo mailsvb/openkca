@@ -153,3 +153,67 @@ func TestBackgroundMethod(t *testing.T) {
 		t.Fatalf("the password went away: %v", err)
 	}
 }
+
+// TestBackgroundFailure: a database whose configured secret does not fit
+// can still be used in the web UI, which says what is wrong, and there gets
+// a new secret or is no longer tried.
+func TestBackgroundFailure(t *testing.T) {
+	for _, fix := range []string{"renew", "stop"} {
+		t.Run(fix, func(t *testing.T) {
+			ctx := context.Background()
+			base := t.TempDir()
+			file := filepath.Join(base, config.FileName)
+			if err := os.WriteFile(file, []byte("databases:\n  - name: Lab\n    path: lab.okca\n    password: nope\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			st, err := store.New(filepath.Join(base, config.DataDirName))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := st.Create(ctx, "lab", []byte("password-lab"), vault.Default); err != nil {
+				t.Fatal(err)
+			}
+			names, err := st.Configure(ctx, []store.Configured{{Label: "Lab", Path: filepath.Join(st.Dir, "lab.okca"), Background: true}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			bg, err := background.Open(ctx, st, names, background.Secrets(map[string][]byte{"lab": []byte("nope")}))
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(bg.Close)
+			ts, _ := newTestServer(t, func(c *Config) { c.Store, c.Background, c.ConfigFile = st, bg, file })
+			c := client(t, ts)
+			csrf := login(t, ts, c)
+			r, _ := c.Get(ts.URL + "/")
+			if p := body(t, r); !strings.Contains(p, `data-background-failure="lab"`) || !strings.Contains(p, "password is wrong") {
+				t.Fatal("the dashboard does not show the failure")
+			}
+			r, _ = c.PostForm(ts.URL+"/db/lab/login", url.Values{"password": {"password-lab"}, "csrf": {csrf}})
+			if loc := r.Header.Get("Location"); loc != "/db/lab/" {
+				t.Fatalf("login: %s", loc)
+			}
+			r, _ = c.Get(ts.URL + "/db/lab/methods")
+			if p := body(t, r); !strings.Contains(p, `data-alert="backgroundfailed"`) || !strings.Contains(p, "data-background-failure") ||
+				!strings.Contains(p, "/db/lab/methods/background/stop") {
+				t.Fatal("the methods page does not show the failure")
+			}
+			path, notice := "/db/lab/methods/background", "notice=background_on"
+			if fix == "stop" {
+				path, notice = path+"/stop", "notice=background_off_failed"
+			}
+			r, _ = c.PostForm(ts.URL+path, url.Values{"csrf": {csrf}})
+			if loc := r.Header.Get("Location"); !strings.Contains(loc, notice) {
+				t.Fatalf("%s: %s", fix, loc)
+			}
+			cfg, err := config.Load(file)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, failed := bg.Failure("lab"); failed || (bg.Get("lab") != nil) != (fix == "renew") ||
+				vault.IsBackgroundSecret(cfg.Databases[0].Password) != (fix == "renew") || cfg.Databases[0].Background() != (fix == "renew") {
+				t.Fatalf("after %s: failed %v, open %v, configuration %+v", fix, failed, bg.Get("lab") != nil, cfg.Databases)
+			}
+		})
+	}
+}

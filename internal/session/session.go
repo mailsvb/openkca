@@ -28,6 +28,7 @@ type Session struct {
 	pending    Wipeable
 	method     string    // the unlock method the session was opened with
 	confirmed  time.Time // until when changes to unlock methods are allowed
+	recovery   string    // see SetRecovery
 }
 
 // ConfirmFor is how long a login or a re-confirmation allows changes to
@@ -70,6 +71,22 @@ func (s *Session) Method() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.method
+}
+
+// SetRecovery marks a session opened with the backup code whose UUID is id:
+// its user has no other way to prove who they are, so the session may add
+// unlock methods without a confirmation until it has one. "" ends that.
+func (s *Session) SetRecovery(id string) {
+	s.mu.Lock()
+	s.recovery = id
+	s.mu.Unlock()
+}
+
+// Recovery returns the UUID passed to SetRecovery, "" for none.
+func (s *Session) Recovery() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.recovery
 }
 
 // Wipeable is per-session state that holds secrets (an import in review
@@ -134,7 +151,7 @@ func (s *Session) wipe() {
 		s.pending.Wipe()
 		s.pending = nil
 	}
-	s.confirmed = time.Time{}
+	s.confirmed, s.recovery = time.Time{}, ""
 	s.mu.Unlock()
 }
 

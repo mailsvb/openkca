@@ -116,7 +116,6 @@ func TestConfigureErrors(t *testing.T) {
 		t.Fatal(err)
 	}
 	sub := moveDB(t, s, "lab", "cas")
-	os.WriteFile(filepath.Join(s.Dir, "junk.okca"), []byte("not a database"), 0o600)
 	clash := moveDB(t, s, "dup", "x")
 	if err := s.Create(ctx, "dup", testPassword, testKDF); err != nil {
 		t.Fatal(err)
@@ -129,8 +128,6 @@ func TestConfigureErrors(t *testing.T) {
 		{[]Configured{{Label: "A", Path: filepath.Join(s.Dir, "bad name.okca")}}, "not a valid"},
 		{[]Configured{{Label: "A", Path: sub}, {Label: "B", Path: filepath.Join(s.Dir, "LAB.okca")}}, "used twice"},
 		{[]Configured{{Label: "A", Path: clash}}, "same name"},
-		{[]Configured{{Label: "A", Path: filepath.Join(s.Dir, "missing.okca")}}, "no such file"},
-		{[]Configured{{Label: "A", Path: filepath.Join(s.Dir, "junk.okca")}}, "cannot be opened"},
 	} {
 		_, err := s.Configure(ctx, tc.c)
 		if err == nil || !strings.Contains(err.Error(), tc.want) {
@@ -140,5 +137,41 @@ func TestConfigureErrors(t *testing.T) {
 	// a failed Configure leaves nothing configured
 	if s.isConfigured("lab") || s.isConfigured("top") {
 		t.Fatal("configuration kept after error")
+	}
+}
+
+// TestConfigureBadFiles: a missing file and one that is no database are
+// listed with their status; the others can be used.
+func TestConfigureBadFiles(t *testing.T) {
+	ctx := context.Background()
+	s, err := New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Create(ctx, "good", testPassword, testKDF); err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(s.Dir, "junk.okca"), []byte("not a database"), 0o600)
+	var conf []Configured
+	for _, n := range []string{"gone", "junk", "good"} {
+		conf = append(conf, Configured{Label: strings.ToUpper(n), Path: filepath.Join(s.Dir, n+ExtOKCA), Background: n == "gone"})
+	}
+	if _, err := s.Configure(ctx, conf); err != nil {
+		t.Fatal(err)
+	}
+	infos, err := s.Scan(ctx)
+	if err != nil || len(infos) != 3 {
+		t.Fatalf("scan: %+v %v", infos, err)
+	}
+	for i, want := range []Status{Missing, Invalid, Supported} {
+		if infos[i].Status != want || !infos[i].Configured || infos[i].Label != conf[i].Label {
+			t.Errorf("%s: %+v", conf[i].Label, infos[i])
+		}
+	}
+	if !infos[0].Background || infos[0].Status.Openable() {
+		t.Errorf("missing database: %+v", infos[0])
+	}
+	if _, err := s.Acquire(ctx, "gone"); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("opening the missing database: %v", err)
 	}
 }

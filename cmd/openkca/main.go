@@ -228,6 +228,26 @@ func prepare(path string, log *slog.Logger) (*config.Config, error) {
 	return cfg, nil
 }
 
+// configuredSecret reads a database's password or background secret from the
+// configuration file at path as it is now: a database that failed to open is
+// tried again with what an administrator corrected meanwhile.
+func configuredSecret(path string, st *store.Store) background.SecretFunc {
+	return func(name string) ([]byte, error) {
+		cfg, err := config.Load(path)
+		if err != nil {
+			return nil, err
+		}
+		if c, ok := st.ConfiguredDB(name); ok {
+			for _, d := range cfg.Databases {
+				if d.Path == c.Path {
+					return []byte(d.Password), nil
+				}
+			}
+		}
+		return nil, nil
+	}
+}
+
 // run serves cfg until ctx ends or a server fails.
 func run(ctx context.Context, cfg *config.Config, log *slog.Logger) error {
 	g := cfg.General
@@ -280,17 +300,11 @@ func run(ctx context.Context, cfg *config.Config, log *slog.Logger) error {
 	if err != nil {
 		return fmt.Errorf("%s: %w", cfg.File, err)
 	}
-	passwords := map[string][]byte{}
-	for i, d := range cfg.Databases {
-		if d.Background() {
-			passwords[names[i]] = []byte(d.Password)
-		}
-	}
-	bg, err := background.Open(ctx, st, names, passwords)
-	for _, pw := range passwords {
-		clear(pw)
-	}
+	bg, err := background.Open(ctx, st, names, configuredSecret(cfg.File, st))
 	if err != nil {
+		if ctx.Err() != nil {
+			return nil // stopped while starting
+		}
 		return err
 	}
 	defer bg.Close()
@@ -360,7 +374,7 @@ func run(ctx context.Context, cfg *config.Config, log *slog.Logger) error {
 		MaxHeaderBytes:    64 << 10,
 	}
 	attrs := []any{"version", version, "config", cfg.File, "addr", g.Listen, "data", st.Dir,
-		"databases", len(names), "background", len(bg.Databases())}
+		"databases", len(names), "background", len(bg.Databases()), "background_failed", len(bg.Failures())}
 	if g.TLS() {
 		hs.TLSConfig = &tls.Config{MinVersion: tls.VersionTLS12, GetCertificate: certs.GetCertificate}
 		go func() { errc <- hs.ListenAndServeTLS("", "") }()
