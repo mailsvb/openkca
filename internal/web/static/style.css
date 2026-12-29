@@ -52,6 +52,7 @@
   --bad: #b42318;    --bad-bg: #fdecea; --bad-strong: #d42a1c;
   --info: var(--mitel-dark); --info-bg: #def7fc;
 
+  --sidebar-top-bg: #15325f;
   --sidebar-bg: linear-gradient(180deg, #15325f 0%, #10294f 60%, #0c2246 100%);
   --sidebar-fg: rgb(255 255 255 / .72);
   --sidebar-fg-strong: #ffffff;
@@ -118,6 +119,7 @@
   --bad: #ff8a80;    --bad-bg: #3d1620; --bad-strong: #e5484d;
   --info: #bfe9f7;   --info-bg: #123a52;
 
+  --sidebar-top-bg: #071330;
   --sidebar-bg: linear-gradient(180deg, #071330 0%, #081633 100%);
   --sidebar-border: #182d58;
   --appbar-bg: rgb(10 22 48 / .75);
@@ -271,10 +273,14 @@ body.app {
   border-right: 1px solid var(--sidebar-border);
 }
 .sidebar-head {
-  display: flex; align-items: center; gap: .7rem;
-  height: 64px; padding: 0 1.05rem; flex: none;
+  display: flex; align-items: center; gap: .7rem; min-width: 0;
+  height: 64px; padding: 0 1.05rem; flex: 1;
   color: var(--sidebar-fg-strong);
 }
+.sidebar-top { display: flex; align-items: center; flex: none; }
+.sidebar .sidebar-close { display: none; margin-right: .6rem; color: var(--sidebar-fg); }
+.sidebar .sidebar-close:hover { background: var(--sidebar-hover); color: var(--sidebar-fg-strong); }
+.sidebar .sidebar-close:focus-visible { outline: 2px solid var(--mitel-light); outline-offset: -2px; }
 .sidebar-head:hover { text-decoration: none; }
 .brand-logo { display: block; flex: none; user-select: none; filter: drop-shadow(0 2px 6px rgb(0 0 0 / .25)); }
 .brand { font-weight: 700; font-size: 1.12rem; color: var(--sidebar-fg-strong); letter-spacing: -.01em; user-select: none; white-space: nowrap; }
@@ -335,10 +341,10 @@ body.app {
 .dbmenu { position: static; flex: none; }
 .dbmenu > summary { list-style: none; }
 .dbmenu > summary::-webkit-details-marker { display: none; }
-.dbmenu-button {
+.sidebar .dbmenu-button {
   width: 34px; height: 34px; color: var(--sidebar-fg); border: 1px solid transparent; border-radius: 9px; cursor: pointer;
 }
-.dbmenu-button:hover, .dbmenu[open] > .dbmenu-button { background: var(--sidebar-hover); color: var(--sidebar-fg-strong); border-color: rgb(255 255 255 / .16); }
+.sidebar .dbmenu-button:hover, .dbmenu[open] > .dbmenu-button { background: var(--sidebar-hover); color: var(--sidebar-fg-strong); border-color: rgb(255 255 255 / .16); }
 .dbmenu-button:focus-visible { outline: 2px solid var(--mitel-light); outline-offset: -2px; }
 .dbmenu > .dbmenu-panel { position: fixed; right: auto; top: 0; left: 0; width: 15.5rem; z-index: 60; }
 .sidebar .dbmenu-panel a.menu-item, .sidebar .dbmenu-panel button.menu-item {
@@ -362,7 +368,7 @@ body.app {
 .sidebar-collapse:hover { background: var(--sidebar-hover); border-color: rgb(255 255 255 / .3); color: var(--sidebar-fg-strong); box-shadow: none; }
 
 /* Collapsed (wide screens): icons only; the labels show as tooltips. */
-@media (min-width: 901px) {
+@media (min-width: 901px) and (min-height: 541px) {
   .sidebar-collapsed .sidebar :is(.brand, .nav-label, .dbtitle, .nav-section > span, .nav-empty) { display: none; }
   .sidebar-collapsed .nav-empty-icon { display: flex; }
   .sidebar-collapsed .sidebar-head { justify-content: center; padding: 0; }
@@ -420,6 +426,7 @@ details.menu > summary::-webkit-details-marker { display: none; }
 .status-menu > .status-button { color: var(--status); }
 .status-menu > .status-button:hover, .status-menu[open] > .status-button { color: var(--status); background: color-mix(in srgb, var(--status) 14%, transparent); }
 .status-panel { width: min(26rem, calc(100vw - 2rem)); gap: .35rem; }
+.status-panel > .menu-body { gap: .35rem; }
 .status-head { display: flex; align-items: center; gap: .7rem; padding: .45rem .6rem .65rem; border-bottom: 1px solid var(--border); }
 .status-head svg.icon { color: var(--status); width: 26px; height: 26px; flex: none; }
 .status-head > span { display: flex; flex-direction: column; }
@@ -428,10 +435,6 @@ details.menu > summary::-webkit-details-marker { display: none; }
 .status-alert svg.icon { color: var(--status); width: 18px; height: 18px; flex: none; margin-top: .1rem; }
 .status-alert a { color: var(--accent); text-decoration: underline; white-space: nowrap; }
 .status-none { margin: .3rem .6rem; }
-/* The close button shows on narrow screens, where the panel spans the
-   width below the app bar. */
-.status-close { display: none; margin-left: auto; align-self: flex-start; color: var(--muted); }
-.status-head .status-close svg.icon { color: inherit; width: 20px; height: 20px; }
 .user-chip {
   display: flex; align-items: center; gap: .55rem; cursor: pointer;
   height: 40px; padding: 0 .55rem 0 .3rem; border-radius: 999px;
@@ -449,10 +452,12 @@ details.menu > summary::-webkit-details-marker { display: none; }
   background: var(--accent-grad); color: #fff;
 }
 .avatar svg.icon { width: 17px; height: 17px; }
+/* The panel is a dialog (menuhead in base.html): dropped down at its button,
+   or a modal overlay on small screens (below). */
+details[open] > dialog.menu-panel, dialog.menu-panel:is(:popover-open, :modal) { display: flex; }
 .menu-panel {
-  position: absolute; right: 0; top: calc(100% + .45rem); z-index: 35;
-  width: min(18.5rem, calc(100vw - 2rem)); padding: .5rem;
-  display: flex; flex-direction: column; gap: 2px;
+  position: absolute; left: auto; right: 0; margin: 0; height: auto; top: calc(100% + .45rem); z-index: 35;
+  width: min(18.5rem, calc(100vw - 2rem)); padding: .5rem; flex-direction: column;
   background: var(--surface); color: var(--text);
   border: 1px solid var(--border); border-radius: var(--radius);
   box-shadow: var(--elev-3);
@@ -460,9 +465,34 @@ details.menu > summary::-webkit-details-marker { display: none; }
 @media (prefers-reduced-motion: no-preference) {
   details[open] > .menu-panel { animation: pop-in .16s var(--ease); }
 }
+.menu-body { display: flex; flex-direction: column; gap: 2px; }
+.menu-head, .menu-close { display: none; }
+/* The overlay: a sheet at the bottom, near the thumb. Its head stays, the
+   entries are the one part that scrolls; html:has(dialog:modal) below holds
+   the page still. */
+dialog.menu-panel:modal {
+  position: fixed; inset: auto 0 0; margin: 0 auto; padding: 0; overflow: hidden;
+  width: min(32rem, 100%); max-width: none; max-height: calc(100vh - 2.5rem); max-height: calc(100dvh - 2.5rem);
+  border-width: 1px 0 0; border-radius: 18px 18px 0 0;
+}
+dialog.menu-panel:modal::backdrop { background: var(--overlay); -webkit-backdrop-filter: blur(3px); backdrop-filter: blur(3px); }
+.menu-panel:modal > :is(.menu-head, .user-panel-head, .status-head) {
+  display: flex; align-items: center; flex: none; gap: .7rem; margin: 0; padding: .8rem .8rem .8rem 1.2rem; border-bottom: 1px solid var(--border);
+}
+.menu-head strong { min-width: 0; color: var(--heading); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.menu-panel:modal .menu-close { display: inline-flex; width: 44px; height: 44px; margin-left: auto; color: var(--muted); }
+.menu-panel:modal .menu-close svg.icon { width: 22px; height: 22px; color: inherit; }
+.menu-panel:modal > .menu-body { flex: 0 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: .6rem .6rem 1rem; }
+.menu-panel:modal > .menu-body > * { flex: none; }
+.menu-panel:modal .menu-item { min-height: 46px; font-size: 1rem; }
+@media (prefers-reduced-motion: no-preference) {
+  dialog.menu-panel:modal { animation: sheet-in .22s var(--ease); }
+  dialog.menu-panel:modal::backdrop { animation: fade-in .2s var(--ease); }
+}
+@keyframes sheet-in { from { transform: translateY(100%); } }
 @keyframes pop-in { from { opacity: 0; transform: translateY(-4px) scale(.98); } }
 .user-panel-head { display: flex; align-items: center; gap: .7rem; padding: .55rem .6rem .7rem; border-bottom: 1px solid var(--border); margin-bottom: .3rem; }
-.user-panel-head > span:last-child { display: flex; flex-direction: column; min-width: 0; }
+.user-panel-head > span:not(.avatar) { display: flex; flex-direction: column; min-width: 0; }
 .user-panel-head strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--heading); }
 .user-panel-head .avatar { width: 36px; height: 36px; }
 .menu-panel .menu-item {
@@ -474,7 +504,7 @@ details.menu > summary::-webkit-details-marker { display: none; }
 .menu-panel .menu-item:hover { background: var(--soft); color: var(--text); text-decoration: none; box-shadow: none; }
 .menu-panel .menu-item:hover svg.icon { color: var(--accent); }
 .menu-panel .menu-item[aria-current="page"] { color: var(--accent); }
-.menu-panel > form { margin: 0; display: block; }
+.menu-body > form { margin: 0; display: block; }
 .menu-panel button.menu-item { font-family: inherit; line-height: inherit; cursor: pointer; }
 .menu-panel button.menu-item:active { transform: none; }
 .menu-panel form { margin: 0; }
@@ -501,32 +531,35 @@ details.menu > summary::-webkit-details-marker { display: none; }
 .theme-switch.compact button:hover { color: #fff; }
 .theme-switch.compact button[aria-checked="true"] { background: rgb(255 255 255 / .92); color: var(--mitel-dark); }
 
-/* Narrow screens: the sidebar slides in over the page. */
+/* Small screens (narrow, or low as a phone held sideways; app.js okcaSmall
+   has the same condition): the sidebar slides in over the page. Its head
+   with the close button stays; the rest scrolls as one. */
 .sidebar-backdrop { display: none; }
-@media (max-width: 900px) {
+@media (max-width: 900px), (max-height: 540px) {
   body.app, .sidebar-collapsed body.app { grid-template-columns: minmax(0, 1fr); }
   .sidebar {
-    position: fixed; left: 0; top: 0; bottom: 0; width: min(280px, 84vw); height: auto;
-    transform: translateX(-102%); transition: transform .24s var(--ease); box-shadow: none;
+    position: fixed; left: 0; top: 0; bottom: 0; width: min(320px, 88vw); height: auto;
+    overflow: hidden auto; overscroll-behavior: contain;
+    transform: translateX(-102%); visibility: hidden; box-shadow: none;
+    transition: transform .24s var(--ease), visibility 0s .24s;
   }
-  .sidebar-open .sidebar { transform: none; box-shadow: var(--elev-3); }
+  .sidebar-open .sidebar { transform: none; visibility: visible; transition-delay: 0s; box-shadow: var(--elev-3); }
+  .sidebar-top { position: sticky; top: 0; z-index: 1; background: var(--sidebar-top-bg); border-bottom: 1px solid rgb(255 255 255 / .08); }
+  .sidebar .sidebar-close { display: inline-flex; }
+  .sidebar nav, .sidebar nav.nav-main { overflow: visible; }
+  .sidebar nav.nav-main { flex: 1 0 auto; }
+  .sidebar nav :is(a, button.nav-item):not(.nav-add, .nav-back) { height: 44px; }
+  .sidebar-foot { display: none; }
   .sidebar-backdrop {
     display: block; position: fixed; inset: 0; z-index: 35;
-    background: var(--overlay); opacity: 0; pointer-events: none;
+    background: var(--overlay); opacity: 0; pointer-events: none; touch-action: none;
     transition: opacity .24s var(--ease);
   }
   .sidebar-open .sidebar-backdrop { opacity: 1; pointer-events: auto; }
-  .sidebar-collapse { display: none; }
   .icon-button.sidebar-toggle { display: inline-flex; margin-left: -.5rem; }
   .appbar { padding: 0 1rem; }
   .appbar-section { font-size: 1.3rem; }
   .user-name { display: none; }
-  .status-panel {
-    position: fixed; left: 0; right: 0; top: 60px; width: 100%;
-    max-height: calc(100vh - 60px); overflow: auto; overscroll-behavior: contain;
-    border-radius: 0 0 var(--radius) var(--radius); border-left: 0; border-right: 0;
-  }
-  .status-close { display: inline-flex; }
 }
 
 /* ---------- layout ---------- */
@@ -742,7 +775,14 @@ dialog.dialog::backdrop {
 }
 @keyframes dialog-in { from { opacity: 0; transform: translateY(10px) scale(.97); } }
 @keyframes fade-in { from { opacity: 0; } }
-.dialog-box { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: .35rem 1rem; padding: 1.4rem 1.5rem 1.25rem; align-items: start; }
+/* The head with the close button stays; the content is the one part that
+   scrolls, so the box itself is never taller than the screen. */
+dialog.dialog { max-height: calc(100vh - 2rem); max-height: calc(100dvh - 2rem); overflow: hidden; }
+dialog.dialog[open] { display: flex; flex-direction: column; }
+.dialog-box {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; grid-template-rows: auto minmax(0, 1fr); flex: 0 1 auto; min-height: 0;
+  gap: .35rem 1rem; padding: 1.4rem 1.5rem 1.25rem; align-items: start;
+}
 .dialog-icon {
   display: inline-flex; align-items: center; justify-content: center;
   width: 42px; height: 42px; border-radius: 12px;
@@ -751,8 +791,10 @@ dialog.dialog::backdrop {
 .dialog-icon svg.icon { width: 22px; height: 22px; }
 .dialog-icon-danger { background: var(--bad-bg); color: var(--bad); }
 dialog.dialog-wide { width: min(680px, calc(100vw - 2rem)); }
-dialog.dialog .dialog-content { max-height: calc(100vh - 12rem); overflow: auto; }
-.dialog-content textarea { width: 100%; }
+dialog.dialog .dialog-content { align-self: stretch; align-content: start; min-height: 0; overflow: auto; }
+/* A text box grows with its text instead of scrolling inside the dialog
+   (app.js okcaFitText for browsers without field-sizing). */
+.dialog-content textarea { width: 100%; min-height: 9rem; field-sizing: content; resize: none; }
 .dialog-content .stack { max-width: none; }
 .dialog-content .keycheck p { margin: 0; }
 .dialog-body { min-width: 0; padding-top: .1rem; }
@@ -786,7 +828,8 @@ details.settings[open] > summary.icon-only { border-color: var(--accent); color:
 .colmenu { width: max-content; min-width: 12rem; max-width: calc(100vw - 2rem); }
 .colmenu label.menu-item { gap: .55rem; cursor: pointer; }
 table { border-collapse: collapse; width: 100%; }
-.tablewrap { overflow-x: auto; background: var(--card); border: 1px solid var(--line); border-radius: 8px; }
+/* Positioned, so that hidden labels in it do not widen the page. */
+.tablewrap { position: relative; overflow-x: auto; background: var(--card); border: 1px solid var(--line); border-radius: 8px; }
 /* Separate borders: collapsed ones would not move with the fixed column. */
 table.list { background: var(--card); border-collapse: separate; border-spacing: 0; }
 table.list tbody tr:last-child td { border-bottom: none; }
@@ -940,7 +983,6 @@ label.format input { margin-top: 4px; }
 .showas svg.icon { width: 16px; height: 16px; }
 .showas:disabled { cursor: not-allowed; }
 .showas-panel { position: fixed; inset: auto; margin: 0; width: max-content; min-width: 11rem; }
-.showas-panel:not(:popover-open) { display: none; }
 .files { margin: 0 0 12px; padding-left: 20px; }
 /* Row menus: the last column stays in place while the table scrolls
    sideways, with an edge while columns lie below it. The panel is a popover
@@ -957,8 +999,7 @@ table.list .col-actions::before {
   position: fixed; inset: auto; margin: 0; width: max-content; min-width: 12rem; max-width: calc(100vw - 1rem);
   max-height: calc(100vh - 1rem); overflow-y: auto; overscroll-behavior: contain; text-align: left;
 }
-.rowmenu:not(:popover-open) { display: none; }
-.rowmenu > * { flex: none; }
+.rowmenu :is(.menu-body, .menu-body > *) { flex: none; }
 .rowmenu[aria-busy] { min-height: 3rem; }
 .menu-panel .menu-item:disabled { opacity: .5; cursor: not-allowed; }
 table.list td.col-sel, table.list th.col-sel { width: 1%; padding-right: 0; }
@@ -1059,8 +1100,8 @@ fieldset.keytabs > legend { color: var(--fg); font-weight: 600; padding: 0; marg
 .actions.spread .actions { margin: 0; }
 
 /* confirmation of a new certificate */
-dialog.confirm { width: min(720px, calc(100vw - 2rem)); overflow: hidden; }
-.confirm-box { display: grid; max-height: calc(100vh - 3rem); grid-template-rows: auto minmax(0, 1fr) auto; }
+dialog.confirm { width: min(720px, calc(100vw - 2rem)); }
+.confirm-box { display: grid; flex: 0 1 auto; min-height: 0; grid-template-rows: auto minmax(0, 1fr) auto; }
 .confirm-head {
   display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 1rem; align-items: center;
   padding: 1.4rem 1.5rem 1.2rem; border-bottom: 1px solid var(--border);
@@ -1695,3 +1736,24 @@ table.audit .nowrap { white-space: nowrap; }
 .auditdata dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 2px 10px; margin: 4px 0; }
 .auditdata dt { color: var(--muted); }
 .auditdata dd { margin: 0; overflow-wrap: anywhere; }
+
+/* Dialogs on small screens use nearly all of it, and on low ones a head and
+   foot that leave room for the content. */
+@media (max-width: 900px), (max-height: 540px) {
+  dialog.dialog { max-height: calc(100vh - 1rem); max-height: calc(100dvh - 1rem); max-width: calc(100vw - 1rem); }
+  dialog.dialog:is(.dialog-wide, .confirm, .inspect-dlg) { width: min(680px, calc(100vw - 1rem)); }
+  .dialog-box { padding: 1.1rem 1.1rem 1rem; }
+  dialog.dialog .dialog-close .icon-button { width: 44px; height: 44px; }
+  .asn1-tree { min-height: max-content; } /* scrolls with the overlay, not in it */
+}
+@media (max-height: 540px) {
+  .dialog-icon { display: none; }
+  .dialog-box:not(:has(> .dialog-back)) { grid-template-columns: minmax(0, 1fr) auto; }
+  .dialog-content { margin-top: .4rem; }
+  .confirm-head { padding: .6rem 1rem; }
+  .confirm-icon, .confirm-kicker { display: none; }
+  .confirm-head { grid-template-columns: minmax(0, 1fr) auto; }
+  .confirm-title h2 { font-size: 1.1rem; }
+  .confirm-actions { padding: .5rem 1rem; }
+  .confirm-dn, .dialog-body h2, .dialog-body p { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+}

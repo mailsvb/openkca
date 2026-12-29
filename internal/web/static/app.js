@@ -1059,8 +1059,13 @@
   document.addEventListener("DOMContentLoaded", sync);
 })();
 
-// Sidebar: the collapse button narrows it to icons (remembered); below
-// 900px the menu button slides it in over the page.
+// Small screens: narrow ones, and low ones such as a phone held sideways.
+// style.css lays the page out by the same condition: keep them in step.
+window.okcaSmall = window.matchMedia("(max-width: 900px), (max-height: 540px)");
+
+// Sidebar: the collapse button narrows it to icons (remembered); on small
+// screens the menu button slides it in over the page, which is then locked:
+// it does not scroll (html.sidebar-open) and takes no input (inert).
 (function () {
   "use strict";
   var root = document.documentElement;
@@ -1074,11 +1079,18 @@
     });
   }
   function setOpen(open) {
+    if (open === root.classList.contains("sidebar-open")) { return; }
+    var bar = document.getElementById("sidebar"), had = bar.contains(document.activeElement);
     root.classList.toggle("sidebar-open", open);
+    document.querySelectorAll(".main-col, .skip-link").forEach(function (el) { el.inert = open; });
     document.querySelectorAll("[data-sidebar-open]").forEach(function (b) {
       b.setAttribute("aria-expanded", open ? "true" : "false");
+      if (!open && had) { b.focus({ preventScroll: true }); }
     });
+    if (open) { bar.querySelector(".sidebar-close").focus({ preventScroll: true }); }
   }
+  window.okcaCloseSidebar = function () { setOpen(false); };
+  window.okcaSmall.addEventListener("change", function () { setOpen(false); });
   document.addEventListener("click", function (ev) {
     var t = ev.target.closest ? ev.target : null;
     if (!t) { return; }
@@ -1093,34 +1105,91 @@
     }
   });
   document.addEventListener("keydown", function (ev) {
-    if (ev.key === "Escape" && root.classList.contains("sidebar-open")) { setOpen(false); }
+    // A menu or dialog above the sidebar takes the key first.
+    if (ev.key === "Escape" && !document.querySelector("dialog:modal")) { setOpen(false); }
   });
   document.addEventListener("DOMContentLoaded", syncCollapse);
 })();
 
-// Menus (details.menu): a click outside or Escape closes an open one.
+// Menus: their panel is a dialog.menu-panel, in a details.menu or the target
+// of a popover button. On larger screens it drops down at the button, and a
+// click outside or Escape closes it. On small screens it opens as a modal
+// overlay with a title and a close button: it lies above everything, the page
+// behind it neither scrolls nor takes input, and only its entries scroll. A
+// popover's panel gets the event okca:menuopen then, as it fires no toggle.
 (function () {
   "use strict";
+  var OVERLAY = "dialog.menu-panel:modal";
+  function overlay(panel) {
+    if (panel.open) { return; }
+    panel.style.left = panel.style.top = ""; // where it dropped down before
+    panel.showModal();
+    var body = panel.querySelector(".menu-body");
+    if (body) { body.scrollTop = 0; }
+  }
+  function close(menu, focus) {
+    var panel = menu.querySelector("dialog.menu-panel");
+    if (panel && panel.open) { panel.close(); }
+    menu.open = false;
+    var s = focus && menu.querySelector("summary");
+    if (s) { s.focus(); }
+  }
+  function closeOverlays() {
+    document.querySelectorAll(OVERLAY).forEach(function (p) { p.close(); });
+  }
+  window.okcaCloseMenus = function () {
+    closeOverlays();
+    document.querySelectorAll("details.menu[open]").forEach(function (d) { close(d, false); });
+    document.querySelectorAll("dialog.menu-panel:popover-open").forEach(function (p) { p.hidePopover(); });
+  };
   document.addEventListener("click", function (ev) {
+    var t = ev.target;
+    if (!t.closest) { return; }
     document.querySelectorAll("details.menu[open]").forEach(function (d) {
-      if (!d.contains(ev.target)) { d.open = false; }
+      if (!d.contains(t)) { close(d, false); }
     });
-    // A close button inside a menu's panel ([data-menu-close]) closes it.
-    var c = ev.target.closest ? ev.target.closest("details.menu [data-menu-close]") : null;
-    if (c) {
-      var m = c.closest("details.menu");
-      m.open = false;
-      var s = m.querySelector("summary");
-      if (s) { s.focus(); }
-    }
+    // The close button, or the backdrop (outside the panel's content).
+    if (t.closest("[data-menu-close]") || t.matches(OVERLAY)) { t.closest("dialog").close(); return; }
+    // An entry that acts closes its overlay, a switch does not. Later: the
+    // entry's own action comes first.
+    var item = t.closest("a.menu-item, button.menu-item"), from = item && item.closest(OVERLAY);
+    if (from) { setTimeout(function () { if (from.open) { from.close(); } }, 0); return; }
+    if (!window.okcaSmall.matches || ev.defaultPrevented) { return; }
+    var sum = t.closest("details.menu > summary"), btn = t.closest("[popovertarget]");
+    var panel = sum ? sum.parentNode.querySelector("dialog.menu-panel") :
+      btn && !btn.disabled ? document.getElementById(btn.getAttribute("popovertarget")) : null;
+    if (!panel || !panel.matches("dialog.menu-panel")) { return; }
+    ev.preventDefault();
+    if (sum) { sum.parentNode.open = true; }
+    overlay(panel);
+    if (btn) { panel.dispatchEvent(new CustomEvent("okca:menuopen", { bubbles: true })); }
   });
+  // Closed in any way (the button, Escape, a phone's back gesture).
+  document.addEventListener("close", function (ev) {
+    var menu = ev.target.matches && ev.target.matches("dialog.menu-panel") ? ev.target.closest("details.menu") : null;
+    if (menu) { menu.open = false; }
+  }, true);
   document.addEventListener("keydown", function (ev) {
-    if (ev.key !== "Escape") { return; }
-    document.querySelectorAll("details.menu[open]").forEach(function (d) {
-      d.open = false;
-      var s = d.querySelector("summary");
-      if (s) { s.focus(); }
-    });
+    if (ev.key !== "Escape" || document.querySelector("dialog:modal")) { return; }
+    document.querySelectorAll("details.menu[open]").forEach(function (d) { close(d, true); });
+  });
+  window.okcaSmall.addEventListener("change", window.okcaCloseMenus);
+  // Back to a page the browser kept: without the menu that led away.
+  window.addEventListener("pageshow", function (ev) { if (ev.persisted) { closeOverlays(); } });
+})();
+
+// Text boxes in dialogs grow with their text, so that the dialog has one
+// scroll area: by CSS (field-sizing) or, where that is missing, here.
+(function () {
+  "use strict";
+  var css = window.CSS && CSS.supports && CSS.supports("field-sizing", "content");
+  window.okcaFitText = function (el) {
+    if (css) { return; }
+    el.style.height = "auto";
+    if (el.scrollHeight) { el.style.height = el.scrollHeight + 2 + "px"; }
+  };
+  document.addEventListener("input", function (ev) {
+    if (ev.target.matches && ev.target.matches("dialog textarea")) { window.okcaFitText(ev.target); }
   });
 })();
 
@@ -1151,12 +1220,14 @@
     if (a.classList.contains("nav-disabled")) { ev.preventDefault(); return; }
     // A submit button with data-confirm-dialog asks in that dialog first;
     // without JavaScript the server shows the same dialog.
-    if (show(document.getElementById(a.getAttribute("data-open-dialog") || a.getAttribute("data-confirm-dialog")))) {
+    var dlg = document.getElementById(a.getAttribute("data-open-dialog") || a.getAttribute("data-confirm-dialog"));
+    if (!dlg) { return; }
+    // The menu and the sidebar it was opened from go first, so that the
+    // focus they give back does not leave the dialog.
+    window.okcaCloseMenus();
+    window.okcaCloseSidebar();
+    if (show(dlg)) {
       ev.preventDefault();
-      var menu = a.closest("details.menu");
-      if (menu) { menu.removeAttribute("open"); }
-      var row = a.closest("[data-rowmenu]");
-      if (row && row.matches(":popover-open")) { row.hidePopover(); }
       // A folded part of the dialog to open with it, such as a password change.
       var part = document.getElementById(a.getAttribute("data-open-section"));
       if (part) {
@@ -1164,7 +1235,6 @@
         var field = part.querySelector("input:not([type=hidden])");
         if (field) { field.focus(); }
       }
-      document.documentElement.classList.remove("sidebar-open");
     }
   });
   // A clickable table row opens its dialog with Enter or Space too.
@@ -1266,7 +1336,7 @@
     panel.style.top = y + "px";
   }
   document.addEventListener("toggle", function (ev) {
-    if (ev.newState === "open" && ev.target.matches && ev.target.matches("[data-showas-panel]")) { place(ev.target); }
+    if (ev.newState === "open" && ev.target.matches && ev.target.matches("[data-showas-panel]:popover-open")) { place(ev.target); }
   }, true);
   function hideMenus() {
     document.querySelectorAll("[data-showas-panel]").forEach(function (p) {
@@ -1283,7 +1353,7 @@
     var dlg = document.getElementById("export-show");
     if (!btn || btn.value.indexOf("show-") !== 0 || !dlg || !window.fetch) { return; }
     ev.preventDefault();
-    hideMenus();
+    window.okcaCloseMenus();
     var data = new URLSearchParams(new FormData(form));
     data.set("action", btn.value);
     var open = form.querySelector("[data-export-showas]");
@@ -1302,7 +1372,8 @@
         var text = dlg.querySelector("textarea");
         text.value = out.text;
         window.okcaShowDialog(dlg);
-        text.scrollTop = 0;
+        window.okcaFitText(text);
+        text.scrollTop = dlg.querySelector(".dialog-content").scrollTop = 0;
       })
       .catch(function () { sync(form); });
   });
@@ -1844,7 +1915,7 @@
   }, true);
 })();
 
-// The database menu in the sidebar: its panel is fixed, placed under the
+// The database menu in the sidebar on larger screens: its panel is fixed, placed under the
 // three dots (or beside them while the sidebar is collapsed), as the
 // sidebar clips what overflows it.
 (function () {
@@ -1853,7 +1924,7 @@
     var panel = menu.querySelector(".menu-panel");
     var r = menu.querySelector("summary").getBoundingClientRect();
     var w = panel.offsetWidth, h = panel.offsetHeight;
-    var collapsed = document.documentElement.classList.contains("sidebar-collapsed") && window.innerWidth > 900;
+    var collapsed = document.documentElement.classList.contains("sidebar-collapsed");
     var x = collapsed ? r.right + 8 : Math.max(8, r.right - w);
     var y = collapsed ? r.top : r.bottom + 6;
     y = Math.max(8, Math.min(y, window.innerHeight - h - 8));
@@ -1862,15 +1933,18 @@
   }
   document.addEventListener("toggle", function (ev) {
     var menu = ev.target;
-    if (menu.matches && menu.matches("details.dbmenu") && menu.open) { place(menu); }
+    if (menu.matches && menu.matches("details.dbmenu") && menu.open && !menu.querySelector("dialog:modal")) { place(menu); }
   }, true);
   window.addEventListener("resize", function () {
-    document.querySelectorAll("details.dbmenu[open]").forEach(function (m) { m.open = false; });
+    document.querySelectorAll("details.dbmenu[open]").forEach(function (m) {
+      if (!m.querySelector("dialog:modal")) { m.open = false; }
+    });
   });
 })();
 
 // Row menus ([data-rowmenu], rowmenu.html): the panel goes below its three
-// dots or, when there is no room, above them. With data-src its entries
+// dots or, when there is no room, above them; on small screens it is an
+// overlay. With data-src its entries
 // and their dialogs are loaded when it opens; the address of this page goes
 // along as back, where the actions return to. The dialogs lie outside the
 // table, in #rowdialogs. After a failed action the address names its row
@@ -1927,20 +2001,28 @@
   document.addEventListener("toggle", function (ev) {
     var panel = ev.target;
     if (!panel.matches || !panel.matches("[data-rowmenu]")) { return; }
-    var btn = button(panel), open = ev.newState === "open";
+    var btn = button(panel), open = panel.matches(":popover-open");
     if (btn) { btn.classList.toggle("active", open); }
     if (!open) { return; }
     place(panel);
+    load(panel);
+  }, true);
+  document.addEventListener("okca:menuopen", function (ev) {
+    if (ev.target.matches("[data-rowmenu]")) { load(ev.target); }
+  });
+  function load(panel) {
     if (!panel.hasAttribute("data-src")) { return; }
     panel.setAttribute("aria-busy", "true");
     fetchMenu(panel).then(function (menu) {
       panel.removeAttribute("aria-busy");
-      if (!panel.isConnected || !panel.matches(":popover-open")) { return; }
-      panel.replaceChildren.apply(panel, Array.from(menu.items.childNodes));
+      var drop = panel.matches(":popover-open");
+      if (!panel.isConnected || (!drop && !panel.open)) { return; }
+      var body = panel.querySelector(".menu-body");
+      body.replaceChildren.apply(body, Array.from(menu.items.childNodes));
       setDialogs(menu.dialogs);
-      place(panel);
+      if (drop) { place(panel); }
     }).catch(function () { window.location.reload(); });
-  }, true);
+  }
   function hide(ev) {
     document.querySelectorAll("[data-rowmenu]:popover-open").forEach(function (p) {
       if (!ev || !ev.target.closest || !p.contains(ev.target)) { p.hidePopover(); }

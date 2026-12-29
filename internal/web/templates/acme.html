@@ -151,7 +151,7 @@
   <h1 title="{{$a.Name}}">{{$a.Name}} {{template "acmeaccountstatus" $a.Status}}</h1>
   <details class="menu keymenu">
     <summary class="button secondary" title="{{T "actions.options"}}" aria-label="{{T "actions.options"}}">{{template "icon" "options"}}<span class="btn-label">{{T "actions.options"}}</span></summary>
-    <div class="menu-panel">{{template "acmeaccountactions" .}}</div>
+    <dialog class="menu-panel" aria-label="{{T "actions.options"}}">{{template "menuhead" (T "actions.options")}}{{template "acmeaccountactions" .}}{{template "menufoot"}}
   </details>
 </div>
 <section class="card">
@@ -313,7 +313,7 @@
   <h1 title="{{$o.Name}}">{{$o.Name}} {{template "acmestatus" $o.Status}}</h1>
   <details class="menu keymenu">
     <summary class="button secondary" title="{{T "actions.options"}}" aria-label="{{T "actions.options"}}">{{template "icon" "options"}}<span class="btn-label">{{T "actions.options"}}</span></summary>
-    <div class="menu-panel">{{template "acmeorderactions" .}}</div>
+    <dialog class="menu-panel" aria-label="{{T "actions.options"}}">{{template "menuhead" (T "actions.options")}}{{template "acmeorderactions" .}}{{template "menufoot"}}
   </details>
 </div>
 <section class="card">

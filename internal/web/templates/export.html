@@ -44,10 +44,10 @@
     <div class="actionbar">
       <button type="submit" name="action" value="download">{{T "export.download"}}</button>
       <button type="button" class="secondary showas" popovertarget="{{$.P}}ex-showas" data-export-showas>{{T "export.show"}}{{template "icon" "chevron"}}</button>
-      <div class="menu-panel showas-panel" id="{{$.P}}ex-showas" popover data-showas-panel>
+      <dialog class="menu-panel showas-panel" id="{{$.P}}ex-showas" popover data-showas-panel aria-label="{{T "export.show"}}">{{template "menuhead" (T "export.show")}}
         <button type="submit" name="action" value="show-text" class="menu-item">{{T "export.show.text"}}</button>
         <button type="submit" name="action" value="show-base64" class="menu-item">{{T "export.show.base64"}}</button>
-      </div>
+      {{template "menufoot"}}
     </div>
   </form>
 {{end}}

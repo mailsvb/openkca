@@ -14,19 +14,19 @@
   </div>
   <details class="menu createmenu">
     <summary class="button" aria-label="{{T "connector.new"}}" title="{{T "connector.new"}}">{{template "icon" "plus"}}<span class="btn-label">{{T "list.create"}}</span></summary>
-    <div class="menu-panel">
+    <dialog class="menu-panel" aria-label="{{T "connector.new"}}">{{template "menuhead" (T "connector.new")}}
       {{range .Data.Types}}<a class="menu-item" href="/db/{{$db}}/connectors/new/{{.Key}}">{{T (print "connector.new." .Key)}}</a>{{end}}
-    </div>
+    {{template "menufoot"}}
   </details>
   <details class="menu settings">
     <summary class="button secondary icon-only{{if .Data.Filtered}} active{{end}}" title="{{T "list.settings"}}" aria-label="{{T "list.settings"}}">{{template "icon" "options"}}</summary>
-    <div class="menu-panel colmenu" data-table="tbl-connectors">
+    <dialog class="menu-panel colmenu" data-table="tbl-connectors" aria-label="{{T "list.settings"}}">{{template "menuhead" (T "list.settings")}}
       <div class="menu-label">{{T "connector.col.type"}}</div>
       {{range .Data.Types}}<label class="menu-item listopts"><input type="checkbox" form="connfilters" name="type" value="{{.Key}}"{{if .On}} checked{{end}}> {{T (print "connector.type." .Key)}}</label>{{end}}
       <hr class="menu-sep">
       <div class="menu-label">{{T "list.columns"}}</div>
       {{range .Data.Columns}}<label class="menu-item"><input type="checkbox" data-col="{{.Key}}" checked> {{T .Label}}</label>{{end}}
-    </div>
+    {{template "menufoot"}}
   </details>
 </div>
 <div class="tablewrap">

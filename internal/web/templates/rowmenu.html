@@ -1,7 +1,7 @@
 {{/* Row menus: the last column of a table whose rows have actions, with
      three dots that open them. The panel is a popover, so that neither the
      table's scroll box nor the cells around it cover it; app.js places it
-     at its button.
+     at its button, or opens it as an overlay on small screens (menuhead).
      rowmenuth is the column's heading. rowmenuhead and rowmenufoot wrap a
      cell with its entries in place, rowmenu is a cell whose entries app.js
      loads when the menu opens: ID (unique on the page), Name (the row's),
@@ -11,9 +11,9 @@
 
 {{define "rowmenuhead"}}
 <td class="col-actions"><button type="button" class="icon-button rowmenu-button" popovertarget="rm-{{.ID}}" aria-label="{{T "rowmenu.label" .Name}}" title="{{T "rowmenu.label" .Name}}">{{template "icon" "more"}}</button>
-<div class="menu-panel rowmenu" id="rm-{{.ID}}" popover data-rowmenu{{with .Src}} data-src="{{.}}"{{end}}>{{end}}
+<dialog class="menu-panel rowmenu" id="rm-{{.ID}}" aria-label="{{T "rowmenu.label" .Name}}" popover data-rowmenu{{with .Src}} data-src="{{.}}"{{end}}>{{template "menuhead" (T "rowmenu.label" .Name)}}{{end}}
 
-{{define "rowmenufoot"}}</div></td>{{end}}
+{{define "rowmenufoot"}}{{template "menufoot"}}</td>{{end}}
 
 {{define "rowmenu"}}{{template "rowmenuhead" .}}{{with .Href}}<a class="menu-item" href="{{.}}">{{T "rowmenu.details"}}</a>{{end}}{{template "rowmenufoot"}}{{end}}
 

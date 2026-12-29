@@ -19,7 +19,7 @@
   </div>
   <details class="menu settings">
     <summary class="button secondary icon-only{{if and (eq .Tab "certs") (or .Data.Plain .Data.HideUnusable)}} active{{end}}" title="{{T "list.settings"}}" aria-label="{{T "list.settings"}}">{{template "icon" "options"}}</summary>
-    <div class="menu-panel colmenu" data-table="tbl-{{.Tab}}">
+    <dialog class="menu-panel colmenu" data-table="tbl-{{.Tab}}" aria-label="{{T "list.settings"}}">{{template "menuhead" (T "list.settings")}}
       {{if eq .Tab "certs"}}
       <div class="menu-label">{{T "list.options"}}</div>
       <label class="menu-item listopts"><input type="checkbox" form="listfilters" name="view" value="plain"{{if .Data.Plain}} checked{{end}}> {{T "list.plain"}}</label>
@@ -28,7 +28,7 @@
       {{end}}
       <div class="menu-label">{{T "list.columns"}}</div>
       {{range .Data.Columns}}{{if ne .Key "name"}}<label class="menu-item"><input type="checkbox" data-col="{{.Key}}" checked> {{T .Label}}</label>{{end}}{{end}}
-    </div>
+    {{template "menufoot"}}
   </details>
 </div>
 {{if .Data.Start}}<p class="muted small">{{with .Data.PartOf}}{{T "list.part.issued" .}} · {{end}}<a href="{{.Data.Start}}">{{T "list.part.start"}}</a></p>{{end}}
