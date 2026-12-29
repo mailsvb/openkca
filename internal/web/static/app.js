@@ -1,3 +1,313 @@
+// The session (dialog#session). The page knows how long it lasts and warns
+// before it ends; a user who is typing keeps it going. Once it ended, or was
+// locked, the page is covered and the user signs in again over it: a form
+// waits for that and is then sent. Forms ask first whether the session is
+// still there. The tabs of a browser tell each other what happened. This
+// comes first in this file, so that it sees a submit before the others do.
+(function () {
+  "use strict";
+  var channel = typeof BroadcastChannel === "function" ? new BroadcastChannel("okca-session") : null;
+  function tell(what) { if (channel) { channel.postMessage(what); } }
+  var dlg = document.getElementById("session");
+  if (!dlg || typeof dlg.showModal !== "function" || !window.fetch) {
+    // The sign-in page: other tabs find out that they are signed out.
+    if (document.querySelector("section.login")) { tell("changed"); }
+    return;
+  }
+  var db = dlg.getAttribute("data-db") || "", query = db ? "?db=" + encodeURIComponent(db) : "";
+  var csrf = dlg.getAttribute("data-csrf");
+  var warn = Number(dlg.getAttribute("data-warn")) * 1000;
+  var end = 0, limit = "", timer = 0, tick = 0;
+  var contact = 0;     // when the server last said that the session is there
+  var typed = 0;       // when the user last did something on this page
+  var state = "live";  // live, warned, ended
+  var dismissed = false; // the warning before the maximum duration was closed
+  var pending = null;  // the form to send after signing in again
+  var asking = null;
+
+  function part(name) { return dlg.querySelector("[data-session-step=" + name + "]"); }
+  function text(name) { return dlg.getAttribute("data-" + name) || ""; }
+  function error(msg) {
+    var box = dlg.querySelector("[data-session-error]");
+    box.textContent = msg || "";
+    box.hidden = !msg;
+  }
+  function show(step, title, words) {
+    ["warn", "login", "db"].forEach(function (s) { if (part(s)) { part(s).hidden = s !== step; } });
+    dlg.querySelector("[data-session-leave]").hidden = step === "warn";
+    document.getElementById("session-h").textContent = title;
+    document.getElementById("session-text").textContent = words;
+    dlg.classList.toggle("ended", step !== "warn");
+    if (!dlg.open) { dlg.showModal(); }
+  }
+  function hide() {
+    error("");
+    if (dlg.open) { dlg.close(); }
+    dlg.classList.remove("ended");
+  }
+
+  // A new login has a new token: every form and script of this page gets it.
+  function setCSRF(token) {
+    if (!token || token === csrf) { return; }
+    csrf = token;
+    document.querySelectorAll("input[name=csrf]").forEach(function (i) { i.value = token; });
+    document.querySelectorAll("[data-csrf]").forEach(function (e) { e.setAttribute("data-csrf", token); });
+    document.body.setAttribute("hx-headers", JSON.stringify({ "X-CSRF-Token": token }));
+  }
+
+  function plan(left) {
+    end = Date.now() + left * 1000;
+    clearTimeout(timer);
+    timer = setTimeout(due, Math.min(Math.max(end - warn - Date.now(), 0), 0x7fffffff));
+  }
+
+  // apply takes the server's answer; it returns whether the session is there.
+  function apply(st, why) {
+    if (!st.signed_in) { ended("login", why); return false; }
+    setCSRF(st.csrf);
+    if (db && !st.db_open) { ended("db"); return false; }
+    contact = Date.now();
+    limit = st.limit;
+    warn = st.warn * 1000;
+    if (st.left * 1000 > warn + 1000) { dismissed = false; }
+    if (state === "ended") { resume(st); return true; }
+    if (state === "warned" && st.left * 1000 > warn + 1000) { stopWarning(); }
+    if (state === "live") { plan(st.left); } else { end = Date.now() + st.left * 1000; }
+    return true;
+  }
+  function call(url, options) {
+    options = options || {};
+    options.credentials = "same-origin";
+    options.cache = "no-store";
+    options.headers = Object.assign({ "Accept": "application/json" }, options.headers);
+    return fetch(url, options).then(function (res) {
+      return res.json().catch(function () { return {}; }).then(function (data) {
+        if (res.ok) { return data; }
+        var err = new Error(data.error || "");
+        err.status = res.status;
+        throw err;
+      });
+    });
+  }
+  // ask learns how the session is doing, without making it last longer.
+  function ask(why) {
+    if (!asking) {
+      asking = call("/session" + query).then(function (st) { asking = null; return apply(st, why); },
+        function (err) { asking = null; throw err; });
+    }
+    return asking;
+  }
+  function extend() {
+    return call("/session/extend" + query, { method: "POST", headers: { "X-CSRF-Token": csrf } })
+      .then(function (st) {
+        tell("extended");
+        apply(st);
+        if (state === "warned") { startWarning(); } // the maximum duration is near
+      });
+  }
+
+  // due: the time to warn has come, unless another tab used the session.
+  function due() {
+    ask().then(function (there) {
+      if (!there || state !== "live" || end - Date.now() > warn + 1000) { return; }
+      clearTimeout(timer);
+      if (limit !== "max" && Date.now() - typed < Math.min(5 * 60000, warn * 2)) {
+        extend().catch(startWarning);
+        return;
+      }
+      if (!(limit === "max" && dismissed)) { startWarning(); return; }
+      timer = setTimeout(finished, Math.max(end - Date.now(), 0) + 1000);
+    }, function () { timer = setTimeout(due, 15000); }); // no connection
+  }
+  function startWarning() {
+    state = "warned";
+    var stay = dlg.querySelector("[data-session-stay]"), close = dlg.querySelector("[data-session-dismiss]");
+    stay.hidden = limit === "max";
+    close.hidden = limit !== "max";
+    function count() {
+      var s = Math.max(Math.round((end - Date.now()) / 1000), 0);
+      document.getElementById("session-text").textContent =
+        text("t-" + limit).replace("{time}", Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0"));
+      if (s === 0) { clearInterval(tick); finished(); }
+    }
+    show("warn", text("h-warn"), "");
+    (stay.hidden ? close : stay).focus();
+    clearInterval(tick);
+    tick = setInterval(count, 1000);
+    count();
+  }
+  function stopWarning() {
+    clearInterval(tick);
+    state = "live";
+    hide();
+  }
+  function finished() {
+    // A second later than the server, whose clock decides.
+    setTimeout(function () {
+      ask().then(function (there) { if (there && state === "live") { plan((end - Date.now()) / 1000); } },
+        function () { ended("login"); });
+    }, 1000);
+  }
+
+  // ended covers the page and asks for what is missing: the login, then the
+  // page's database.
+  function ended(step, why) {
+    clearTimeout(timer);
+    clearInterval(tick);
+    if (state === "ended" && part(step) && !part(step).hidden) { return; }
+    state = "ended";
+    error("");
+    if (step === "db") {
+      show("db", text("h-open"), text("t-open"));
+    } else if (why === "locked") {
+      show("login", text("h-locked"), text("t-locked"));
+    } else {
+      show("login", text("h-login"), text("t-login"));
+    }
+    var field = part(step).querySelector("input");
+    field.value = "";
+    field.focus();
+  }
+  function resume(st) {
+    state = "live";
+    dismissed = false;
+    hide();
+    plan(st.left);
+    tell("changed");
+    var p = pending;
+    pending = null;
+    if (p && p.form.isConnected) { send(p); }
+  }
+
+  function busy(step, on) { part(step).querySelectorAll("button").forEach(function (b) { b.disabled = on; }); }
+  // attempt runs a sign-in or an unlocking and then looks what is still
+  // missing.
+  function attempt(step, run) {
+    error("");
+    busy(step, true);
+    run().then(function () { return ask(); }).then(function () { busy(step, false); }, function (err) {
+      busy(step, false);
+      if (step === "db" && err && err.status === 401) { ask().catch(function () {}); return; }
+      if (err && (err.name === "NotAllowedError" || err.name === "AbortError")) { error(text("t-cancelled")); return; }
+      error(err && err.name === "Error" && err.message ? err.message : text("t-failed"));
+      var field = part(step).querySelector("input");
+      field.select();
+    });
+  }
+  function form(step, url) {
+    var f = part(step);
+    if (!f) { return; }
+    f.addEventListener("submit", function (ev) {
+      ev.preventDefault();
+      var body = new URLSearchParams({ password: f.elements.password.value });
+      attempt(step, function () { return call(url, { method: "POST", headers: { "X-CSRF-Token": csrf }, body: body }); });
+    });
+  }
+  form("login", "/login");
+  form("db", "/db/" + encodeURIComponent(db) + "/login");
+  document.addEventListener("DOMContentLoaded", function () {
+    if (!window.okcaWebAuthn) { return; }
+    var key = dlg.querySelector("[data-session-passkey]"), dbkey = dlg.querySelector("[data-session-dbkey]");
+    if (key) {
+      key.hidden = false;
+      key.addEventListener("click", function () { attempt("login", window.okcaWebAuthn.signIn); });
+    }
+    if (dbkey) {
+      dbkey.hidden = false;
+      dbkey.addEventListener("click", function () { attempt("db", function () { return window.okcaWebAuthn.openDB(db, csrf); }); });
+    }
+  });
+  dlg.querySelector("[data-session-stay]").addEventListener("click", function () {
+    extend().catch(function () { error(text("t-failed")); });
+  });
+  dlg.querySelector("[data-session-dismiss]").addEventListener("click", function () { dlg.close(); });
+  // Escape closes the warning (and counts as staying), never the sign-in.
+  dlg.addEventListener("cancel", function (ev) {
+    ev.preventDefault();
+    if (state === "warned") { if (limit === "max") { dlg.close(); } else { extend().catch(function () {}); } }
+  });
+  dlg.addEventListener("close", function () {
+    if (state === "ended") { dlg.showModal(); return; }
+    if (state === "warned") { // the maximum duration: it was read
+      clearInterval(tick);
+      state = "live";
+      dismissed = true;
+      timer = setTimeout(finished, Math.max(end - Date.now(), 0));
+    }
+  });
+
+  // Lock now.
+  document.addEventListener("submit", function (ev) {
+    var f = ev.target;
+    if (!f.matches || !f.matches("form[data-session-lock]")) { return; }
+    ev.preventDefault();
+    ev.stopImmediatePropagation();
+    var menu = f.closest("details");
+    if (menu) { menu.removeAttribute("open"); }
+    call("/session/lock", { method: "POST", headers: { "X-CSRF-Token": csrf } })
+      .catch(function () {}) // ended already, or no connection: ask says
+      .then(function () { tell("locked"); return ask("locked"); })
+      .catch(function () { window.location.assign("/login"); });
+  }, true);
+
+  // A form that changes something: is the session still there? If not, it
+  // waits until the user signed in again.
+  function send(p) {
+    p.form.setAttribute("data-session-ok", "");
+    if (p.form.requestSubmit) {
+      p.form.requestSubmit(p.submitter && p.submitter.form === p.form ? p.submitter : undefined);
+    } else {
+      p.form.submit();
+    }
+    p.form.removeAttribute("data-session-ok"); // when the browser's checks stopped it
+  }
+  document.addEventListener("submit", function (ev) {
+    var f = ev.target, btn = ev.submitter;
+    if (!f.matches || dlg.contains(f)) { return; }
+    if (f.hasAttribute("data-session-ok")) { f.removeAttribute("data-session-ok"); return; }
+    var method = (btn && btn.getAttribute("formmethod")) || f.getAttribute("method") || "get";
+    var script = f.matches("[data-webauthn], [data-passkey-register]"); // sent by a script
+    if (method.toLowerCase() !== "post" && !script) { return; }
+    if (state !== "ended" && Date.now() - contact < 20000) { return; }
+    ev.preventDefault();
+    ev.stopImmediatePropagation();
+    var p = { form: f, submitter: btn };
+    pending = p;
+    ask().then(function (there) {
+      if (there && pending === p) { pending = null; send(p); }
+    }, function () { pending = null; send(p); }); // the browser shows what is wrong
+  }, true);
+  // The same for a part of the page that htmx loads: it says so with 401.
+  document.addEventListener("htmx:beforeOnLoad", function (ev) {
+    if (ev.detail.xhr && ev.detail.xhr.status === 401) {
+      ev.preventDefault();
+      ask().catch(function () {});
+    }
+  });
+
+  ["keydown", "pointerdown", "input"].forEach(function (type) {
+    document.addEventListener(type, function () { typed = Date.now(); }, { capture: true, passive: true });
+  });
+  // Timers stand still while a laptop sleeps, and a page may come back from
+  // the browser's memory.
+  function look() {
+    if (document.visibilityState === "visible" && state !== "ended" && Date.now() > end - warn) { due(); }
+  }
+  document.addEventListener("visibilitychange", look);
+  window.addEventListener("focus", look);
+  window.addEventListener("pageshow", function (ev) { if (ev.persisted) { ask().catch(function () {}); } });
+  if (channel) {
+    channel.addEventListener("message", function (ev) {
+      ask(ev.data === "locked" ? "locked" : "").catch(function () {});
+    });
+  }
+
+  contact = Date.now();
+  limit = dlg.getAttribute("data-limit");
+  plan(Number(dlg.getAttribute("data-left")));
+  tell("changed");
+})();
+
 // Column chooser: remembers hidden columns per list in this browser only.
 (function () {
   "use strict";
@@ -412,15 +722,22 @@
     if (st) { st.hidden = !on; }
   }
 
+  // The page to go on with after signing in or opening a database.
+  function nextQuery(btn) {
+    var next = btn.getAttribute("data-next");
+    return next ? "?next=" + encodeURIComponent(next) : "";
+  }
+
   // Login and re-confirmation: one assertion with the database's keys.
   function assert(btn, purpose) {
     var db = encodeURIComponent(btn.getAttribute("data-db")), csrf = btn.getAttribute("data-csrf");
     var base = "/db/" + db + "/webauthn/" + purpose + "/";
     clearError(btn);
     busy(btn, true);
+    var finish = "finish" + nextQuery(btn);
     post(base + "begin", csrf, null, false)
       .then(function (opts) { return navigator.credentials.get(requestOptions(opts)); })
-      .then(function (cred) { return post(base + "finish", csrf, JSON.stringify(assertionJSON(cred)), true); })
+      .then(function (cred) { return post(base + finish, csrf, JSON.stringify(assertionJSON(cred)), true); })
       .then(function (data) {
         // In the authentication dialog the pending change goes on instead.
         if (btn.hasAttribute("data-reauth-key")) {
@@ -502,7 +819,7 @@
         clearTimeout(autofill.timer);
         clearError(btn);
         busy(btn, true);
-        return post("/login/passkey/finish", "", JSON.stringify(assertionJSON(cred)), true);
+        return post("/login/passkey/finish" + nextQuery(btn), "", JSON.stringify(assertionJSON(cred)), true);
       })
       .then(loggedIn)
       .catch(function (err) {
@@ -537,7 +854,7 @@
     busy(btn, true);
     post("/login/passkey/begin", "", null, false)
       .then(function (opts) { return navigator.credentials.get(requestOptions(opts)); })
-      .then(function (cred) { return post("/login/passkey/finish", "", JSON.stringify(assertionJSON(cred)), true); })
+      .then(function (cred) { return post("/login/passkey/finish" + nextQuery(btn), "", JSON.stringify(assertionJSON(cred)), true); })
       .then(loggedIn)
       .catch(function (err) {
         reportBrowserFailure("/login/passkey/abort", "", err);
@@ -547,6 +864,28 @@
         startAutofill(btn);
       });
   }
+
+  // For the dialog over a page whose session ended (below): sign in, or
+  // open a database, and stay on the page.
+  window.okcaWebAuthn = {
+    signIn: function () {
+      return post("/login/passkey/begin", "", null, false)
+        .then(function (opts) { return navigator.credentials.get(requestOptions(opts)); })
+        .then(function (cred) { return post("/login/passkey/finish", "", JSON.stringify(assertionJSON(cred)), true); })
+        .then(function (data) { signal("signalAllAcceptedCredentials", data.signal); })
+        .catch(function (err) {
+          reportBrowserFailure("/login/passkey/abort", "", err);
+          refused(err);
+          throw err;
+        });
+    },
+    openDB: function (db, csrf) {
+      var base = "/db/" + encodeURIComponent(db) + "/webauthn/login/";
+      return post(base + "begin", csrf, null, false)
+        .then(function (opts) { return navigator.credentials.get(requestOptions(opts)); })
+        .then(function (cred) { return post(base + "finish", csrf, JSON.stringify(assertionJSON(cred)), true); });
+    }
+  };
 
   // Right after a login with the server password, the password manager
   // may add a passkey for the server login on its own (conditional
@@ -801,7 +1140,7 @@
     if (a && a.tagName === "TR" && ev.target.closest("a, button, input, select, label, summary, [popover]")) { return; }
     if (!a) {
       // A click on the backdrop (outside the box) closes the dialog.
-      if (ev.target.tagName === "DIALOG" && ev.target.classList.contains("dialog")) { ev.target.close(); }
+      if (ev.target.tagName === "DIALOG" && ev.target.classList.contains("dialog") && !ev.target.hasAttribute("data-keep")) { ev.target.close(); }
       return;
     }
     if (a.classList.contains("nav-disabled")) { ev.preventDefault(); return; }

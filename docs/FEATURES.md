@@ -38,6 +38,11 @@
   type, read without a password (certificates are not encrypted); XCA
   files and databases still to be upgraded are listed as not counted. The
   charts are computed at start, every 15 minutes and on request.
+- Sessions: a warning before the session ends (typing into a page keeps it
+  going), signing in again over the page so that a half-filled form is not
+  lost and is then sent, *Lock now*, a list of signed-in browsers to end,
+  and links that lead to their page after signing in. All tabs of a browser
+  follow along.
 - Unlock methods: a database opens with any of its passwords (up to 5, at
   least 8 characters each), security keys such as a YubiKey, passkeys and
   passkeys of the server login (up to 16 together, through WebAuthn with

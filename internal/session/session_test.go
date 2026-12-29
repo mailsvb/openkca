@@ -45,10 +45,10 @@ func TestKeyringWiped(t *testing.T) {
 		t.Fatal(err)
 	}
 	sess := m.Create("srv", "db", h, kr, nil)
-	if !sess.Ready() || m.Get(sess.ID, "srv", "db") != sess {
+	if !sess.Ready() || m.Get("srv", "db") != sess {
 		t.Fatal("session not ready")
 	}
-	if m.Get(sess.ID, "other", "db") != nil || m.Get(sess.ID, "srv", "other") != nil {
+	if m.Get("other", "db") != nil || m.Get("srv", "other") != nil {
 		t.Fatal("session reachable from another browser or database")
 	}
 	// A new keyring (password change) wipes the old one.
@@ -79,10 +79,10 @@ func TestIdle(t *testing.T) {
 	_, h := handle(t)
 	m := NewManager(time.Millisecond)
 	kr, _ := h.Unlock(context.Background(), []byte("password"))
-	sess := m.Create("srv", "db", h, kr, nil)
+	m.Create("srv", "db", h, kr, nil)
 	time.Sleep(5 * time.Millisecond)
 	m.Sweep()
-	if m.Get(sess.ID, "srv", "db") != nil || !locked(kr) {
+	if m.Get("srv", "db") != nil || !locked(kr) {
 		t.Fatal("idle session survived")
 	}
 }
@@ -108,12 +108,12 @@ func TestConfirm(t *testing.T) {
 // race detector).
 func TestGetParallel(t *testing.T) {
 	m := NewManager(time.Hour)
-	s := m.Create("srv", "db", nil, nil, nil)
+	m.Create("srv", "db", nil, nil, nil)
 	var wg sync.WaitGroup
 	for range 4 {
 		wg.Go(func() {
 			for range 200 {
-				if m.Get(s.ID, "srv", "db") == nil {
+				if m.Get("srv", "db") == nil {
 					t.Error("session gone")
 				}
 				m.Sweep()
@@ -136,7 +136,7 @@ func TestEndReasons(t *testing.T) {
 		}
 		got = append(got, actor+" "+client+" "+reason)
 	}
-	open := func(method, actor string) *Session {
+	open := func(browser, method, actor string) *Session {
 		kr, err := h.Unlock(context.Background(), []byte("password"))
 		if err != nil {
 			t.Fatal(err)
@@ -145,22 +145,44 @@ func TestEndReasons(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		s := m.Create("srv", "db", hd, kr, nil)
+		s := m.Create(browser, "db", hd, kr, nil)
 		s.SetMethod(method)
 		s.SetUser(actor, "192.0.2.1")
 		return s
 	}
-	a, b, c := open("m1", "a"), open("m1", "b"), open("m2", "c")
+	a, _, _ := open("A", "m1", "a"), open("B", "m1", "b"), open("C", "m2", "c")
 	m.EndMethod("db", "m1", a.ID, "method removed")
-	if m.Get(b.ID, "srv", "db") != nil || m.Get(a.ID, "srv", "db") == nil || m.Get(c.ID, "srv", "db") == nil {
+	if m.Get("B", "db") != nil || m.Get("A", "db") == nil || m.Get("C", "db") == nil {
 		t.Fatal("wrong sessions ended")
+	}
+	// Opened again in the same browser: the old session is over.
+	again := open("A", "m2", "a2")
+	if m.Get("A", "db") != again || a.Ready() {
+		t.Fatal("two sessions of one browser on a database")
 	}
 	m.Create("srv", "waiting.xdb", nil, nil, nil) // nothing open yet: not reported
 	m.CloseAll()
 	slices.Sort(got)
-	want := []string{"a 192.0.2.1 server stopped", "b 192.0.2.1 method removed", "c 192.0.2.1 server stopped"}
+	want := []string{"a 192.0.2.1 opened again", "a2 192.0.2.1 server stopped", "b 192.0.2.1 method removed", "c 192.0.2.1 server stopped"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("ended: %q", got)
 	}
 	h.Release()
+}
+
+// Looking at a session does not make it last longer, using it does.
+func TestLook(t *testing.T) {
+	m := NewManager(time.Hour)
+	s := m.Create("srv", "db", nil, nil, nil)
+	s.lastSeen = time.Now().Add(-50 * time.Minute)
+	if m.Look("srv", "db") != s || m.Left(s) > 11*time.Minute {
+		t.Fatalf("looked at: %v left", m.Left(s))
+	}
+	if m.Get("srv", "db") != s || m.Left(s) < 59*time.Minute {
+		t.Fatalf("used: %v left", m.Left(s))
+	}
+	s.lastSeen = time.Now().Add(-61 * time.Minute)
+	if m.Look("srv", "db") != nil || len(m.m) != 0 {
+		t.Fatal("an idle session is still there")
+	}
 }

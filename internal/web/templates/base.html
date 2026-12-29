@@ -55,10 +55,16 @@
           <span><strong>{{T "user.admin"}}</strong><span class="muted small">{{T "user.signedin"}}</span></span>
         </div>
         <a class="menu-item" href="/passkeys"{{if eq .Title "passkeys.title"}} aria-current="page"{{end}}>{{template "icon" "passkey"}}{{T "user.passkeys"}}</a>
+        <a class="menu-item" href="/sessions"{{if eq .Title "sessions.title"}} aria-current="page"{{end}}>{{template "icon" "monitor"}}{{T "user.sessions"}}</a>
         <a class="menu-item" href="/events"{{if eq .Title "audit.server.title"}} aria-current="page"{{end}}>{{template "icon" "audit"}}{{T "user.events"}}</a>
         <div class="menu-label">{{T "theme.label"}}</div>
         {{template "theme_switch" false}}
         <hr class="menu-sep">
+        <form method="post" action="/session/lock" data-session-lock>
+          <input type="hidden" name="csrf" value="{{.CSRF}}">
+          <input type="hidden" name="back" value="{{.Here}}">
+          <button class="menu-item" type="submit">{{template "icon" "lock"}}{{T "nav.lock"}}</button>
+        </form>
         <form method="post" action="/logout">
           <input type="hidden" name="csrf" value="{{.CSRF}}">
           <button class="menu-item" type="submit">{{template "icon" "logout"}}{{T "nav.logout"}}</button>
@@ -80,10 +86,57 @@
 {{if .DB}}{{template "dbdialogs" .}}{{end}}
 {{with .Side}}{{range .Databases}}{{if and .Status.Openable (not (index $.Side.Open .Name))}}{{template "dbopen" (dict "DB" . "Side" $.Side "CSRF" $.CSRF)}}{{end}}{{end}}{{end}}
 {{end}}
+{{if .CSRF}}{{template "sessiondialog" .}}{{end}}
 {{template "toasts" .}}
 {{template "whypop"}}
 </body>
 </html>
+{{end}}
+
+{{/* sessiondialog: what app.js shows before the session ends and once it
+     did: a warning, then the sign-in and, on a database's page, its
+     password, over the page as it is. Its data attributes say how long the
+     session lasts (sessionState). */}}
+{{define "sessiondialog"}}{{$s := .Session}}
+<dialog class="dialog session-dialog" id="session" data-keep aria-labelledby="session-h" aria-describedby="session-text"
+  data-left="{{$s.Left}}" data-warn="{{$s.Warn}}" data-limit="{{$s.Limit}}" data-csrf="{{.CSRF}}"{{if $s.DBOpen}} data-db="{{.DB.Name}}"{{end}}
+  data-t-idle="{{T "session.warn.idle"}}" data-t-max="{{T "session.warn.max"}}" data-t-db="{{T "session.warn.db"}}"
+  data-h-warn="{{T "session.warn.title"}}" data-h-login="{{T "session.login.title"}}" data-t-login="{{T "session.login.text"}}"
+  data-h-locked="{{T "session.locked.title"}}" data-t-locked="{{T "session.locked.text"}}"
+  data-h-open="{{T "session.db.title"}}" data-t-open="{{T "session.db.text"}}" data-t-failed="{{T "session.failed"}}" data-t-cancelled="{{T "passkeys.error.cancelled"}}">
+  <div class="dialog-box">
+    <span class="dialog-icon" aria-hidden="true">{{template "icon" "lock"}}</span>
+    <div class="dialog-body">
+      <h2 id="session-h">{{T "session.warn.title"}}</h2>
+      <p id="session-text"></p>
+    </div>
+    <div class="dialog-content">
+      <p role="alert" class="error" data-session-error hidden></p>
+      <div data-session-step="warn" hidden>
+        <div class="dialog-actions"><button type="button" class="secondary" data-session-dismiss>{{T "session.dismiss"}}</button><button type="button" data-session-stay>{{T "session.stay"}}</button></div>
+      </div>
+      <form data-session-step="login" hidden>
+        <label for="session-pw">{{T "login.password"}}</label>
+        <input type="password" id="session-pw" name="password" autocomplete="current-password" required>
+        <div class="dialog-actions">
+          {{if .PasskeyLogin}}<button type="button" class="secondary" data-session-passkey hidden>{{template "icon" "passkey"}}{{T "login.passkey"}}</button>{{end}}
+          <button type="submit">{{T "login.submit"}}</button>
+        </div>
+      </form>
+      {{if $s.DBOpen}}
+      <form data-session-step="db" hidden>
+        <label for="session-dbpw">{{T "session.db.password" .DB.Label}}</label>
+        <input type="password" id="session-dbpw" name="password" autocomplete="off" required>
+        <div class="dialog-actions">
+          {{if .DB.Keys}}<button type="button" class="secondary" data-session-dbkey hidden>{{T "databases.key"}}</button>{{end}}
+          <button type="submit">{{T "databases.open"}}</button>
+        </div>
+      </form>
+      {{end}}
+      <p class="muted small" data-session-leave hidden><a href="/login">{{T "session.leave"}}</a></p>
+    </div>
+  </div>
+</dialog>
 {{end}}
 
 {{/* toasts: the notification popups in the bottom right corner: the
@@ -320,10 +373,11 @@
       {{if and $sel .Side.DialogError}}<p class="error" role="alert">{{T .Side.DialogError}}</p>{{end}}
       <form method="post" action="/db/{{$d.Name}}/login">
         <input type="hidden" name="csrf" value="{{$csrf}}">
+        {{if and $sel .Side.Next}}<input type="hidden" name="next" value="{{.Side.Next}}">{{end}}
         <label for="pw-{{$d.Name}}">{{T "databases.password"}}</label>
         <input type="password" id="pw-{{$d.Name}}" name="password" autocomplete="off" autofocus>
         <div class="dialog-actions">
-          {{if and .Side.WebAuthn $d.HasWebAuthn}}<button type="button" class="secondary" data-webauthn="login" data-db="{{$d.Name}}" data-csrf="{{$csrf}}" hidden>{{T "databases.key"}}</button>{{end}}
+          {{if and .Side.WebAuthn $d.HasWebAuthn}}<button type="button" class="secondary" data-webauthn="login" data-db="{{$d.Name}}" data-csrf="{{$csrf}}"{{if and $sel .Side.Next}} data-next="{{.Side.Next}}"{{end}} hidden>{{T "databases.key"}}</button>{{end}}
           <button type="submit">{{T "databases.open"}}</button>
         </div>
       </form>

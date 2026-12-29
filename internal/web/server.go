@@ -3,6 +3,7 @@
 package web
 
 import (
+	"cmp"
 	"context"
 	"crypto/x509"
 	"embed"
@@ -43,9 +44,12 @@ var templateFS embed.FS
 //go:embed static
 var staticFS embed.FS
 
+// The session cookie. Over TLS the __Host- prefix has the browser refuse it
+// from anyone but this very host, over TLS: neither a subdomain nor a plain
+// HTTP answer can plant or replace it.
 const (
-	authCookie = "okca_auth"
-	dbCookie   = "okca_sess"
+	authCookie      = "__Host-okca"
+	plainAuthCookie = "okca_auth"
 )
 
 // maxLoginForm is the largest form the server login reads, in bytes.
@@ -223,6 +227,12 @@ func (s *Server) routes() {
 	m.HandleFunc("POST /login/passkey/finish", s.passkeyLoginFinish)
 	m.HandleFunc("POST /login/passkey/abort", s.passkeyLoginAbort)
 	m.HandleFunc("POST /logout", s.requireServer(s.logout))
+	m.HandleFunc("GET /session", s.sessionStatus) // answers without a session too
+	m.HandleFunc("POST /session/extend", s.requireServer(s.sessionExtend))
+	m.HandleFunc("POST /session/lock", s.requireServer(s.sessionLock))
+	m.HandleFunc("GET /sessions", s.requireServer(s.sessionsPage))
+	m.HandleFunc("POST /sessions/{id}/end", s.requireServer(s.sessionsEnd))
+	m.HandleFunc("POST /sessions/end-others", s.requireServer(s.sessionsEnd))
 	m.HandleFunc("GET /passkeys", s.requireServer(s.passkeysPage))
 	m.HandleFunc("POST /passkeys/register/begin", s.requireServer(s.passkeyRegisterBegin))
 	m.HandleFunc("POST /passkeys/register/finish", s.requireServer(s.passkeyRegisterFinish))
@@ -237,7 +247,7 @@ func (s *Server) routes() {
 	m.HandleFunc("POST /{$}", s.requireServer(s.createDB))
 	m.HandleFunc("POST /import", s.requireServer(s.importDB))
 	// The tools, outside a database and inside one (where the database
-	// stays in the sidebar: its session cookie is scoped to /db/{name}/).
+	// stays in the sidebar).
 	m.HandleFunc("GET /oid", s.requireServer(s.oidPage))
 	m.HandleFunc("GET /db/{name}/oid", s.requireServer(s.requireDB(s.oidPage)))
 	for _, base := range []string{"", "/db/{name}"} {
@@ -577,19 +587,21 @@ func isHTMX(r *http.Request) bool { return r.Header.Get("HX-Request") == "true" 
 // the CSRF token.
 func (s *Server) requireServer(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		var ss *auth.ServerSession
-		if c, err := r.Cookie(authCookie); err == nil {
-			ss = s.auth.Get(c.Value)
-		}
+		ss := s.auth.Get(sessionToken(r))
 		if ss == nil {
-			if r.Method == http.MethodGet && !isHTMX(r) {
-				http.Redirect(w, r, "/login", http.StatusSeeOther)
-				return
-			}
-			if isHTMX(r) {
+			switch {
+			case isHTMX(r): // app.js asks to sign in over the page instead
 				w.Header().Set("HX-Redirect", "/login")
+				w.WriteHeader(http.StatusUnauthorized)
+			case r.Method == http.MethodGet:
+				http.Redirect(w, r, withNext("/login", hereURI(r)), http.StatusSeeOther)
+			case wantsJSON(r):
+				s.jsonError(w, r, http.StatusUnauthorized, "session.ended")
+			default: // a form sent without app.js, which checks first
+				p := s.loginForm(r, "")
+				p.Error = "session.ended.form"
+				s.render(w, r, http.StatusUnauthorized, "login", p)
 			}
-			http.Error(w, http.StatusText(http.StatusUnauthorized), http.StatusUnauthorized)
 			return
 		}
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
@@ -609,22 +621,23 @@ func (s *Server) requireServer(next http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
-// requireDBSession resolves the database session from the cookie scoped
-// to /db/{name}/, also while the database is still being converted.
+// requireDBSession finds the server session's session on the database, also
+// while the database is still being converted.
 func (s *Server) requireDBSession(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		name := r.PathValue("name")
-		var ds *session.Session
-		if c, err := r.Cookie(dbCookie); err == nil {
-			ds = s.dbs.Get(c.Value, serverSession(r).ID, name)
-		}
+		ds := s.dbs.Get(serverSession(r).ID, name)
 		if ds == nil {
+			target := "/?db=" + url.QueryEscape(name)
 			if isHTMX(r) {
-				w.Header().Set("HX-Redirect", "/")
+				w.Header().Set("HX-Redirect", target)
 				w.WriteHeader(http.StatusUnauthorized)
 				return
 			}
-			http.Redirect(w, r, "/?db="+url.QueryEscape(name), http.StatusSeeOther)
+			if r.Method == http.MethodGet {
+				target = withNext(target, hereURI(r))
+			}
+			http.Redirect(w, r, target, http.StatusSeeOther)
 			return
 		}
 		next(w, r.WithContext(context.WithValue(r.Context(), ctxDB, ds)))
@@ -651,6 +664,22 @@ func (s *Server) requireDB(next http.HandlerFunc) http.HandlerFunc {
 	})
 }
 
+// sessionCookie names the session cookie of a request's scheme.
+func sessionCookie(r *http.Request) string {
+	if isSecure(r) {
+		return authCookie
+	}
+	return plainAuthCookie
+}
+
+// sessionToken returns the token the browser sent, "" for none.
+func sessionToken(r *http.Request) string {
+	if c, err := r.Cookie(sessionCookie(r)); err == nil {
+		return c.Value
+	}
+	return ""
+}
+
 // setCookie sets a session cookie, Secure unless the client uses plain
 // HTTP (general.https: false without a TLS proxy in front).
 func (s *Server) setCookie(w http.ResponseWriter, r *http.Request, name, value, path string, maxAge int) {
@@ -658,32 +687,44 @@ func (s *Server) setCookie(w http.ResponseWriter, r *http.Request, name, value, 
 		HttpOnly: true, Secure: isSecure(r), SameSite: http.SameSiteStrictMode})
 }
 
-// loginForm is the server login page.
-func (s *Server) loginForm(r *http.Request) *page {
-	return &page{Title: "login.title", Data: map[string]any{"Insecure": !isSecure(r), "Passkeys": s.passkeyLogin()}}
+// loginForm is the server login page; it leads to next, "" for the start
+// page.
+func (s *Server) loginForm(r *http.Request, next string) *page {
+	return &page{Title: "login.title", Data: map[string]any{"Insecure": !isSecure(r), "Passkeys": s.passkeyLogin(),
+		"Next": next}}
 }
 
 func dbPath(name string) string { return "/db/" + name + "/" }
 
 func (s *Server) loginPage(w http.ResponseWriter, r *http.Request) {
-	if c, err := r.Cookie(authCookie); err == nil && s.auth.Get(c.Value) != nil {
-		http.Redirect(w, r, "/", http.StatusSeeOther)
+	next := safeNext(r.URL.Query().Get("next"), "/")
+	if s.auth.Get(sessionToken(r)) != nil {
+		http.Redirect(w, r, cmp.Or(next, "/"), http.StatusSeeOther)
 		return
 	}
-	s.render(w, r, http.StatusOK, "login", s.loginForm(r))
+	s.render(w, r, http.StatusOK, "login", s.loginForm(r, next))
 }
 
 func (s *Server) login(w http.ResponseWriter, r *http.Request) {
-	p := s.loginForm(r)
+	// The dialog over a page whose session ended asks for JSON.
+	refuse := func(status int, key, next string) {
+		if wantsJSON(r) {
+			s.jsonError(w, r, status, key)
+			return
+		}
+		p := s.loginForm(r, next)
+		p.Error = key
+		s.render(w, r, status, "login", p)
+	}
 	// Nobody is signed in yet: refuse before reading the form, and read no
 	// more than a password needs (a larger multipart form would be spooled
 	// to the system temp folder).
 	if s.srvLimit.Blocked(clientKey(r)) {
-		p.Error = "login.error.ratelimit"
-		s.render(w, r, http.StatusTooManyRequests, "login", p)
+		refuse(http.StatusTooManyRequests, "login.error.ratelimit", "")
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, maxLoginForm)
+	next := safeNext(r.PostFormValue("next"), "/")
 	pw := []byte(r.PostFormValue("password"))
 	defer clear(pw)
 	if key, status := s.checkServerPassword(r, pw); key != "" {
@@ -691,20 +732,23 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 			s.log.Warn("server login failed", "ip", clientIP(r))
 			s.auditServerFailure(r, "server.login_failed", "password")
 		}
-		p.Error = key
-		s.render(w, r, status, "login", p)
+		refuse(status, key, next)
 		return
 	}
 	ss := s.startServerSession(w, r, "password", nil)
 	if ss == nil {
-		p.Error = "login.error.audit"
-		s.render(w, r, http.StatusInternalServerError, "login", p)
+		refuse(http.StatusInternalServerError, "login.error.audit", next)
 		return
 	}
 	// The password was just typed: the browser's password manager may now
 	// add a passkey without asking for it again (an automatic upgrade).
 	ss.OfferUpgrade(upgradeWindow)
-	http.Redirect(w, r, "/", http.StatusSeeOther)
+	next = cmp.Or(next, "/")
+	if wantsJSON(r) {
+		s.writeJSON(w, http.StatusOK, map[string]string{"redirect": next})
+		return
+	}
+	http.Redirect(w, r, next, http.StatusSeeOther)
 }
 
 // startServerSession logs the browser in after a password or passkey (k). It
@@ -720,11 +764,11 @@ func (s *Server) startServerSession(w http.ResponseWriter, r *http.Request, meth
 		return nil
 	}
 	// A fresh ID on every login (session fixation).
-	if c, err := r.Cookie(authCookie); err == nil {
-		s.auth.End(c.Value)
+	if old := s.auth.Look(sessionToken(r)); old != nil {
+		s.auth.End(old.ID)
 	}
-	ss := s.auth.Create(actor, passkey, clientIP(r))
-	s.setCookie(w, r, authCookie, ss.ID, "/", 0)
+	ss, token := s.auth.Create(auth.Login{Actor: actor, Passkey: passkey, Client: clientIP(r), Agent: userAgent(r)})
+	s.setCookie(w, r, sessionCookie(r), token, "/", 0)
 	attrs := []any{"ip", clientIP(r), "method", method}
 	if k != nil {
 		attrs = append(attrs, "passkey", k.Label)
@@ -734,10 +778,16 @@ func (s *Server) startServerSession(w http.ResponseWriter, r *http.Request, meth
 }
 
 func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
-	s.auditServer(r.Context(), "server.logout", "") // a logout goes through in any case
-	s.auth.End(serverSession(r).ID)
-	s.setCookie(w, r, authCookie, "", "/", -1)
+	s.signOut(w, r, "")
 	http.Redirect(w, r, "/login", http.StatusSeeOther)
+}
+
+// signOut ends the request's session; detail is for the audit log. It goes
+// through also when that cannot be written.
+func (s *Server) signOut(w http.ResponseWriter, r *http.Request, detail string) {
+	s.auditServer(r.Context(), "server.logout", detail)
+	s.auth.End(serverSession(r).ID)
+	s.setCookie(w, r, sessionCookie(r), "", "/", -1)
 }
 
 func (s *Server) databases(w http.ResponseWriter, r *http.Request) {
@@ -781,8 +831,20 @@ func (s *Server) crlAlerts() []crlAlert {
 
 func (s *Server) dbLogin(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
+	next := ""
 	back := func(key string) {
-		http.Redirect(w, r, "/?db="+url.QueryEscape(name)+"&error="+key, http.StatusSeeOther)
+		if wantsJSON(r) {
+			s.jsonError(w, r, http.StatusUnprocessableEntity, key)
+			return
+		}
+		http.Redirect(w, r, withNext("/?db="+url.QueryEscape(name)+"&error="+key, next), http.StatusSeeOther)
+	}
+	opened := func(target string) {
+		if wantsJSON(r) {
+			s.writeJSON(w, http.StatusOK, map[string]string{"redirect": target})
+			return
+		}
+		http.Redirect(w, r, target, http.StatusSeeOther)
 	}
 	// Count the attempt before the (slow) check, as for the server login.
 	if !s.dbLimit.Take(name) {
@@ -799,6 +861,7 @@ func (s *Server) dbLogin(w http.ResponseWriter, r *http.Request) {
 		s.dbLimit.Forgive(name) // nobody guessed anything
 		back(openErrorKey(err))
 	}
+	next = safeNext(r.PostFormValue("next"), dbPath(name))
 	pw := []byte(r.PostFormValue("password"))
 	defer clear(pw)
 	if r.PostFormValue("method") == "backup_code" && !store.IsXCAName(name) {
@@ -821,11 +884,11 @@ func (s *Server) dbLogin(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.dbLimit.Reset(name)
-		if !s.openSession(w, r, name, h, kr, m) {
+		if !s.openSession(r, name, h, kr, m) {
 			back("dblogin.error.audit")
 			return
 		}
-		http.Redirect(w, r, dbPath(name)+"methods?notice=codeused", http.StatusSeeOther)
+		opened(dbPath(name) + "methods?notice=codeused")
 		return
 	}
 	if store.IsXCAName(name) {
@@ -842,9 +905,8 @@ func (s *Server) dbLogin(w http.ResponseWriter, r *http.Request) {
 		}
 		s.dbLimit.Reset(name)
 		s.log.Info("database import started", "file", name, "ip", clientIP(r))
-		ds := s.dbs.Create(serverSession(r).ID, name, nil, nil, conv)
-		s.setCookie(w, r, dbCookie, ds.ID, dbPath(name), 0)
-		http.Redirect(w, r, dbPath(name)+"converting", http.StatusSeeOther)
+		s.dbs.Create(serverSession(r).ID, name, nil, nil, conv)
+		opened(dbPath(name) + "converting")
 		return
 	}
 	h, err := s.store.Acquire(r.Context(), name)
@@ -862,11 +924,11 @@ func (s *Server) dbLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.dbLimit.Reset(name)
-	if !s.openSession(w, r, name, h, kr, m) {
+	if !s.openSession(r, name, h, kr, m) {
 		back("dblogin.error.audit")
 		return
 	}
-	http.Redirect(w, r, dbPath(name), http.StatusSeeOther)
+	opened(cmp.Or(next, dbPath(name)))
 }
 
 // openErrorKey is the message for a database that cannot be opened,
@@ -893,7 +955,6 @@ func (s *Server) convertingPage(w http.ResponseWriter, r *http.Request) {
 	conv := ds.Conversion()
 	failed := func() {
 		s.dbs.End(ds.ID, "import failed")
-		s.setCookie(w, r, dbCookie, "", dbPath(ds.DBName), -1)
 		s.redirect(w, r, "/?db="+url.QueryEscape(ds.DBName)+"&error=dblogin.error.upgrade")
 	}
 	if conv == nil {
@@ -932,11 +993,9 @@ func (s *Server) convertingPage(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.dbs.End(ds.ID, "imported")
-		s.setCookie(w, r, dbCookie, "", dbPath(ds.DBName), -1)
 		nds := s.dbs.Create(serverSession(r).ID, rep.Target, h, kr, nil)
 		nds.SetUser(serverSession(r).Actor, clientIP(r))
 		nds.Confirm() // the password was typed when the import began
-		s.setCookie(w, r, dbCookie, nds.ID, dbPath(rep.Target), 0)
 		q := "?notice=converted&name=" + url.QueryEscape(ds.DBName)
 		if n := rep.OwnPassLegacy + rep.Unopened; n > 0 {
 			q = "?notice=converted.ownpass&n=" + strconv.Itoa(n)
@@ -963,7 +1022,6 @@ func (s *Server) redirect(w http.ResponseWriter, r *http.Request, target string)
 func (s *Server) dbLogout(w http.ResponseWriter, r *http.Request) {
 	ds := dbSession(r)
 	s.dbs.End(ds.ID, "closed")
-	s.setCookie(w, r, dbCookie, "", dbPath(ds.DBName), -1)
 	http.Redirect(w, r, "/", http.StatusSeeOther)
 }
 

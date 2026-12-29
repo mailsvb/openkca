@@ -184,7 +184,7 @@ func (s *Server) passkeyLoginFinish(w http.ResponseWriter, r *http.Request) {
 	case s.cfg.WebAuthn.KeepLocked:
 		clear(prf)
 	case prf != nil:
-		opened := s.openWithServerPasskey(w, r, ss.ID, &k, prf)
+		opened := s.openWithServerPasskey(r, ss, &k, prf)
 		clear(prf)
 		if len(opened) == 1 {
 			redirect = dbPath(opened[0])
@@ -192,15 +192,18 @@ func (s *Server) passkeyLoginFinish(w http.ResponseWriter, r *http.Request) {
 	default:
 		s.log.Debug("server passkey login: no PRF output; no database is opened with it", "passkey", k.Label, "ip", ip)
 	}
+	if next := safeNext(r.URL.Query().Get("next"), "/"); next != "" {
+		redirect = next
+	}
 	s.writeJSON(w, http.StatusOK, map[string]any{"redirect": redirect, "signal": s.serverSignal()})
 }
 
-// openWithServerPasskey opens, for the server session serverID, every
+// openWithServerPasskey opens, for the server session ss, every
 // database that opens with the server passkey k: prf, the passkey's PRF
 // output for the server's salt, unwraps their server passkey method. The
 // assertion is verified; a database that does not open is logged and left
 // locked. It returns the names of the databases it opened.
-func (s *Server) openWithServerPasskey(w http.ResponseWriter, r *http.Request, serverID string, k *auth.Passkey, prf []byte) []string {
+func (s *Server) openWithServerPasskey(r *http.Request, ss *auth.ServerSession, k *auth.Passkey, prf []byte) []string {
 	ip := clientIP(r)
 	infos, err := s.store.Scan(r.Context())
 	if err != nil {
@@ -241,7 +244,7 @@ func (s *Server) openWithServerPasskey(w http.ResponseWriter, r *http.Request, s
 			h.Release()
 			continue
 		}
-		if s.openSessionFor(w, r, serverID, name, h, kr, m) {
+		if s.openSessionFor(r, ss, name, h, kr, m) {
 			opened = append(opened, name)
 		}
 	}
