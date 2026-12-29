@@ -41,6 +41,15 @@ func (s *Server) configuredLabel(name string) string {
 	return name
 }
 
+// configErrorKey is the message for a configuration file that could not be
+// changed.
+func configErrorKey(err error) string {
+	if errors.Is(err, config.ErrPasswordFile) {
+		return "password_file"
+	}
+	return "config"
+}
+
 // addBackground creates the Background method and keeps the database open
 // with it.
 func (s *Server) addBackground(w http.ResponseWriter, r *http.Request) {
@@ -81,7 +90,7 @@ func (s *Server) addBackground(w http.ResponseWriter, r *http.Request) {
 	if err := config.SetDatabasePassword(s.cfg.ConfigFile, info.Path, label, secret); err != nil {
 		s.log.Error("writing the configuration file failed", "file", s.cfg.ConfigFile, "db", ds.DBName, "err", err)
 		undoMethod()
-		s.failBack(w, r, "config")
+		s.failBack(w, r, configErrorKey(err))
 		return
 	}
 	s.store.SetBackground(ds.DBName, label, true)
@@ -136,7 +145,7 @@ func (s *Server) stopBackground(w http.ResponseWriter, r *http.Request) {
 	label := s.configuredLabel(ds.DBName)
 	if err := config.SetDatabasePassword(s.cfg.ConfigFile, info.Path, label, ""); err != nil {
 		s.log.Error("writing the configuration file failed", "file", s.cfg.ConfigFile, "db", ds.DBName, "err", err)
-		s.failBack(w, r, "config")
+		s.failBack(w, r, configErrorKey(err))
 		return
 	}
 	open := s.cfg.Background.Remove(ds.DBName)

@@ -199,6 +199,16 @@ func (s *Server) exportSubmit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	format := f.Effective()
+	// Whoever finds a session open must not be able to walk away with the
+	// private keys.
+	if format.Flags&codec.FPrivate != 0 && !ds.Confirmed() {
+		if asJSON {
+			s.jsonError(w, r, http.StatusForbidden, "methods.error.confirm")
+			return
+		}
+		s.confirmedAt(w, r, dbPath(ds.DBName)+"export?"+url.Values{"id": r.PostForm["id"]}.Encode())
+		return
+	}
 	action := r.PostFormValue("action")
 	show := action == "show-text" || action == "show-base64"
 	if action == "show-text" && !format.Text() {
@@ -218,18 +228,17 @@ func (s *Server) exportSubmit(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if f.OwnPass && s.keyLimit.Blocked(ds.ID) {
+	keyTry, ok := s.tryKeyPassword(r, ds)
+	if !ok {
 		fail("export.error.ratelimit")
 		return
 	}
 	kr := ds.Keyring()
 	res, err := ds.Handle.Export(r.Context(), store.ExportRequest{Format: format.ID, IDs: f.IDs, Password: pw, PEMComment: f.Comment,
 		Keyring: kr, Keys: keyPasswords(r, snap), T: s.printer(r).T})
+	keyTry(err)
 	switch {
 	case errors.Is(err, store.ErrNeedKeyPassword):
-		if r.PostFormValue("keypass") != "" {
-			s.keyLimit.Fail(ds.ID)
-		}
 		fail("export.error.keypass")
 		return
 	case errors.Is(err, store.ErrNeedExportPassword):
@@ -496,8 +505,12 @@ func (s *Server) importCommit(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, dbPath(ds.DBName)+tab+"?notice=imported&n="+strconv.Itoa(len(res)), http.StatusSeeOther)
 }
 
-// dump downloads the whole database as a ZIP archive of PEM files.
+// dump downloads the whole database, private keys included, as a ZIP
+// archive of PEM files. It needs a recent authentication.
 func (s *Server) dump(w http.ResponseWriter, r *http.Request) {
+	if !s.confirmed(w, r) {
+		return
+	}
 	ds := dbSession(r)
 	kr := ds.Keyring()
 	pw, pw2 := []byte(r.PostFormValue("password")), []byte(r.PostFormValue("password2"))

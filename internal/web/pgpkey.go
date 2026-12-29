@@ -325,16 +325,15 @@ func (s *Server) pgpAction(w http.ResponseWriter, r *http.Request, fn func(ds *s
 		s.render(w, r, http.StatusNotFound, "error", &page{Title: "pgpkey.title", Error: "pgpkey.error.notpgp"})
 		return
 	}
-	if f.OwnPass && r.PostFormValue("keypass") != "" && s.keyLimit.Blocked(ds.ID) {
+	keyTry, ok := s.tryKeyPassword(r, ds)
+	if !ok {
 		s.renderPGPKey(w, r, http.StatusUnprocessableEntity, f, &page{Error: "export.error.ratelimit"})
 		return
 	}
 	errKey, notice, err := fn(ds, f, snap)
+	keyTry(err)
 	switch {
 	case errors.Is(err, store.ErrNeedKeyPassword):
-		if r.PostFormValue("keypass") != "" {
-			s.keyLimit.Fail(ds.ID)
-		}
 		s.renderPGPKey(w, r, http.StatusUnprocessableEntity, f, &page{Error: "export.error.keypass"})
 	case err != nil:
 		s.log.Warn("OpenPGP action failed", "db", ds.DBName, "id", f.Key.ID, "err", err)
@@ -462,6 +461,9 @@ func (s *Server) pgpKeyDownload(w http.ResponseWriter, r *http.Request) {
 		fail("pgpkey.error.noprivate", "")
 		return
 	}
+	if secret && !s.confirmedAt(w, r, r.URL.EscapedPath()) {
+		return
+	}
 	pw, pw2 := []byte(r.PostFormValue("password")), []byte(r.PostFormValue("password2"))
 	defer clear(pw)
 	defer clear(pw2)
@@ -469,7 +471,8 @@ func (s *Server) pgpKeyDownload(w http.ResponseWriter, r *http.Request) {
 		fail("export.error.mismatch", "")
 		return
 	}
-	if secret && f.OwnPass && s.keyLimit.Blocked(ds.ID) {
+	keyTry, ok := s.tryKeyPassword(r, ds)
+	if !ok {
 		fail("export.error.ratelimit", "")
 		return
 	}
@@ -486,11 +489,9 @@ func (s *Server) pgpKeyDownload(w http.ResponseWriter, r *http.Request) {
 		}
 		res, err = ds.Handle.Export(r.Context(), req)
 	}
+	keyTry(err)
 	switch {
 	case errors.Is(err, store.ErrNeedKeyPassword):
-		if r.PostFormValue("keypass") != "" {
-			s.keyLimit.Fail(ds.ID)
-		}
 		fail("export.error.keypass", "")
 		return
 	case err != nil:

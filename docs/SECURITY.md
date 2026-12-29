@@ -3,8 +3,16 @@
 [← Back to README](../README.md)
 
 - One server password protects the whole UI; a database's unlock methods
-  still apply after it. Both logins are rate limited, and at most two Argon2id runs
-  happen at a time, so parallel login attempts cannot exhaust memory.
+  still apply after it. Both logins are rate limited: 5 failures a minute, for the server
+  per client address (per /64 network with IPv6), for a database per
+  database. Every attempt counts before it is checked, so parallel ones do not get
+  around it. After 30 wrong server passwords a minute from any addresses,
+  each check takes a second longer. The server login, the databases and the EST
+  connectors each run at most two Argon2id computations at a time, so parallel attempts cannot exhaust memory.
+- Forms sent by another website are refused (`Sec-Fetch-Site`, or `Origin`
+  compared with `Host`), the login included.
+- A login ends after 30 minutes without use and after 12 hours in any case
+  (`general.idle_timeout`, `general.max_session`), and closes the databases it opened.
 - Before anyone is signed in, the login reads at most 64 KiB of a request,
   and nothing from an address that is rate limited.
 - With `general.webauthn.rp_id` set, passkeys can replace the server
@@ -20,7 +28,8 @@
   its own. Signing in with a passkey always needs user verification. Failed
   passkey logins count toward the same rate limit as the password. The
   password always keeps working; a synced passkey makes the account it
-  syncs with a way into the server login.
+  syncs with a way into the server login. Removing one needs the server
+  password too and signs out the other browsers that signed in with it.
 - The browser is told through the WebAuthn Signal API which passkeys are
   still registered: the Passkeys page and every passkey login list the
   server login's passkeys, each database's Methods page lists its security
@@ -43,16 +52,20 @@
   Safari) signs in and leaves the databases locked. The salt is not secret
   and never changes. Removing the passkey from the server login stops it
   opening the databases (their method is marked and can be removed); the
-  other unlock methods keep working. A synced server passkey makes the
+  other unlock methods keep working. With `general.webauthn.open_databases:
+  false` the login opens no database, and a server passkey opens one only in
+  that database's own login: fewer data keys are in memory. A synced server passkey makes the
   account it syncs with a way into the server and those databases.
 - New security keys and passkeys may use ML-DSA (FIPS 204, post-quantum)
   signatures; the browser chooses from ML-DSA-44/65/87, EdDSA, ES256 and
   RS256, in that order.
 - Database passwords need at least 8 characters. A database is only as
   strong as its weakest unlock method.
-- Adding, changing or removing an unlock method needs a confirmation with
-  an existing method (not the backup code) in the last 5 minutes.
-- Removing or changing a method does not revoke it in copies of the file
+- Adding, changing or removing an unlock method, changing options, taking out
+  private keys (export, dump, SSH and OpenPGP downloads) and a new connector
+  password need a login or a confirmation with an existing method in the last 2 minutes.
+- Removing or changing a method closes the database in other browsers that
+  opened it with that method. It does not revoke it in copies of the file
   made before (OpenKCA deletes its own backups). To lock out a lost key or
   a leaked password, replace the data key.
 - Security keys and passkeys unlock through WebAuthn's PRF extension: the
@@ -77,6 +90,7 @@
   or reuses it, and it opens only its own method, so it cannot be used to
   log in through the web UI. OpenKCA writes it with mode 0600. Removing the
   method in the web UI deletes it from the database and the file.
+  `password_file` keeps the password out of the configuration.
 - EST connectors sign with the keyring of a database kept open in the
   background, so they inherit its risk: anyone who passes a connector's
   checks gets a certificate from its CA. They answer only over TLS (or from

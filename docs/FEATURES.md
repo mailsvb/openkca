@@ -48,7 +48,8 @@
   method wraps the same data key, so methods are added, renamed, changed
   and removed without touching a private key. A login with the backup code
   leads to adding a new method; the code is deleted once there is one. Changes need a confirmation
-  with an existing method in the last 5 minutes (logging in counts). The
+  with an existing method in the last 2 minutes (logging in counts), and so
+  does taking out private keys. The
   last password cannot be removed; the one the configuration file uses
   cannot be changed or removed while the database is open in the
   background (Stop background takes it out of the file). Until a backup code exists, every database

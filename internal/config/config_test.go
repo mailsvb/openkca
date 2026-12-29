@@ -16,6 +16,7 @@ general:
   tls_cert: tls/cert.pem
   tls_key: /etc/openkca/key.pem
   idle_timeout: 45m
+  max_session: 8h
   max_upload_mb: 64
   password_hash: " $argon2id$x "
 crl:
@@ -43,7 +44,7 @@ databases:
 		t.Fatal(err)
 	}
 	g := c.General
-	if g.DataDir != filepath.Join(base, "data") || g.Listen != "127.0.0.1:9443" || g.IdleTimeout != 45*time.Minute ||
+	if g.DataDir != filepath.Join(base, "data") || g.Listen != "127.0.0.1:9443" || g.IdleTimeout != 45*time.Minute || g.MaxSession != 8*time.Hour ||
 		g.MaxUploadMB != 64 || g.PasswordHash != "$argon2id$x" {
 		t.Fatalf("general = %+v", g)
 	}
@@ -101,7 +102,7 @@ func TestParseDefaults(t *testing.T) {
 	}
 	g := c.General
 	if g.DataDir != filepath.Join("/etc", DataDirName) || g.Listen != ":9080" || g.TLS() || len(g.Proxies) != 0 ||
-		g.IdleTimeout != DefaultIdleTimeout || g.MaxUploadMB != DefaultMaxUploadMB || c.CRL.ListenAddr() != ":9081" {
+		g.IdleTimeout != DefaultIdleTimeout || g.MaxSession != DefaultMaxSession || g.WebAuthn.KeepLocked() || g.MaxUploadMB != DefaultMaxUploadMB || c.CRL.ListenAddr() != ":9081" {
 		t.Fatalf("general = %+v, crl = %q", g, c.CRL.ListenAddr())
 	}
 	if len(c.Databases) != 0 || c.HasPasswords() || len(c.Warnings) != 0 {
@@ -134,6 +135,7 @@ func TestParseErrors(t *testing.T) {
 		{"general:\n  tls_cert: c\n", "go together"},
 		{"general:\n  idle_timeout: 10s\n", "at least 1m"},
 		{"general:\n  idle_timeout: soon\n", "time.Duration"},
+		{"general:\n  max_session: 1m\n", "at least 5m"},
 		{"general:\n  max_upload_mb: -1\n", "max_upload_mb"},
 		{db("  - path: a.okca\n"), "name is required"},
 		{db("  - name: A\n    path: a.okca\n  - name: A\n    path: b.okca\n"), "name already used"},

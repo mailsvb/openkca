@@ -24,6 +24,8 @@ general:
   trusted_proxies: []          # e.g. ["127.0.0.1", "10.0.0.0/8"]
   # Idle timeout of server and database sessions (Go duration, at least 1m).
   idle_timeout: 30m
+  # A login lasts no longer than this, also while it is used (at least 5m).
+  max_session: 12h
   # Largest upload accepted (database file or items to import), in MB.
   max_upload_mb: 256
   # Hash of the server password that protects the whole web UI.
@@ -38,6 +40,7 @@ general:
   webauthn:
     rp_id: ""                  # e.g. ca.example.org
     # rp_name: OpenKCA         # shown by the authenticator
+    # open_databases: true     # false: signing in with a passkey opens no database
     # origins:                 # default: https://<rp_id> and https://<rp_id>:<port of listen>
     #   - https://ca.example.org:9443
 
@@ -106,6 +109,7 @@ databases:
     type: file                 # the only type: an OpenKCA database file
     path: homelab.okca          # relative to the data folder, may be in a subfolder
     password: "change-me"
+    # password_file: homelab.secret   # instead of password: a file that holds it
 
   # Without a password the database is only listed under its name.
   - name: Old Archive

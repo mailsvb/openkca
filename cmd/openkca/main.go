@@ -240,7 +240,7 @@ func configuredSecret(path string, st *store.Store) background.SecretFunc {
 		if c, ok := st.ConfiguredDB(name); ok {
 			for _, d := range cfg.Databases {
 				if d.Path == c.Path {
-					return []byte(d.Password), nil
+					return d.Secret()
 				}
 			}
 		}
@@ -320,9 +320,9 @@ func run(ctx context.Context, cfg *config.Config, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	srv, err := web.New(web.Config{Store: st, PasswordHash: g.PasswordHash, Catalog: cat, IdleTimeout: g.IdleTimeout,
+	srv, err := web.New(web.Config{Store: st, PasswordHash: g.PasswordHash, Catalog: cat, IdleTimeout: g.IdleTimeout, MaxSession: g.MaxSession,
 		MaxUpload: g.MaxUploadMB << 20, Logger: log, CRLAlerts: monitor.Alerts, TrustedProxies: g.Proxies,
-		WebAuthn:   web.WebAuthnConfig{RPID: g.WebAuthn.RPID, RPName: g.WebAuthn.RPName, Origins: g.WebAuthn.Origins},
+		WebAuthn:   web.WebAuthnConfig{RPID: g.WebAuthn.RPID, RPName: g.WebAuthn.RPName, Origins: g.WebAuthn.Origins, KeepLocked: g.WebAuthn.KeepLocked()},
 		Background: bg, ClientCertHeader: cfg.EST.ClientCertHeader, ACMEBaseURL: cfg.ACME.BaseURL, ConfigFile: cfg.File, Audit: events})
 	if err != nil {
 		return err
@@ -365,6 +365,8 @@ func run(ctx context.Context, cfg *config.Config, log *slog.Logger) error {
 		log.Info("serving EST over HTTPS", "addr", addr)
 	}
 
+	attrs := []any{"version", version, "config", cfg.File, "addr", g.Listen, "data", st.Dir,
+		"databases", len(names), "background", len(bg.Databases()), "background_failed", len(bg.Failures())}
 	hs := &http.Server{
 		Addr:              g.Listen,
 		Handler:           srv,
@@ -373,8 +375,6 @@ func run(ctx context.Context, cfg *config.Config, log *slog.Logger) error {
 		IdleTimeout:       2 * time.Minute,
 		MaxHeaderBytes:    64 << 10,
 	}
-	attrs := []any{"version", version, "config", cfg.File, "addr", g.Listen, "data", st.Dir,
-		"databases", len(names), "background", len(bg.Databases()), "background_failed", len(bg.Failures())}
 	if g.TLS() {
 		hs.TLSConfig = &tls.Config{MinVersion: tls.VersionTLS12, GetCertificate: certs.GetCertificate}
 		go func() { errc <- hs.ListenAndServeTLS("", "") }()

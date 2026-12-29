@@ -30,6 +30,9 @@ type WebAuthnConfig struct {
 	RPID    string
 	RPName  string
 	Origins []string
+	// KeepLocked has the server login open no database: a server passkey
+	// then opens one only in the database's own login.
+	KeepLocked bool
 }
 
 // ceremonyTTL is how long a started WebAuthn ceremony may take.
@@ -67,6 +70,7 @@ const prfSaltLen = 32
 type ceremony struct {
 	data    webauthn.SessionData
 	expires time.Time
+	client  string // who started it before signing in, "" afterwards
 
 	// registration
 	typ, label string
@@ -110,6 +114,42 @@ func (c *ceremonies) take(key string) *ceremony {
 		return nil
 	}
 	return ce
+}
+
+// Ceremonies started before anyone is signed in are limited, so that they
+// cannot fill the memory: per client, whose oldest goes, and altogether,
+// where any goes.
+const (
+	maxClientCeremonies    = 16
+	maxAnonymousCeremonies = 4096
+)
+
+// putAnonymous stores a ceremony of a client that is not signed in.
+func (c *ceremonies) putAnonymous(key string, ce *ceremony, ttl time.Duration, client string) {
+	ce.client = client
+	c.mu.Lock()
+	n, own, anyone, oldest := 0, 0, "", ""
+	for k, o := range c.m {
+		if o.client == "" {
+			continue
+		}
+		n++
+		anyone = k // the map's order is random
+		if o.client == client {
+			own++
+			if oldest == "" || o.expires.Before(c.m[oldest].expires) {
+				oldest = k
+			}
+		}
+	}
+	switch {
+	case own >= maxClientCeremonies:
+		delete(c.m, oldest)
+	case n >= maxAnonymousCeremonies:
+		delete(c.m, anyone)
+	}
+	c.mu.Unlock()
+	c.putFor(key, ce, ttl)
 }
 
 func (c *ceremonies) sweep() {
@@ -284,7 +324,7 @@ func (s *Server) webauthnBegin(purpose string) http.HandlerFunc {
 			}
 			hd, err := s.store.Acquire(r.Context(), name)
 			if err != nil {
-				s.jsonError(w, r, http.StatusNotFound, "dblogin.error.unsupported")
+				s.jsonError(w, r, http.StatusNotFound, openErrorKey(err))
 				return
 			}
 			defer hd.Release()
@@ -368,14 +408,14 @@ func (s *Server) webauthnLoginFinish(w http.ResponseWriter, r *http.Request) {
 		s.jsonError(w, r, http.StatusBadRequest, "methods.error.expired")
 		return
 	}
-	if s.dbLimit.Blocked(name) {
+	if !s.dbLimit.Take(name) {
 		s.jsonError(w, r, http.StatusTooManyRequests, "dblogin.error.ratelimit")
 		return
 	}
-	s.dbLimit.Fail(name)
 	h, err := s.store.Acquire(r.Context(), name)
 	if err != nil {
-		s.jsonError(w, r, http.StatusNotFound, "dblogin.error.unsupported")
+		s.dbLimit.Forgive(name)
+		s.jsonError(w, r, http.StatusNotFound, openErrorKey(err))
 		return
 	}
 	kr, m, err := s.verifyAssertion(r, h, ce)
@@ -418,11 +458,17 @@ func (s *Server) openSessionFor(w http.ResponseWriter, r *http.Request, serverID
 		return false
 	}
 	if c, err := r.Cookie(dbCookie); err == nil {
-		s.dbs.End(c.Value)
+		s.dbs.End(c.Value, "opened again")
 	}
 	ds := s.dbs.Create(serverID, name, h, kr, nil)
+	if ss := serverSession(r); ss != nil {
+		ds.SetUser(ss.Actor, clientIP(r))
+	} else if ss := s.auth.Get(serverID); ss != nil { // the login itself opens it
+		ds.SetUser(ss.Actor, clientIP(r))
+	}
 	if m != nil {
 		ds.SetMethod(m.UUID)
+		ds.SetCredential(m.CredentialID)
 		if m.Type == vault.SlotBackupCode {
 			ds.SetRecovery(m.UUID)
 		}
@@ -442,19 +488,19 @@ func (s *Server) webauthnConfirmFinish(w http.ResponseWriter, r *http.Request) {
 		s.jsonError(w, r, http.StatusBadRequest, "methods.error.expired")
 		return
 	}
-	if s.keyLimit.Blocked(ds.ID) {
+	if !s.keyLimit.Take(ds.ID) {
 		s.jsonError(w, r, http.StatusTooManyRequests, "keycheck.ratelimit")
 		return
 	}
 	kr, _, err := s.verifyAssertion(r, ds.Handle, ce)
 	if err != nil {
-		s.keyLimit.Fail(ds.ID)
 		ds.Handle.AuditFailure(r.Context(), "database.unlock_failed", 0, "confirmation with a security key or passkey")
 		s.log.Warn("re-confirmation with a security key or passkey failed", logAttrs([]any{"db", ds.DBName, "ip", clientIP(r)}, webauthnErrAttrs(err))...)
 		s.jsonError(w, r, http.StatusUnauthorized, "methods.error.assertion")
 		return
 	}
 	kr.Wipe()
+	s.keyLimit.Reset(ds.ID)
 	ds.Confirm()
 	s.recovered(r, ds)
 	s.writeJSON(w, http.StatusOK, map[string]string{"redirect": dbPath(ds.DBName) + "methods"})

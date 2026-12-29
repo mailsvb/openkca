@@ -216,7 +216,7 @@ func TestPasskeyAutofillAndSignals(t *testing.T) {
 			macID = k.ID
 		}
 	}
-	resp, err = c.PostForm(ts.URL+"/passkeys/"+macID+"/delete", url.Values{"csrf": {csrf}})
+	resp, err = c.PostForm(ts.URL+"/passkeys/"+macID+"/delete", url.Values{"csrf": {csrf}, "password": {serverPassword}})
 	if err != nil {
 		t.Fatal(err)
 	}

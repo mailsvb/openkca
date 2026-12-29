@@ -223,7 +223,7 @@ func TestServerPasskeyOpensDatabases(t *testing.T) {
 	// Removed from the server login: it opens nothing any more, and the
 	// method says so.
 	k, _ := srv.passkeys.ByCredential(mac.id)
-	form("/passkeys/"+k.ID+"/delete", url.Values{})
+	form("/passkeys/"+k.ID+"/delete", url.Values{"password": {serverPassword}})
 	if st, _ := passkeySignIn(t, ts.URL, browser(ts), mac); st != http.StatusUnauthorized {
 		t.Fatalf("removed passkey signed in: %d", st)
 	}

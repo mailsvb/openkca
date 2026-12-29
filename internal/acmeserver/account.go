@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/mailsvb/openkca/internal/acme"
+	"github.com/mailsvb/openkca/internal/auth"
 	"github.com/mailsvb/openkca/internal/db"
 	"github.com/mailsvb/openkca/internal/store"
 )
@@ -105,7 +106,7 @@ func (q *request) newAccount(string, string) error {
 			q.w.Header().Add("Link", `<`+q.h.TermsURL(q.Request, q.cfg)+`>;rel="terms-of-service"`)
 			return fail(http.StatusForbidden, "userActionRequired", "the terms of service must be agreed to")
 		}
-		if q.h.accounts.Blocked(ip) {
+		if q.h.accounts.Blocked(auth.ClientKey(ip)) {
 			return rateLimited("too many new accounts, try again later", time.Hour)
 		}
 	}
@@ -114,7 +115,7 @@ func (q *request) newAccount(string, string) error {
 		if err != nil {
 			var p *problem
 			if m.Binding != nil && errors.As(err, &p) {
-				q.h.badSigs.Fail(ip)
+				q.h.badSigs.Fail(auth.ClientKey(ip))
 			}
 			return err
 		}
@@ -129,7 +130,7 @@ func (q *request) newAccount(string, string) error {
 	case !created:
 		return q.writeAccount(http.StatusOK, got)
 	}
-	q.h.accounts.Fail(ip)
+	q.h.accounts.Fail(auth.ClientKey(ip))
 	q.h.opt.Log.Info("ACME account created", "db", q.bg.Name, "label", q.c.Label, "account", got.UUID, "client", ip)
 	return q.writeAccount(http.StatusCreated, got)
 }

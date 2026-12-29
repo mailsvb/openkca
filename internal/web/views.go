@@ -915,12 +915,6 @@ func (s *Server) checkKey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	res["OwnPass"] = key.Protection == db.ProtPassword
-	limitKey := ds.ID
-	if s.keyLimit.Blocked(limitKey) {
-		res["Result"] = "keycheck.ratelimit"
-		s.render(w, r, http.StatusTooManyRequests, "item", p)
-		return
-	}
 	if key.Protection == db.ProtToken {
 		res["Result"] = "keycheck.token"
 		s.render(w, r, http.StatusOK, "item", p)
@@ -931,10 +925,16 @@ func (s *Server) checkKey(w http.ResponseWriter, r *http.Request) {
 		pw = []byte(r.PostFormValue("password"))
 		defer clear(pw)
 	}
+	try, allowed := s.tryPassword(ds, string(pw))
+	if !allowed {
+		res["Result"] = "keycheck.ratelimit"
+		s.render(w, r, http.StatusTooManyRequests, "item", p)
+		return
+	}
 	algo, ok, err := ds.Handle.CheckKey(r.Context(), key, ds.Keyring(), pw)
+	try(err)
 	switch {
 	case errors.Is(err, store.ErrNeedKeyPassword):
-		s.keyLimit.Fail(limitKey)
 		res["Result"] = "keycheck.wrongpass"
 	case err != nil:
 		res["Result"] = "keycheck.error"

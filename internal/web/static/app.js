@@ -1381,8 +1381,10 @@
   });
 })();
 
-// Changes to the options and unlock methods (forms with data-auth) need a
-// login or confirmation within the last 2 minutes. Before sending, ask the
+// Changes to the options and unlock methods and taking out private keys
+// (forms with data-auth, or with data-auth-if while an element matches that
+// selector) need a login or confirmation within the last 2 minutes. Before
+// sending, ask the
 // server; outside the window the authentication dialog asks for a
 // password, security key or passkey, then the change is sent.
 (function () {
@@ -1407,7 +1409,8 @@
   document.addEventListener("okca:reauthed", reauthed);
   document.addEventListener("submit", function (ev) {
     var form = ev.target;
-    if (!form.matches || !form.matches("form[data-auth]")) { return; }
+    if (!form.matches || !form.matches("form[data-auth], form[data-auth-if]")) { return; }
+    if (!form.hasAttribute("data-auth") && !form.querySelector(form.getAttribute("data-auth-if"))) { return; }
     // Cancel buttons close the dialog.
     if (ev.submitter && ev.submitter.getAttribute("formmethod") === "dialog") { return; }
     if (form.hasAttribute("data-authed")) { form.removeAttribute("data-authed"); return; }

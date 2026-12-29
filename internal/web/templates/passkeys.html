@@ -1,5 +1,5 @@
 {{template "head" .}}
-{{$csrf := .CSRF}}
+{{$csrf := .CSRF}}{{$dlg := or .Data.Dialog ""}}{{$derr := or .Data.DialogError ""}}
 <h1>{{T "passkeys.heading"}}</h1>
 <p class="muted">{{T "passkeys.intro"}}</p>
 {{if not .Data.WebAuthn}}
@@ -19,10 +19,7 @@
         <td>{{date .Created}}</td>
         <td>{{if .LastUsed.IsZero}}<span class="muted">{{T "methods.never"}}</span>{{else}}{{time .LastUsed}}{{end}}</td>
         {{template "rowmenuhead" (dict "ID" .ID "Name" .Label)}}
-          <form method="post" action="/passkeys/{{.ID}}/delete">
-            <input type="hidden" name="csrf" value="{{$csrf}}">
-            <button type="submit" class="menu-item danger">{{template "icon" "trash"}}{{T "methods.remove.submit"}}</button>
-          </form>
+          <a class="menu-item danger" href="/passkeys?dialog={{.ID}}" data-open-dialog="dlg-remove-{{.ID}}">{{template "icon" "trash"}}{{T "methods.remove.submit"}}</a>
         {{template "rowmenufoot"}}
       </tr>
     {{end}}
@@ -33,6 +30,17 @@
   <p class="muted">{{T "passkeys.empty"}}</p>
   {{end}}
 </section>
+{{range .Data.Passkeys}}
+{{template "dlg" (dict "ID" (print "dlg-remove-" .ID) "Open" (eq $dlg .ID) "Error" $derr "Icon" "trash" "Danger" true "Title" "passkeys.remove.heading" "Sub" .Label)}}
+      <form method="post" action="/passkeys/{{.ID}}/delete">
+        <input type="hidden" name="csrf" value="{{$csrf}}">
+        <p>{{T "passkeys.remove.text"}}</p>
+        <label for="pk-rm-{{.ID}}">{{T "login.password"}}</label>
+        <input type="password" id="pk-rm-{{.ID}}" name="password" autocomplete="current-password" required>
+        <div class="dialog-actions"><button type="submit" class="secondary" formmethod="dialog" formnovalidate>{{T "dialog.cancel"}}</button><button type="submit" class="danger">{{T "methods.remove.submit"}}</button></div>
+      </form>
+{{template "dialogfoot"}}
+{{end}}
 <section class="card" aria-labelledby="pk-add-h">
   <h2 id="pk-add-h">{{T "passkeys.add.heading"}}</h2>
   <p class="muted">{{T "passkeys.add.help"}}</p>

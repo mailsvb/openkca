@@ -19,6 +19,7 @@ import (
 
 	"github.com/mailsvb/openkca/internal/audit"
 	"github.com/mailsvb/openkca/internal/auth"
+	"github.com/mailsvb/openkca/internal/session"
 	"github.com/mailsvb/openkca/internal/store"
 )
 
@@ -80,7 +81,7 @@ func (s *Server) passkeyLoginBegin(w http.ResponseWriter, r *http.Request) {
 		s.jsonError(w, r, http.StatusNotFound, "passkeys.error.none")
 		return
 	}
-	if s.srvLimit.Blocked(ip) {
+	if s.srvLimit.Blocked(clientKey(r)) {
 		s.log.Info("server passkey login refused: rate limit", "ip", ip)
 		s.jsonError(w, r, http.StatusTooManyRequests, "login.error.ratelimit")
 		return
@@ -95,18 +96,20 @@ func (s *Server) passkeyLoginBegin(w http.ResponseWriter, r *http.Request) {
 	if conditional {
 		mediation, ttl = protocol.MediationConditional, conditionalTTL
 	}
-	// The PRF output for the server's salt opens the databases that a
-	// server passkey opens (openWithServerPasskey).
-	opts, data, err := s.webauthn.BeginDiscoverableMediatedLogin(mediation,
-		webauthn.WithUserVerification(protocol.VerificationRequired),
-		webauthn.WithAssertionExtensions(webauthn.WithExtensionPRF(protocol.PRFValues{First: s.passkeys.PRFSalt()})))
+	lopts := []webauthn.LoginOption{webauthn.WithUserVerification(protocol.VerificationRequired)}
+	if !s.cfg.WebAuthn.KeepLocked {
+		// The PRF output for the server's salt opens the databases that a
+		// server passkey opens (openWithServerPasskey).
+		lopts = append(lopts, webauthn.WithAssertionExtensions(webauthn.WithExtensionPRF(protocol.PRFValues{First: s.passkeys.PRFSalt()})))
+	}
+	opts, data, err := s.webauthn.BeginDiscoverableMediatedLogin(mediation, lopts...)
 	if err != nil {
 		s.log.Error("server passkey login begin", logAttrs([]any{"ip", ip}, webauthnErrAttrs(err))...)
 		s.jsonError(w, r, http.StatusInternalServerError, "passkeys.error.webauthn")
 		return
 	}
 	pre := auth.NewID()
-	s.ceremonies.putFor(ceremonyKey(pre, "server-login", ""), &ceremony{data: *data}, ttl)
+	s.ceremonies.putAnonymous(ceremonyKey(pre, "server-login", ""), &ceremony{data: *data}, ttl, clientKey(r))
 	s.setCookie(w, r, preCookie, pre, preCookiePath, int(ttl.Seconds()))
 	attrs := []any{"ip", ip, "origin", r.Header.Get("Origin"), "rp_id", s.cfg.WebAuthn.RPID,
 		"passkeys", s.passkeys.Count(), "autofill", conditional}
@@ -142,12 +145,11 @@ func (s *Server) passkeyLoginFinish(w http.ResponseWriter, r *http.Request) {
 		s.jsonError(w, r, http.StatusBadRequest, "methods.error.expired")
 		return
 	}
-	if s.srvLimit.Blocked(ip) {
+	if !s.srvLimit.Take(clientKey(r)) {
 		s.log.Info("server passkey login refused: rate limit", "ip", ip)
 		s.jsonError(w, r, http.StatusTooManyRequests, "login.error.ratelimit")
 		return
 	}
-	s.srvLimit.Fail(ip)
 	parsed, cred, err := s.verifyServerPasskey(r, ce)
 	if err != nil {
 		s.log.Warn("server login with a passkey failed", logAttrs([]any{"ip", ip}, webauthnErrAttrs(err))...)
@@ -169,21 +171,25 @@ func (s *Server) passkeyLoginFinish(w http.ResponseWriter, r *http.Request) {
 	if err := s.passkeys.Used(cred.ID, cred.Authenticator.SignCount); err != nil {
 		s.log.Error("saving the server passkeys", "err", err)
 	}
-	s.srvLimit.Reset(ip)
-	ss := s.startServerSession(w, r, "passkey", k.Label)
+	s.srvLimit.Reset(clientKey(r))
+	ss := s.startServerSession(w, r, "passkey", &k)
 	if ss == nil {
 		s.jsonError(w, r, http.StatusInternalServerError, "login.error.audit")
 		return
 	}
 	r = r.WithContext(audit.WithActor(audit.WithClient(r.Context(), ip), ss.Actor))
 	redirect := "/"
-	if prf := prfResult(parsed.ClientExtensionResults); prf != nil {
+	prf := prfResult(parsed.ClientExtensionResults)
+	switch {
+	case s.cfg.WebAuthn.KeepLocked:
+		clear(prf)
+	case prf != nil:
 		opened := s.openWithServerPasskey(w, r, ss.ID, &k, prf)
 		clear(prf)
 		if len(opened) == 1 {
 			redirect = dbPath(opened[0])
 		}
-	} else {
+	default:
 		s.log.Debug("server passkey login: no PRF output; no database is opened with it", "passkey", k.Label, "ip", ip)
 	}
 	s.writeJSON(w, http.StatusOK, map[string]any{"redirect": redirect, "signal": s.serverSignal()})
@@ -317,6 +323,9 @@ func (s *Server) passkeysPage(w http.ResponseWriter, r *http.Request) {
 			p.Data["Signal"] = signalJSON(s.serverSignal())
 		}
 	}
+	if e := r.URL.Query().Get("error"); strings.HasPrefix(e, "login.error.") {
+		p.Data["Dialog"], p.Data["DialogError"] = r.URL.Query().Get("dialog"), e
+	}
 	if n := r.URL.Query().Get("notice"); n == "added" || n == "removed" {
 		p.Notice = "passkeys.notice." + n
 	}
@@ -327,8 +336,8 @@ func (s *Server) passkeysPage(w http.ResponseWriter, r *http.Request) {
 // limit, with at most two Argon2id runs at a time. It returns "" or the
 // message key and HTTP status of the failure.
 func (s *Server) checkServerPassword(r *http.Request, pw []byte) (string, int) {
-	ip := clientIP(r)
-	if s.srvLimit.Blocked(ip) {
+	key := clientKey(r)
+	if s.srvLimit.Blocked(key) {
 		return "login.error.ratelimit", http.StatusTooManyRequests
 	}
 	// Argon2id takes 64 MiB per run: limit the runs in parallel, and count
@@ -340,11 +349,26 @@ func (s *Server) checkServerPassword(r *http.Request, pw []byte) (string, int) {
 	default:
 		return "login.error.busy", http.StatusTooManyRequests
 	}
-	s.srvLimit.Fail(ip)
+	// Many wrong passwords, from whatever addresses: someone is guessing.
+	// Every check then takes longer, holding its slot, instead of shutting
+	// everybody out.
+	if s.srvAll.Blocked("") {
+		t := time.NewTimer(slowLogin)
+		defer t.Stop()
+		select {
+		case <-t.C:
+		case <-r.Context().Done():
+			return "login.error.busy", http.StatusTooManyRequests
+		}
+	}
+	if !s.srvLimit.Take(key) {
+		return "login.error.ratelimit", http.StatusTooManyRequests
+	}
 	if !auth.CheckPassword(s.cfg.PasswordHash, pw) {
+		s.srvAll.Fail("")
 		return "login.error.password", http.StatusUnauthorized
 	}
-	s.srvLimit.Reset(ip)
+	s.srvLimit.Reset(key)
 	return "", http.StatusOK
 }
 
@@ -508,10 +532,22 @@ func (s *Server) storeServerPasskey(w http.ResponseWriter, r *http.Request, pars
 	return k, true
 }
 
-// passkeyDelete removes a passkey from the server login.
+// passkeyDelete removes a passkey from the server login and signs out who
+// used it to sign in, in other browsers: it may be on a lost device. Like
+// adding one it needs the server password: browsers forget a removed
+// passkey.
 func (s *Server) passkeyDelete(w http.ResponseWriter, r *http.Request) {
 	if s.passkeys == nil {
 		http.NotFound(w, r)
+		return
+	}
+	pw := []byte(r.PostFormValue("password"))
+	defer clear(pw)
+	if key, _ := s.checkServerPassword(r, pw); key != "" {
+		if key == "login.error.password" {
+			s.log.Warn("removing a server passkey: wrong server password", "ip", clientIP(r))
+		}
+		http.Redirect(w, r, "/passkeys?dialog="+url.QueryEscape(r.PathValue("id"))+"&error="+key, http.StatusSeeOther)
 		return
 	}
 	label := r.PathValue("id")
@@ -535,7 +571,13 @@ func (s *Server) passkeyDelete(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	s.log.Info("server passkey removed", "label", k.Label, "ip", clientIP(r))
+	cur := serverSession(r).ID
+	n := s.auth.EndWhere("passkey removed", func(ss *auth.ServerSession) bool { return ss.Passkey == k.ID && ss.ID != cur })
+	// Databases may have been opened with it in other logins.
+	s.dbs.EndWhere("passkey removed", func(ds *session.Session) bool {
+		return ds.ServerID != cur && bytes.Equal(ds.Credential(), k.CredentialID)
+	})
+	s.log.Info("server passkey removed", "label", k.Label, "ip", clientIP(r), "sessions_ended", n)
 	http.Redirect(w, r, "/passkeys?notice=removed", http.StatusSeeOther)
 }
 

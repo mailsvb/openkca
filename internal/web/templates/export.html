@@ -15,7 +15,7 @@
      its option) and opens "Show as" in the overlay (exportshow), which has
      to be on the page next to the form. */}}
 {{define "exportform"}}{{$f := .F}}{{$db := .DB}}{{$eff := $f.Effective}}
-  <form method="post" action="/db/{{$db}}/export" class="stack wide" data-export-form>
+  <form method="post" action="/db/{{$db}}/export" class="stack wide" data-export-form data-auth-if="option[data-private]:checked">
     <p class="error" role="alert" data-export-error hidden></p>
     <input type="hidden" name="csrf" value="{{$.CSRF}}">
     {{range $f.IDs}}<input type="hidden" name="id" value="{{.}}">{{end}}

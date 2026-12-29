@@ -85,7 +85,7 @@
 <hr class="menu-sep">{{end}}
 <form method="post" action="/db/{{$db}}/connectors/{{$c.ID}}/toggle">{{template "backhidden" .}}
   <button type="submit" class="menu-item">{{if $c.Enabled}}{{template "icon" "alert-circle"}}{{T "connector.disable"}}{{else}}{{template "icon" "check-circle"}}{{T "connector.enable"}}{{end}}</button></form>
-{{if eq $c.Type "est"}}<form method="post" action="/db/{{$db}}/connectors/{{$c.ID}}/password">{{template "backhidden" .}}
+{{if eq $c.Type "est"}}<form method="post" action="/db/{{$db}}/connectors/{{$c.ID}}/password" data-auth>{{template "backhidden" .}}
   <button type="submit" class="menu-item">{{template "icon" "password"}}{{T "connector.newpassword"}}</button></form>{{end}}
 <hr class="menu-sep">
 <a class="menu-item danger" href="/db/{{$db}}/connectors/{{$c.ID}}?dialog=delete" data-open-dialog="dlg-{{.Data.P}}delete">{{template "icon" "trash"}}{{T "connector.delete"}}</a>

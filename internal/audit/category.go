@@ -7,7 +7,7 @@ import "strings"
 var Categories = []string{"access", "keys", "certs", "ca", "connectors", "database", "audit", "server"}
 
 var categoryPrefixes = map[string][]string{
-	"access": {"database.unlock", "database.background_", "method.", "backupcode.", "server.login", "server.logout",
+	"access": {"database.unlock", "database.lock", "database.background_", "method.", "backupcode.", "server.login", "server.logout",
 		"server.passkey_"},
 	"keys":       {"key.", "pgp."},
 	"certs":      {"cert.", "request.", "template.", "item.", "items."},
