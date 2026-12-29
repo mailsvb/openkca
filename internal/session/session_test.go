@@ -3,6 +3,8 @@ package session
 import (
 	"context"
 	"errors"
+	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -55,7 +57,7 @@ func TestKeyringWiped(t *testing.T) {
 	if !locked(kr) || locked(kr2) {
 		t.Fatal("old keyring not wiped on replacement")
 	}
-	m.EndServer("srv")
+	m.EndServer("srv", "test")
 	if !locked(kr2) || sess.Keyring() != nil {
 		t.Fatal("keyring not wiped when the server session ended")
 	}
@@ -96,8 +98,69 @@ func TestConfirm(t *testing.T) {
 	if !s.Confirmed() || s.Method() != "m1" || time.Until(s.ConfirmedUntil()) > ConfirmFor {
 		t.Fatal("confirmation not recorded")
 	}
-	m.End(s.ID)
+	m.End(s.ID, "test")
 	if s.Confirmed() {
 		t.Fatal("confirmation survives the end of the session")
 	}
+}
+
+// Requests of one browser arrive in parallel, next to the sweep (for the
+// race detector).
+func TestGetParallel(t *testing.T) {
+	m := NewManager(time.Hour)
+	s := m.Create("srv", "db", nil, nil, nil)
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Go(func() {
+			for range 200 {
+				if m.Get(s.ID, "srv", "db") == nil {
+					t.Error("session gone")
+				}
+				m.Sweep()
+			}
+		})
+	}
+	wg.Wait()
+}
+
+// OnEnd is told about sessions that had their database open, while it still
+// is; ending a method's sessions leaves the others and the one kept.
+func TestEndReasons(t *testing.T) {
+	st, h := handle(t)
+	m := NewManager(time.Hour)
+	var got []string
+	m.OnEnd = func(s *Session, reason string) {
+		actor, client := s.User()
+		if err := s.Handle.Audit(context.Background(), "database.lock", 0, reason); err != nil {
+			t.Error(err)
+		}
+		got = append(got, actor+" "+client+" "+reason)
+	}
+	open := func(method, actor string) *Session {
+		kr, err := h.Unlock(context.Background(), []byte("password"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		hd, err := st.Acquire(context.Background(), "db")
+		if err != nil {
+			t.Fatal(err)
+		}
+		s := m.Create("srv", "db", hd, kr, nil)
+		s.SetMethod(method)
+		s.SetUser(actor, "192.0.2.1")
+		return s
+	}
+	a, b, c := open("m1", "a"), open("m1", "b"), open("m2", "c")
+	m.EndMethod("db", "m1", a.ID, "method removed")
+	if m.Get(b.ID, "srv", "db") != nil || m.Get(a.ID, "srv", "db") == nil || m.Get(c.ID, "srv", "db") == nil {
+		t.Fatal("wrong sessions ended")
+	}
+	m.Create("srv", "waiting.xdb", nil, nil, nil) // nothing open yet: not reported
+	m.CloseAll()
+	slices.Sort(got)
+	want := []string{"a 192.0.2.1 server stopped", "b 192.0.2.1 method removed", "c 192.0.2.1 server stopped"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("ended: %q", got)
+	}
+	h.Release()
 }

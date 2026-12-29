@@ -110,7 +110,8 @@ func (s *Server) ocspResponder(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ds := dbSession(r)
-	if s.keyLimit.Blocked(ds.ID) {
+	keyTry, ok := s.tryKeyPassword(r, ds)
+	if !ok {
 		s.afterItem(w, r, ca.ID, "error=item.error.ratelimit")
 		return
 	}
@@ -119,9 +120,9 @@ func (s *Server) ocspResponder(w http.ResponseWriter, r *http.Request) {
 		days = store.OCSPManualResponderDays
 	}
 	err := ds.Handle.IssueOCSPResponder(r.Context(), ca.ID, days, ds.Keyring(), keyPasswords(r, snap))
+	keyTry(err)
 	switch {
 	case errors.Is(err, store.ErrNeedKeyPassword), errors.Is(err, pki.ErrWrongPassword):
-		s.keyLimit.Fail(ds.ID)
 		s.afterItem(w, r, ca.ID, "error=item.error.keypass&dialog=ocsp")
 		return
 	case err != nil:
@@ -289,14 +290,15 @@ func (s *Server) crlNow(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ds := dbSession(r)
-	if s.keyLimit.Blocked(ds.ID) {
+	keyTry, ok := s.tryKeyPassword(r, ds)
+	if !ok {
 		s.afterItem(w, r, ca.ID, "error=item.error.ratelimit")
 		return
 	}
 	_, err := ds.Handle.SignCRLNow(r.Context(), ca.ID, ds.Keyring(), keyPasswords(r, snap))
+	keyTry(err)
 	switch {
 	case errors.Is(err, store.ErrNeedKeyPassword), errors.Is(err, pki.ErrWrongPassword):
-		s.keyLimit.Fail(ds.ID)
 		s.afterItem(w, r, ca.ID, "error=item.error.keypass&dialog=crlnow")
 		return
 	case err != nil:

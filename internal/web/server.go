@@ -57,7 +57,8 @@ type Config struct {
 	PasswordHash string // argon2id hash of the server password
 	Catalog      *i18n.Catalog
 	IdleTimeout  time.Duration
-	MaxUpload    int64 // import size limit in bytes
+	MaxSession   time.Duration // how long a login lasts at most
+	MaxUpload    int64         // import size limit in bytes
 	Logger       *slog.Logger
 	// CRLAlerts returns the published CRLs that expire soon or expired.
 	CRLAlerts func() []pubserve.Alert
@@ -88,7 +89,9 @@ type Server struct {
 	store      *store.Store
 	auth       *auth.Sessions
 	dbs        *session.Manager
-	srvLimit   *auth.Limiter // server password, per client IP
+	srvLimit   *auth.Limiter // server password, per client (auth.ClientKey)
+	srvAll     *auth.Limiter // server password, all clients: slows down, see checkServerPassword
+	origins    http.CrossOriginProtection
 	dbLimit    *auth.Limiter // database passwords, per database
 	keyLimit   *auth.Limiter // own key passwords, per database session
 	loginSlots chan struct{} // concurrent server password checks
@@ -112,6 +115,9 @@ func New(cfg Config) (*Server, error) {
 	if cfg.IdleTimeout == 0 {
 		cfg.IdleTimeout = 30 * time.Minute
 	}
+	if cfg.MaxSession == 0 {
+		cfg.MaxSession = 12 * time.Hour
+	}
 	if cfg.MaxUpload == 0 {
 		cfg.MaxUpload = 256 << 20
 	}
@@ -124,6 +130,7 @@ func New(cfg Config) (*Server, error) {
 		auth:       auth.NewSessions(cfg.IdleTimeout),
 		dbs:        session.NewManager(cfg.IdleTimeout),
 		srvLimit:   auth.NewLimiter(5, time.Minute),
+		srvAll:     auth.NewLimiter(30, time.Minute),
 		dbLimit:    auth.NewLimiter(5, time.Minute),
 		keyLimit:   auth.NewLimiter(5, time.Minute),
 		loginSlots: make(chan struct{}, 2),
@@ -163,11 +170,9 @@ func New(cfg Config) (*Server, error) {
 		Secure: isSecure, ClientCert: s.clientCert})
 	s.acme = acmeserver.New(acmeserver.Options{Background: cfg.Background, Log: cfg.Logger, ClientIP: clientIP,
 		Secure: isSecure, BaseURL: cfg.ACMEBaseURL})
-	s.auth.OnEnd = func(id string) {
-		s.dbs.EndServer(id)
-		s.inspect.end(id)
-		s.dh.end(id)
-	}
+	s.auth.Max = cfg.MaxSession
+	s.auth.OnEnd = s.serverSessionEnded
+	s.dbs.OnEnd = dbSessionEnded
 	if err := s.parseTemplates(); err != nil {
 		return nil, err
 	}
@@ -194,6 +199,7 @@ func (s *Server) Run(ctx context.Context) {
 			s.auth.Sweep()
 			s.dbs.Sweep()
 			s.srvLimit.Sweep()
+			s.srvAll.Sweep()
 			s.dbLimit.Sweep()
 			s.keyLimit.Sweep()
 			s.est.Sweep()
@@ -433,10 +439,40 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if !strings.HasPrefix(r.URL.Path, "/static/") {
 		h.Set("Cache-Control", "no-store")
 	}
+	// Another website must not send forms here, not even to the login, which
+	// has no CSRF token: it could use up a user's login attempts. EST and
+	// ACME clients are no browsers.
+	if !strings.HasPrefix(r.URL.Path, estserver.PathPrefix) && !strings.HasPrefix(r.URL.Path, acmeserver.PathPrefix) {
+		if err := s.origins.Check(r); err != nil {
+			s.log.Warn("request from another website refused", "path", r.URL.Path, "origin", r.Header.Get("Origin"),
+				"host", r.Host, "ip", clientIP(r))
+			http.Error(w, http.StatusText(http.StatusForbidden), http.StatusForbidden)
+			return
+		}
+	}
 	if r.Method == http.MethodPost {
 		w = &activityWriter{ResponseWriter: w, r: r}
 	}
 	s.mux.ServeHTTP(w, r)
+}
+
+// serverSessionEnded ends what belongs to a server session. A user who
+// signs out is recorded where that happens.
+func (s *Server) serverSessionEnded(ss *auth.ServerSession, reason string) {
+	s.dbs.EndServer(ss.ID, reason)
+	s.inspect.end(ss.ID)
+	s.dh.end(ss.ID)
+	if reason != auth.EndLogout {
+		ctx := audit.WithActor(audit.WithClient(context.Background(), ss.Client), ss.Actor)
+		s.auditServer(ctx, "server.logout", reason)
+	}
+}
+
+// dbSessionEnded records in a database's audit log that a user closed it,
+// or that it was closed for them.
+func dbSessionEnded(ds *session.Session, reason string) {
+	actor, client := ds.User()
+	ds.Handle.Audit(audit.WithActor(audit.WithClient(context.Background(), client), actor), "database.lock", 0, reason)
 }
 
 type ctxKey int
@@ -470,6 +506,9 @@ func clientIP(r *http.Request) string {
 	}
 	return remoteIP(r)
 }
+
+// clientKey is what the client's failed logins count under.
+func clientKey(r *http.Request) string { return auth.ClientKey(clientIP(r)) }
 
 // isSecure reports whether the client sent the request over TLS.
 func isSecure(r *http.Request) bool {
@@ -639,7 +678,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	// Nobody is signed in yet: refuse before reading the form, and read no
 	// more than a password needs (a larger multipart form would be spooled
 	// to the system temp folder).
-	if s.srvLimit.Blocked(clientIP(r)) {
+	if s.srvLimit.Blocked(clientKey(r)) {
 		p.Error = "login.error.ratelimit"
 		s.render(w, r, http.StatusTooManyRequests, "login", p)
 		return
@@ -656,7 +695,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		s.render(w, r, status, "login", p)
 		return
 	}
-	ss := s.startServerSession(w, r, "password", "")
+	ss := s.startServerSession(w, r, "password", nil)
 	if ss == nil {
 		p.Error = "login.error.audit"
 		s.render(w, r, http.StatusInternalServerError, "login", p)
@@ -668,13 +707,13 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/", http.StatusSeeOther)
 }
 
-// startServerSession logs the browser in after a password or passkey. It
+// startServerSession logs the browser in after a password or passkey (k). It
 // returns nil when the login cannot be recorded in the audit log: then
 // there is none.
-func (s *Server) startServerSession(w http.ResponseWriter, r *http.Request, method, label string) *auth.ServerSession {
-	actor := method
-	if label != "" {
-		actor = fmt.Sprintf("%s %q", method, label)
+func (s *Server) startServerSession(w http.ResponseWriter, r *http.Request, method string, k *auth.Passkey) *auth.ServerSession {
+	actor, passkey := method, ""
+	if k != nil {
+		actor, passkey = fmt.Sprintf("%s %q", method, k.Label), k.ID
 	}
 	ctx := audit.WithActor(audit.WithClient(r.Context(), clientIP(r)), actor)
 	if err := s.auditServer(ctx, "server.login", actor); err != nil {
@@ -684,11 +723,11 @@ func (s *Server) startServerSession(w http.ResponseWriter, r *http.Request, meth
 	if c, err := r.Cookie(authCookie); err == nil {
 		s.auth.End(c.Value)
 	}
-	ss := s.auth.Create(actor)
+	ss := s.auth.Create(actor, passkey, clientIP(r))
 	s.setCookie(w, r, authCookie, ss.ID, "/", 0)
 	attrs := []any{"ip", clientIP(r), "method", method}
-	if label != "" {
-		attrs = append(attrs, "passkey", label)
+	if k != nil {
+		attrs = append(attrs, "passkey", k.Label)
 	}
 	s.log.Info("server login", attrs...)
 	return ss
@@ -745,26 +784,21 @@ func (s *Server) dbLogin(w http.ResponseWriter, r *http.Request) {
 	back := func(key string) {
 		http.Redirect(w, r, "/?db="+url.QueryEscape(name)+"&error="+key, http.StatusSeeOther)
 	}
-	if s.dbLimit.Blocked(name) {
+	// Count the attempt before the (slow) check, as for the server login.
+	if !s.dbLimit.Take(name) {
 		back("dblogin.error.ratelimit")
 		return
 	}
 	openErr := func(err error) {
 		s.log.Warn("database open failed", "db", name, "err", err)
-		switch {
-		case errors.Is(err, pki.ErrWrongPassword):
+		if errors.Is(err, pki.ErrWrongPassword) {
 			s.log.Warn("database login failed", "db", name, "ip", clientIP(r))
 			back("dblogin.error.password")
-		case errors.Is(err, store.ErrLocked):
-			back("dblogin.error.locked")
-		case errors.Is(err, os.ErrNotExist):
-			back("dblogin.error.missing")
-		default:
-			back("dblogin.error.unsupported")
+			return
 		}
+		s.dbLimit.Forgive(name) // nobody guessed anything
+		back(openErrorKey(err))
 	}
-	// Count the attempt before the (slow) check, as for the server login.
-	s.dbLimit.Fail(name)
 	pw := []byte(r.PostFormValue("password"))
 	defer clear(pw)
 	if r.PostFormValue("method") == "backup_code" && !store.IsXCAName(name) {
@@ -835,6 +869,18 @@ func (s *Server) dbLogin(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, dbPath(name), http.StatusSeeOther)
 }
 
+// openErrorKey is the message for a database that cannot be opened,
+// whatever its password.
+func openErrorKey(err error) string {
+	switch {
+	case errors.Is(err, store.ErrLocked):
+		return "dblogin.error.locked"
+	case errors.Is(err, os.ErrNotExist):
+		return "dblogin.error.missing"
+	}
+	return "dblogin.error.unsupported"
+}
+
 // convertingPage shows the progress of an import; htmx polls it. When
 // the import has finished, the browser gets a session on the new OpenKCA
 // database and continues there; when it failed, the session ends.
@@ -846,7 +892,7 @@ func (s *Server) convertingPage(w http.ResponseWriter, r *http.Request) {
 	}
 	conv := ds.Conversion()
 	failed := func() {
-		s.dbs.End(ds.ID)
+		s.dbs.End(ds.ID, "import failed")
 		s.setCookie(w, r, dbCookie, "", dbPath(ds.DBName), -1)
 		s.redirect(w, r, "/?db="+url.QueryEscape(ds.DBName)+"&error=dblogin.error.upgrade")
 	}
@@ -885,9 +931,11 @@ func (s *Server) convertingPage(w http.ResponseWriter, r *http.Request) {
 			failed()
 			return
 		}
-		s.dbs.End(ds.ID)
+		s.dbs.End(ds.ID, "imported")
 		s.setCookie(w, r, dbCookie, "", dbPath(ds.DBName), -1)
 		nds := s.dbs.Create(serverSession(r).ID, rep.Target, h, kr, nil)
+		nds.SetUser(serverSession(r).Actor, clientIP(r))
+		nds.Confirm() // the password was typed when the import began
 		s.setCookie(w, r, dbCookie, nds.ID, dbPath(rep.Target), 0)
 		q := "?notice=converted&name=" + url.QueryEscape(ds.DBName)
 		if n := rep.OwnPassLegacy + rep.Unopened; n > 0 {
@@ -914,7 +962,7 @@ func (s *Server) redirect(w http.ResponseWriter, r *http.Request, target string)
 
 func (s *Server) dbLogout(w http.ResponseWriter, r *http.Request) {
 	ds := dbSession(r)
-	s.dbs.End(ds.ID)
+	s.dbs.End(ds.ID, "closed")
 	s.setCookie(w, r, dbCookie, "", dbPath(ds.DBName), -1)
 	http.Redirect(w, r, "/", http.StatusSeeOther)
 }
@@ -932,3 +980,7 @@ func (s *Server) fail(w http.ResponseWriter, r *http.Request, err error) {
 // browser may add a passkey without typing it again (a variable for
 // tests).
 var upgradeWindow = 2 * time.Minute
+
+// slowLogin is how much longer a check of the server password takes while
+// many of them fail (a variable for tests).
+var slowLogin = time.Second

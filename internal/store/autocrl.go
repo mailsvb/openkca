@@ -4,8 +4,10 @@ import (
 	"context"
 	"crypto/x509"
 	"encoding/asn1"
+	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -120,10 +122,14 @@ func (h *Handle) SignDueCRLs(ctx context.Context, kr *vault.Keyring, now time.Ti
 		}
 	}
 	sort.Slice(cas, func(i, j int) bool { return cas[i].ID < cas[j].ID })
+	maps.DeleteFunc(h.crlFailed, func(id int64, _ string) bool {
+		return !slices.ContainsFunc(cas, func(c *db.Cert) bool { return c.ID == id })
+	})
 	var signed []int64
 	for _, ca := range cas {
 		due, why := CRLDue(snap, ca, newest[ca.ID], now)
 		if !due {
+			delete(h.crlFailed, ca.ID) // signed by hand meanwhile
 			continue
 		}
 		// The snapshot may have changed with the previous CA's CRL.
@@ -148,6 +154,33 @@ func (h *Handle) SignDueCRLs(ctx context.Context, kr *vault.Keyring, now time.Ti
 		signed = append(signed, ca.ID)
 	}
 	return signed, nil
+}
+
+// AutoFailures returns what the last SignDueCRLs and RenewOCSPResponders
+// could not do for single CAs, nil for nothing.
+func (h *Handle) AutoFailures() error {
+	names := func(id int64) string { return fmt.Sprintf("item %d", id) }
+	if snap, err := h.Snapshot(context.Background()); err == nil {
+		names = func(id int64) string {
+			if c := findCert(snap, id); c != nil {
+				return c.Name
+			}
+			return fmt.Sprintf("item %d", id)
+		}
+	}
+	var errs []error
+	add := func(what string, failed map[int64]string) {
+		for _, id := range slices.Sorted(maps.Keys(failed)) {
+			errs = append(errs, fmt.Errorf("%s for %s: %s", what, names(id), failed[id]))
+		}
+	}
+	h.crlMu.Lock()
+	add("CRL", h.crlFailed)
+	h.crlMu.Unlock()
+	h.ocspMu.Lock()
+	add("OCSP responder", h.ocspFailed)
+	h.ocspMu.Unlock()
+	return errors.Join(errs...)
 }
 
 // SignCRLNow signs a new CRL for a CA with its defaults (the one-click

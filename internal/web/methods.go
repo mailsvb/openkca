@@ -86,6 +86,11 @@ func (s *Server) methodsData(r *http.Request) (map[string]any, error) {
 	if f, ok := s.cfg.Background.Failure(ds.DBName); ok {
 		data["BackgroundFailure"] = &f
 	}
+	if d := s.cfg.Background.Get(ds.DBName); d != nil {
+		if st := d.Status(); !st.LastRun.IsZero() {
+			data["BackgroundRun"] = &st
+		}
+	}
 	return data, nil
 }
 
@@ -233,7 +238,7 @@ func (s *Server) newMethodPage(w http.ResponseWriter, r *http.Request) {
 var methodErrors = map[string]bool{"confirm": true, "confirm_password": true, "mismatch": true, "short": true,
 	"label": true, "toomany": true, "last": true, "configured": true, "notpassword": true,
 	"background": true, "rekey_password": true, "ratelimit": true,
-	"background_on": true, "background_off": true, "background_unavailable": true, "config": true}
+	"background_on": true, "background_off": true, "background_unavailable": true, "config": true, "password_file": true}
 
 func methodErrorKey(e string) string {
 	if methodErrors[e] {
@@ -280,6 +285,20 @@ func (s *Server) confirmed(w http.ResponseWriter, r *http.Request) bool {
 		return true
 	}
 	s.backWith(w, r, "reauth=1")
+	return false
+}
+
+// confirmedAt is confirmed for a form without a dialog of its own: outside
+// the window it returns to page, which asks to authenticate.
+func (s *Server) confirmedAt(w http.ResponseWriter, r *http.Request, page string) bool {
+	if dbSession(r).Confirmed() {
+		return true
+	}
+	sep := "?"
+	if strings.Contains(page, "?") {
+		sep = "&"
+	}
+	http.Redirect(w, r, page+sep+"reauth=1", http.StatusSeeOther)
 	return false
 }
 
@@ -378,7 +397,8 @@ func (s *Server) confirmPassword(w http.ResponseWriter, r *http.Request) {
 		}
 		http.Redirect(w, r, back+sep+"reauth=1&reauth_error="+key, http.StatusSeeOther)
 	}
-	if s.keyLimit.Blocked(ds.ID) {
+	// Counted before the (slow) check, as for the logins.
+	if !s.keyLimit.Take(ds.ID) {
 		fail(http.StatusTooManyRequests, "ratelimit")
 		return
 	}
@@ -387,11 +407,11 @@ func (s *Server) confirmPassword(w http.ResponseWriter, r *http.Request) {
 	kr, err := ds.Handle.Unlock(r.Context(), pw)
 	if err != nil {
 		if isWrongSecret(err) {
-			s.keyLimit.Fail(ds.ID)
 			ds.Handle.AuditFailure(r.Context(), "database.unlock_failed", 0, "confirmation with a password")
 			fail(http.StatusUnauthorized, "confirm_password")
 			return
 		}
+		s.keyLimit.Forgive(ds.ID)
 		s.fail(w, r, err)
 		return
 	}
@@ -456,6 +476,7 @@ func (s *Server) changeMethodPassword(w http.ResponseWriter, r *http.Request) {
 		s.methodError(w, r, err)
 		return
 	}
+	s.dbs.EndMethod(ds.DBName, r.PathValue("id"), ds.ID, "password changed")
 	s.recovered(r, ds)
 	s.log.Info("database password changed", "db", ds.DBName, "ip", clientIP(r))
 	s.methodsBack(w, r, "notice=password")
@@ -482,6 +503,7 @@ func (s *Server) removeMethod(w http.ResponseWriter, r *http.Request) {
 		s.methodError(w, r, err)
 		return
 	}
+	s.dbs.EndMethod(ds.DBName, r.PathValue("id"), ds.ID, "unlock method removed")
 	s.log.Info("unlock method removed", "db", ds.DBName, "ip", clientIP(r))
 	s.methodsBack(w, r, "notice=removed")
 }
@@ -509,7 +531,7 @@ func (s *Server) rekey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ds := dbSession(r)
-	if s.keyLimit.Blocked(ds.ID) {
+	if !s.keyLimit.Take(ds.ID) {
 		s.failBack(w, r, "ratelimit")
 		return
 	}
@@ -518,15 +540,16 @@ func (s *Server) rekey(w http.ResponseWriter, r *http.Request) {
 	kr, err := ds.Handle.ReplaceDataKey(r.Context(), pw)
 	if err != nil {
 		if isWrongSecret(err) {
-			s.keyLimit.Fail(ds.ID)
 			s.failBack(w, r, "rekey_password")
 			return
 		}
+		s.keyLimit.Forgive(ds.ID)
 		s.methodError(w, r, err)
 		return
 	}
 	// Other sessions on this database hold the old data key.
-	s.dbs.EndDatabase(ds.DBName, ds.ID)
+	s.keyLimit.Reset(ds.ID)
+	s.dbs.EndDatabase(ds.DBName, ds.ID, "data key replaced")
 	ds.SetKeyring(kr)
 	if ms, err := ds.Handle.Methods(r.Context()); err == nil && len(ms) == 1 {
 		ds.SetMethod(ms[0].UUID)

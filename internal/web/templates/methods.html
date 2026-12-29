@@ -60,6 +60,7 @@
   </tbody>
 </table>
 </div>
+{{with .Data.BackgroundRun}}<p class="small{{if .Err}} warn{{else}} muted{{end}}" data-background-run>{{T "methods.background.run" (time .LastRun)}}{{if .Err}} {{T "methods.background.run.failed" (time .Since) .Err}}{{end}}</p>{{end}}
 <p class="muted small">{{T "methods.remove.help"}}</p>
 
 {{range .Data.Methods}}{{$id := print "method-" .UUID}}{{$open := eq $dlg $id}}

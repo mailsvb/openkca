@@ -252,7 +252,7 @@
 {{template "dialogfoot"}}
 {{template "dlg" (dict "ID" "dbdlg-dump" "Open" (eq $h.Dialog "dump") "Error" $h.DialogError "Icon" "download" "Title" "dump.heading" "Sub" $h.Label)}}
       <p class="muted small">{{T "dump.help"}}</p>
-      <form method="post" action="/db/{{$db}}/dump" data-dump-form>
+      <form method="post" action="/db/{{$db}}/dump" data-dump-form data-auth>
         <input type="hidden" name="csrf" value="{{$csrf}}">
         <input type="hidden" name="back" value="{{$h.Here}}">
         <input type="hidden" name="dialog" value="dump">

@@ -114,6 +114,7 @@ databases:
 | `tls_key`        |          | PEM key for `tls_cert`                                           |
 | `trusted_proxies`|          | IP addresses or CIDR ranges of reverse proxies whose `X-Forwarded-For` and `X-Forwarded-Proto` count |
 | `idle_timeout`   | `30m`    | idle timeout of server and database sessions                     |
+| `max_session`    | `12h`    | how long a login lasts at most, also while it is used            |
 | `max_upload_mb`  | `256`    | largest upload (database file or items to import), in MB         |
 | `password_hash`  | required | argon2id hash of the server password, from `openkca setup` or `openkca set-password` |
 | `webauthn`       |          | security keys and passkeys as unlock methods, and passkeys for the server login (below) |
@@ -122,6 +123,7 @@ databases:
 | -------------- | ------- | ------- |
 | `rp_id`   |  | the host name users open OpenKCA with (a domain name, not an IP address); without it security keys and passkeys are off |
 | `rp_name` | `OpenKCA` | the name authenticators show |
+| `open_databases` | `true` | a server passkey opens the databases that let it at the server login; `false`: only in the database's own login |
 | `origins` | `https://<rp_id>` and `https://<rp_id>:<port of listen>` (with `https: false` only `https://<rp_id>`) | `https://` origins on `rp_id` or a subdomain that may use them |
 
 Security keys and passkeys are bound to `rp_id`: one added under
@@ -181,7 +183,8 @@ If connectors refuse requests with 403 because of the proxy, the log names
 its address once and a connector's page opened through it says what to
 change.
 
-The proxy must pass on these headers:
+The proxy must pass on these headers. With another `Host`, OpenKCA may also
+refuse the forms of older browsers as sent by another website:
 
 | Header              | Value                  | Without it |
 | ------------------- | ---------------------- | ---------- |
@@ -248,6 +251,7 @@ Each entry of `databases` names one OpenKCA database:
 | `type`     | `file`, the only type: a `.okca` file                                        |
 | `path`     | the file, relative to the data folder; may be in a subfolder, never outside it   |
 | `password` | optional: the database's background secret or one of its passwords, to keep it open in the background |
+| `password_file` | instead of `password`: a file that holds it (below) |
 
 A database with a `password` is opened when OpenKCA starts and stays open
 with its data key unlocked, so that OpenKCA can do CA work on it on its own.
@@ -293,6 +297,29 @@ data key cannot be replaced while a database is open in the background,
 since that would leave the background session behind. Other unlock methods
 can be added and removed as usual. Keep a configuration file with passwords
 readable by its owner only; OpenKCA warns at startup otherwise.
+
+With `password_file` the password comes from a file of its own, relative to
+the configuration file's folder: for a configuration that is read-only or
+not secret. A line break at its end is ignored. It can be a mounted
+Kubernetes or Docker secret, or a systemd credential:
+
+```ini
+# systemctl edit openkca
+[Service]
+LoadCredential=homelab:/etc/openkca/homelab.secret
+```
+
+```yaml
+    password_file: ${CREDENTIALS_DIRECTORY}/homelab
+```
+
+OpenKCA never writes such a file, so the background of that database is
+turned on and off in the configuration, not in the web UI. Give the
+database a password of its own for this (Unlock methods → Create →
+Password), so that it can be replaced alone.
+
+The Unlock methods page shows when the background work of a database last
+ran and what it could not do, such as signing a CA's CRL.
 
 A database without `password` is only listed under its name, also while its
 file is missing. Configured

@@ -37,12 +37,12 @@
 </section>
 <section class="card">
   <h2>{{T "pgpkey.download"}}</h2>
-  <form method="post" action="/db/{{$db}}/item/{{$id}}/pgp" class="stack wide">
+  <form method="post" action="/db/{{$db}}/item/{{$id}}/pgp" class="stack wide" data-auth-if="input[data-private]:checked">
     <input type="hidden" name="csrf" value="{{$csrf}}">
     <fieldset class="formats">
       <legend>{{T "export.format"}}</legend>
       {{range $f.Flavors}}{{if or $f.Private (or (eq . "public") (eq . "binary"))}}
-      <label class="format"><input type="radio" name="format" value="{{.}}"{{if eq . $f.Flavor}} checked{{end}} required>
+      <label class="format"><input type="radio" name="format" value="{{.}}"{{if or (eq . "bundle") (eq . "secret")}} data-private{{end}}{{if eq . $f.Flavor}} checked{{end}} required>
         <span><strong>{{T (print "pgpkey.flavor." .)}}</strong><br>
         <span class="muted small">{{T (print "pgpkey.flavor." . ".help")}}</span></span></label>
       {{end}}{{end}}

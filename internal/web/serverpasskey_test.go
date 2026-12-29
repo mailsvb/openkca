@@ -148,7 +148,7 @@ func TestServerPasskeys(t *testing.T) {
 			macID = k.ID
 		}
 	}
-	resp, err := c.PostForm(ts.URL+"/passkeys/"+macID+"/delete", url.Values{"csrf": {csrf}})
+	resp, err := c.PostForm(ts.URL+"/passkeys/"+macID+"/delete", url.Values{"csrf": {csrf}, "password": {serverPassword}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -232,6 +232,7 @@ func TestServerPasskeyLogging(t *testing.T) {
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("X-CSRF-Token", csrf)
 	req.Header.Set("Origin", "https://elsewhere.example")
+	req.Header.Set("Sec-Fetch-Site", "same-origin") // a proxy that does not pass on Host
 	resp, err := c.Do(req)
 	if err != nil {
 		t.Fatal(err)

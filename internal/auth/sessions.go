@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/base64"
+	"net/netip"
 	"sync"
 	"time"
 )
@@ -23,6 +24,9 @@ type ServerSession struct {
 	CSRF     string
 	Lang     string // explicit language choice, "" = Accept-Language
 	Actor    string // how the user signed in, for the audit log: "password" or `passkey "<name>"`
+	Passkey  string // the ID of the server passkey it was opened with, "" for the password
+	Client   string // the address the user signed in from, for the audit log
+	created  time.Time
 	lastSeen time.Time
 
 	mu sync.Mutex
@@ -64,13 +68,39 @@ func (s *ServerSession) CSRFOK(token string) bool {
 
 // Sessions is the in-memory store of server sessions.
 type Sessions struct {
-	Idle time.Duration
+	Idle time.Duration // ends a session that was not used for so long
+	Max  time.Duration // ends every session after so long, used or not; 0 = never
 
 	mu sync.Mutex
 	m  map[string]*ServerSession
 	// OnEnd is called (outside the lock) for every ended session, so that
-	// database sessions of the same browser end too.
-	OnEnd func(id string)
+	// database sessions of the same browser end too. reason is one of the
+	// End constants, or what EndWhere was given.
+	OnEnd func(ss *ServerSession, reason string)
+}
+
+// Why a session ended.
+const (
+	EndLogout = "signed out"
+	EndIdle   = "not used"
+	EndMax    = "maximum duration"
+)
+
+// expired returns why ss is over at now, "" while it is not.
+func (s *Sessions) expired(ss *ServerSession, now time.Time) string {
+	switch {
+	case now.Sub(ss.lastSeen) > s.Idle:
+		return EndIdle
+	case s.Max > 0 && now.Sub(ss.created) > s.Max:
+		return EndMax
+	}
+	return ""
+}
+
+func (s *Sessions) ended(ss *ServerSession, reason string) {
+	if s.OnEnd != nil {
+		s.OnEnd(ss, reason)
+	}
 }
 
 // NewSessions creates an empty store.
@@ -78,9 +108,12 @@ func NewSessions(idle time.Duration) *Sessions {
 	return &Sessions{Idle: idle, m: map[string]*ServerSession{}}
 }
 
-// Create starts a new session; actor says how the user signed in.
-func (s *Sessions) Create(actor string) *ServerSession {
-	ss := &ServerSession{ID: NewID(), CSRF: NewID(), Actor: actor, lastSeen: time.Now()}
+// Create starts a new session; actor says how the user signed in, passkey
+// is the ID of the server passkey they used ("" for the password) and
+// client their address.
+func (s *Sessions) Create(actor, passkey, client string) *ServerSession {
+	now := time.Now()
+	ss := &ServerSession{ID: NewID(), CSRF: NewID(), Actor: actor, Passkey: passkey, Client: client, created: now, lastSeen: now}
 	s.mu.Lock()
 	s.m[ss.ID] = ss
 	s.mu.Unlock()
@@ -91,50 +124,84 @@ func (s *Sessions) Create(actor string) *ServerSession {
 func (s *Sessions) Get(id string) *ServerSession {
 	s.mu.Lock()
 	ss, ok := s.m[id]
-	expired := ok && time.Since(ss.lastSeen) > s.Idle
-	if ok && !expired {
-		ss.lastSeen = time.Now()
-	}
-	if expired {
-		delete(s.m, id)
+	reason := ""
+	if ok {
+		now := time.Now()
+		if reason = s.expired(ss, now); reason == "" {
+			ss.lastSeen = now
+		} else {
+			delete(s.m, id)
+		}
 	}
 	s.mu.Unlock()
-	if expired && s.OnEnd != nil {
-		s.OnEnd(id)
+	if !ok {
+		return nil
 	}
-	if !ok || expired {
+	if reason != "" {
+		s.ended(ss, reason)
 		return nil
 	}
 	return ss
 }
 
-// End removes a session.
+// End removes a session because its user signed out.
 func (s *Sessions) End(id string) {
 	s.mu.Lock()
-	_, ok := s.m[id]
+	ss, ok := s.m[id]
 	delete(s.m, id)
 	s.mu.Unlock()
-	if ok && s.OnEnd != nil {
-		s.OnEnd(id)
+	if ok {
+		s.ended(ss, EndLogout)
 	}
 }
 
-// Sweep ends idle sessions; call it periodically.
+// EndWhere ends the sessions f picks, for reason, and returns how many.
+func (s *Sessions) EndWhere(reason string, f func(*ServerSession) bool) int {
+	return s.endWhere(func(ss *ServerSession) string {
+		if f(ss) {
+			return reason
+		}
+		return ""
+	})
+}
+
+// Sweep ends the sessions that are over; call it periodically.
 func (s *Sessions) Sweep() {
-	var ended []string
+	now := time.Now()
+	s.endWhere(func(ss *ServerSession) string { return s.expired(ss, now) })
+}
+
+// endWhere ends every session why returns a reason for.
+func (s *Sessions) endWhere(why func(*ServerSession) string) int {
+	ended := map[*ServerSession]string{}
 	s.mu.Lock()
 	for id, ss := range s.m {
-		if time.Since(ss.lastSeen) > s.Idle {
+		if reason := why(ss); reason != "" {
 			delete(s.m, id)
-			ended = append(ended, id)
+			ended[ss] = reason
 		}
 	}
 	s.mu.Unlock()
-	if s.OnEnd != nil {
-		for _, id := range ended {
-			s.OnEnd(id)
-		}
+	for ss, reason := range ended {
+		s.ended(ss, reason)
 	}
+	return len(ended)
+}
+
+// ClientKey is what a Limiter counts a client's address under. An IPv6
+// client has at least a /64 of addresses to itself, so it counts as a whole;
+// an IPv4 address counts alone, also when written as an IPv6 one.
+func ClientKey(ip string) string {
+	a, err := netip.ParseAddr(ip)
+	if err != nil {
+		return ip
+	}
+	a = a.Unmap().WithZone("")
+	if a.Is4() {
+		return a.String()
+	}
+	p, _ := a.Prefix(64)
+	return p.String()
 }
 
 // Limiter allows a fixed number of failures per key within a window.
@@ -170,6 +237,33 @@ func (l *Limiter) Blocked(key string) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return len(l.prune(key, time.Now())) >= l.Max
+}
+
+// Take counts an attempt before it is checked and reports whether it may
+// be made: false when key has used up its failures. Unlike Blocked and then
+// Fail, parallel attempts cannot pass it together. After a success call
+// Reset; when the attempt turned out to be none, Forgive.
+func (l *Limiter) Take(key string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	now := time.Now()
+	ts := l.prune(key, now)
+	if len(ts) >= l.Max {
+		return false
+	}
+	l.m[key] = append(ts, now)
+	return true
+}
+
+// Forgive takes back the last attempt counted for key.
+func (l *Limiter) Forgive(key string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if ts := l.m[key]; len(ts) > 1 {
+		l.m[key] = ts[:len(ts)-1]
+	} else {
+		delete(l.m, key)
+	}
 }
 
 // Fail records a failed attempt.

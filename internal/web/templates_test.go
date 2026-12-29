@@ -170,7 +170,7 @@ func TestMessageKeys(t *testing.T) {
 	for _, n := range []string{"created", "subkey", "removed"} {
 		keys = append(keys, "pgpkey.notice."+n)
 	}
-	for _, a := range []string{"database.create", "database.import", "database.unlock", "database.unlock_failed",
+	for _, a := range []string{"database.create", "database.import", "database.unlock", "database.unlock_failed", "database.lock",
 		"database.password", "database.options", "database.dump", "backup.purge", "key.generate", "key.extract",
 		"key.password_set", "key.password_reset", "key.export", "key.upgrade", "request.create", "request.signed",
 		"cert.issue", "cert.renew", "cert.revoke", "cert.unrevoke", "ca.revocation", "ca.revocation_delete",

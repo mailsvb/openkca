@@ -13,6 +13,10 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
+// ErrPasswordFile means that the database's password is in a file of its own
+// (password_file), which OpenKCA does not change.
+var ErrPasswordFile = errors.New("the database's password comes from its password_file")
+
 // SetDatabasePassword sets the password (or background secret) of the
 // database whose file is dbPath in the configuration file at file, and
 // leaves the rest of the file, comments included, as it is. A database not
@@ -30,6 +34,11 @@ func SetDatabasePassword(file, dbPath, name, password string) error {
 	}
 	base := filepath.Dir(file)
 	dataDir := filepath.Join(base, DataDirName)
+	if cur, err := Parse(b, base); err != nil {
+		return fmt.Errorf("%s: %w", file, err)
+	} else if d, ok := cur.database(dbPath); ok && d.PasswordFile != "" {
+		return fmt.Errorf("%s: %w", file, ErrPasswordFile)
+	}
 	out, err := setDatabasePassword(b, dataDir, dbPath, name, password)
 	if err != nil {
 		return fmt.Errorf("%s: %w", file, err)

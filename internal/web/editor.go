@@ -11,6 +11,7 @@ import (
 
 	"github.com/mailsvb/openkca/internal/db"
 	"github.com/mailsvb/openkca/internal/pki"
+	"github.com/mailsvb/openkca/internal/session"
 	"github.com/mailsvb/openkca/internal/store"
 	"github.com/mailsvb/openkca/internal/tmpl"
 )
@@ -737,6 +738,27 @@ func keyPasswords(r *http.Request, snap *db.Snapshot) store.KeyPasswords {
 		}
 	}
 	return kp
+}
+
+// tryKeyPassword counts a try of a key's own password (keyPasswords) before
+// it is checked, false when there were too many wrong ones. The caller
+// passes on what became of it: only a wrong password stays counted.
+func (s *Server) tryKeyPassword(r *http.Request, ds *session.Session) (done func(err error), ok bool) {
+	return s.tryPassword(ds, r.PostFormValue("keypass"))
+}
+
+func (s *Server) tryPassword(ds *session.Session, pw string) (done func(err error), ok bool) {
+	if pw == "" {
+		return func(error) {}, true
+	}
+	if !s.keyLimit.Take(ds.ID) {
+		return nil, false
+	}
+	return func(err error) {
+		if !errors.Is(err, store.ErrNeedKeyPassword) && !errors.Is(err, pki.ErrWrongPassword) {
+			s.keyLimit.Forgive(ds.ID)
+		}
+	}, true
 }
 
 // editorSubmit validates (htmx preview) or creates.

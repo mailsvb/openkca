@@ -18,7 +18,6 @@ import (
 	"github.com/mailsvb/openkca/internal/i18n"
 	"github.com/mailsvb/openkca/internal/session"
 	"github.com/mailsvb/openkca/internal/store"
-	"github.com/mailsvb/openkca/internal/vault"
 )
 
 // page is the data every template receives.
@@ -302,7 +301,7 @@ func (s *Server) header(r *http.Request, ds *session.Session) *dbHeader {
 		if s.webauthn != nil {
 			if ms, err := ds.Handle.Methods(r.Context()); err == nil {
 				h.Keys = slices.ContainsFunc(ms, func(m db.UnlockMethod) bool {
-					return m.Type == vault.SlotSecurityKey || m.Type == vault.SlotPasskey
+					return m.WebAuthn() && (!m.ServerPasskey() || s.serverPasskeyExists(m.CredentialID))
 				})
 			}
 		}
@@ -372,6 +371,11 @@ func (s *Server) dbAlerts(ctx context.Context, ds *session.Session, noBackup boo
 	if f, ok := s.cfg.Background.Failure(ds.DBName); ok {
 		out = append(out, dbAlert{ID: "backgroundfailed", Level: "error", Msg: "status.background", Arg: f.Err.Error(),
 			Link: base + "methods", LinkT: "status.background.link"})
+	}
+	if d := s.cfg.Background.Get(ds.DBName); d != nil {
+		if st := d.Status(); st.Err != "" {
+			out = append(out, dbAlert{ID: "backgroundrun", Level: "error", Msg: "status.backgroundrun", Arg: st.Err})
+		}
 	}
 	snap, err := ds.Handle.Snapshot(ctx)
 	if err != nil {

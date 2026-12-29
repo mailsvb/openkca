@@ -275,7 +275,7 @@ func (q *request) reply(status int, v any) error {
 // signature (RFC 8555, 6.2 to 6.5). byKey allows, and byBoth allows as
 // well, a signature with a key instead of an account.
 func (q *request) verify(byKey, byBoth bool) error {
-	ip := q.h.opt.ClientIP(q.Request)
+	ip := auth.ClientKey(q.h.opt.ClientIP(q.Request))
 	if q.h.badSigs.Blocked(ip) {
 		return rateLimited("too many refused requests, try again later", time.Minute)
 	}

@@ -29,6 +29,9 @@ type Session struct {
 	method     string    // the unlock method the session was opened with
 	confirmed  time.Time // until when changes to unlock methods are allowed
 	recovery   string    // see SetRecovery
+	credential string    // the WebAuthn credential ID it was opened with
+	actor      string    // who opened it, and from where
+	client     string
 }
 
 // ConfirmFor is how long a login or a re-confirmation allows changes to
@@ -87,6 +90,42 @@ func (s *Session) Recovery() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.recovery
+}
+
+// SetUser records who opened the session and from which address, for the
+// audit log.
+func (s *Session) SetUser(actor, client string) {
+	s.mu.Lock()
+	s.actor, s.client = actor, client
+	s.mu.Unlock()
+}
+
+// User returns what SetUser recorded.
+func (s *Session) User() (actor, client string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.actor, s.client
+}
+
+// SetCredential records the WebAuthn credential the session was opened
+// with.
+func (s *Session) SetCredential(id []byte) {
+	s.mu.Lock()
+	s.credential = string(id)
+	s.mu.Unlock()
+}
+
+// Credential returns the ID passed to SetCredential, nil for none.
+func (s *Session) Credential() []byte {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return []byte(s.credential)
+}
+
+func (s *Session) idle(max time.Duration) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return time.Since(s.lastSeen) > max
 }
 
 // Wipeable is per-session state that holds secrets (an import in review
@@ -158,6 +197,9 @@ func (s *Session) wipe() {
 // Manager holds all database sessions.
 type Manager struct {
 	Idle time.Duration
+	// OnEnd is called for every ended session that had its database open,
+	// before the database is released; reason says why it ended.
+	OnEnd func(s *Session, reason string)
 
 	mu sync.Mutex
 	m  map[string]*Session
@@ -187,10 +229,10 @@ func (m *Manager) Get(id, serverID, dbName string) *Session {
 		m.mu.Unlock()
 		return nil
 	}
-	if time.Since(s.lastSeen) > m.Idle {
+	if s.idle(m.Idle) {
 		delete(m.m, id)
 		m.mu.Unlock()
-		m.close(s)
+		m.close(s, auth.EndIdle)
 		return nil
 	}
 	m.mu.Unlock()
@@ -203,47 +245,54 @@ func (m *Manager) Get(id, serverID, dbName string) *Session {
 	return s
 }
 
-func (m *Manager) close(s *Session) {
+func (m *Manager) close(s *Session, reason string) {
+	open := s.Ready()
 	s.wipe()
 	if s.Handle != nil {
+		if open && m.OnEnd != nil {
+			m.OnEnd(s, reason)
+		}
 		s.Handle.Release()
 	}
 }
 
-// End closes one session.
-func (m *Manager) End(id string) {
+// End closes one session, for reason.
+func (m *Manager) End(id, reason string) {
 	m.mu.Lock()
 	s, ok := m.m[id]
 	delete(m.m, id)
 	m.mu.Unlock()
 	if ok {
-		m.close(s)
+		m.close(s, reason)
 	}
 }
 
 // EndServer closes every database session of one server session.
-func (m *Manager) EndServer(serverID string) {
-	m.endWhere(func(s *Session) bool { return s.ServerID == serverID })
+func (m *Manager) EndServer(serverID, reason string) {
+	m.EndWhere(reason, func(s *Session) bool { return s.ServerID == serverID })
 }
 
 // EndDatabase closes every session on a database except keep.
-func (m *Manager) EndDatabase(dbName, keep string) {
-	m.endWhere(func(s *Session) bool { return s.DBName == dbName && s.ID != keep })
+func (m *Manager) EndDatabase(dbName, keep, reason string) {
+	m.EndWhere(reason, func(s *Session) bool { return s.DBName == dbName && s.ID != keep })
+}
+
+// EndMethod closes every session on a database that was opened with the
+// unlock method id, except keep.
+func (m *Manager) EndMethod(dbName, id, keep, reason string) {
+	m.EndWhere(reason, func(s *Session) bool { return s.DBName == dbName && s.ID != keep && s.Method() == id })
 }
 
 // Sweep closes idle sessions.
 func (m *Manager) Sweep() {
-	m.endWhere(func(s *Session) bool {
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		return time.Since(s.lastSeen) > m.Idle
-	})
+	m.EndWhere(auth.EndIdle, func(s *Session) bool { return s.idle(m.Idle) })
 }
 
 // CloseAll ends every session (shutdown).
-func (m *Manager) CloseAll() { m.endWhere(func(*Session) bool { return true }) }
+func (m *Manager) CloseAll() { m.EndWhere("server stopped", func(*Session) bool { return true }) }
 
-func (m *Manager) endWhere(f func(*Session) bool) {
+// EndWhere closes the sessions f picks, for reason.
+func (m *Manager) EndWhere(reason string, f func(*Session) bool) {
 	var ended []*Session
 	m.mu.Lock()
 	for id, s := range m.m {
@@ -254,7 +303,7 @@ func (m *Manager) endWhere(f func(*Session) bool) {
 	}
 	m.mu.Unlock()
 	for _, s := range ended {
-		m.close(s)
+		m.close(s, reason)
 	}
 }
 

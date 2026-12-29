@@ -922,6 +922,9 @@ func (s *Server) connectorToggle(w http.ResponseWriter, r *http.Request) {
 
 // connectorPassword replaces the password with a generated one, shown once.
 func (s *Server) connectorPassword(w http.ResponseWriter, r *http.Request) {
+	if !s.confirmed(w, r) {
+		return
+	}
 	ds := dbSession(r)
 	snap, err := ds.Handle.Snapshot(r.Context())
 	if err != nil {

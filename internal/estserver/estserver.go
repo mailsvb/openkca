@@ -174,7 +174,7 @@ func (h *Handler) serve(w http.ResponseWriter, r *http.Request, label, op string
 		w.Header().Set("Allow", method)
 		return fail(http.StatusMethodNotAllowed, "use %s", method)
 	}
-	if h.limit.Blocked(h.opt.ClientIP(r)) {
+	if h.limit.Blocked(h.limitKey(r)) {
 		return fail(http.StatusTooManyRequests, "too many failed attempts, try again later")
 	}
 	t, err := h.lookup(r.Context(), label)
@@ -232,6 +232,9 @@ func (h *Handler) cacerts(w http.ResponseWriter, t *target) error {
 	return writeBase64(w, "application/pkcs7-mime", p7)
 }
 
+// limitKey is what a client's failed authentications count under.
+func (h *Handler) limitKey(r *http.Request) string { return auth.ClientKey(h.opt.ClientIP(r)) }
+
 // basicAuth checks the connector's user name and password. Failures are
 // counted per client before the (expensive) password check.
 func (h *Handler) basicAuth(r *http.Request, t *target) error {
@@ -239,8 +242,10 @@ func (h *Handler) basicAuth(r *http.Request, t *target) error {
 	if !ok {
 		return fail(http.StatusUnauthorized, "authentication required")
 	}
-	ip := h.opt.ClientIP(r)
-	h.limit.Fail(ip)
+	key := h.limitKey(r)
+	if !h.limit.Take(key) {
+		return fail(http.StatusTooManyRequests, "too many failed attempts, try again later")
+	}
 	h.slots <- struct{}{}
 	good := t.cfg.Auth.User != "" && t.cfg.Auth.PassHash != "" &&
 		subtle.ConstantTimeCompare([]byte(user), []byte(t.cfg.Auth.User)) == 1 &&
@@ -250,7 +255,7 @@ func (h *Handler) basicAuth(r *http.Request, t *target) error {
 		h.reject(r, t, "authentication failed")
 		return fail(http.StatusUnauthorized, "authentication failed")
 	}
-	h.limit.Reset(ip)
+	h.limit.Reset(key)
 	return nil
 }
 
@@ -281,7 +286,7 @@ func (h *Handler) currentCert(r *http.Request, t *target) (*x509.Certificate, er
 		reason = "the client certificate is revoked"
 	}
 	if reason != "" {
-		h.limit.Fail(h.opt.ClientIP(r))
+		h.limit.Fail(h.limitKey(r))
 		h.reject(r, t, reason)
 		return nil, fail(http.StatusForbidden, "%s", reason)
 	}

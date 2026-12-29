@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"slices"
 	"sort"
 	"sync"
@@ -232,13 +233,19 @@ func (h *Handle) RenewOCSPResponders(ctx context.Context, kr *vault.Keyring, now
 		h.ocspFailed = map[int64]string{}
 	}
 	var issued []int64
-	for _, ca := range currentCAs(snap, now) {
+	cas := currentCAs(snap, now)
+	maps.DeleteFunc(h.ocspFailed, func(id int64, _ string) bool {
+		return !slices.ContainsFunc(cas, func(c *db.Cert) bool { return c.ID == id })
+	})
+	for _, ca := range cas {
 		if ca.Authority.OCSP == db.OCSPOff || AutoCRLState(snap, ca) != AutoCRLOn {
+			delete(h.ocspFailed, ca.ID)
 			continue
 		}
 		if r := OCSPResponderOf(snap, ca, now); r != nil {
 			// One that ends with the CA cannot be made to last longer.
 			if now.Before(r.NotBefore.Add(r.NotAfter.Sub(r.NotBefore)/2)) || !r.NotAfter.Before(ca.NotAfter) {
+				delete(h.ocspFailed, ca.ID)
 				continue
 			}
 		}

@@ -133,8 +133,12 @@ func (s *Server) sshKeyPage(w http.ResponseWriter, r *http.Request) {
 	s.render(w, r, http.StatusOK, "sshkey", p)
 }
 
-// sshKeyDownload sends a key pair as a ZIP archive.
+// sshKeyDownload sends a key pair as a ZIP archive. It needs a recent
+// authentication.
 func (s *Server) sshKeyDownload(w http.ResponseWriter, r *http.Request) {
+	if !s.confirmedAt(w, r, r.URL.EscapedPath()) {
+		return
+	}
 	ds := dbSession(r)
 	snap, err := ds.Handle.Snapshot(r.Context())
 	if err != nil {
@@ -161,18 +165,17 @@ func (s *Server) sshKeyDownload(w http.ResponseWriter, r *http.Request) {
 		fail("export.error.mismatch")
 		return
 	}
-	if f.OwnPass && s.keyLimit.Blocked(ds.ID) {
+	keyTry, ok := s.tryKeyPassword(r, ds)
+	if !ok {
 		fail("export.error.ratelimit")
 		return
 	}
 	kr := ds.Keyring()
 	res, err := ds.Handle.SSHPair(r.Context(), f.Flavor, store.ExportRequest{IDs: []int64{f.Key.ID}, Password: pw,
 		Keyring: kr, Keys: keyPasswords(r, snap), T: s.printer(r).T})
+	keyTry(err)
 	switch {
 	case errors.Is(err, store.ErrNeedKeyPassword):
-		if r.PostFormValue("keypass") != "" {
-			s.keyLimit.Fail(ds.ID)
-		}
 		fail("export.error.keypass")
 		return
 	case err != nil:

@@ -9,11 +9,13 @@
 //	  tls_key: ""
 //	  trusted_proxies: []           # proxies whose X-Forwarded-For counts
 //	  idle_timeout: 30m
+//	  max_session: 12h              # a login lasts no longer than this
 //	  max_upload_mb: 256
 //	  password_hash: "$argon2id$…"  # from "openkca set-password"
 //	  webauthn:                     # optional: security keys and passkeys
 //	    rp_id: ca.example.org       # the host name users open OpenKCA with
 //	    rp_name: OpenKCA            # optional, shown by the authenticator
+//	    open_databases: true        # a server passkey opens its databases at the login
 //	    origins:                    # optional; default https://<rp_id>[:port]
 //	      - https://ca.example.org:9443
 //	crl:
@@ -33,6 +35,7 @@
 //	    type: file
 //	    path: homelab.okca           # relative to the data folder
 //	    password: "…"               # optional: open in the background
+//	    password_file: ""           # the same from a file, instead of password
 //
 // The data folder is always data/ next to the configuration file.
 //
@@ -78,6 +81,7 @@ var packagedPath string
 const (
 	DefaultListen      = ":9080"
 	DefaultIdleTimeout = 30 * time.Minute
+	DefaultMaxSession  = 12 * time.Hour
 	DefaultMaxUploadMB = 256
 )
 
@@ -199,10 +203,12 @@ type General struct {
 	Listen        string `yaml:"listen"`
 	// HTTPS is true to serve HTTPS; left out, it is false: plain HTTP,
 	// for instance behind a TLS proxy.
-	HTTPS        *bool         `yaml:"https"`
-	TLSCert      string        `yaml:"tls_cert"`
-	TLSKey       string        `yaml:"tls_key"`
-	IdleTimeout  time.Duration `yaml:"idle_timeout"`
+	HTTPS       *bool         `yaml:"https"`
+	TLSCert     string        `yaml:"tls_cert"`
+	TLSKey      string        `yaml:"tls_key"`
+	IdleTimeout time.Duration `yaml:"idle_timeout"`
+	// MaxSession ends a login after so long, also while it is used.
+	MaxSession   time.Duration `yaml:"max_session"`
 	MaxUploadMB  int64         `yaml:"max_upload_mb"`
 	PasswordHash string        `yaml:"password_hash"`
 	WebAuthn     WebAuthn      `yaml:"webauthn"`
@@ -222,7 +228,14 @@ type WebAuthn struct {
 	RPID    string   `yaml:"rp_id"`
 	RPName  string   `yaml:"rp_name"`
 	Origins []string `yaml:"origins"`
+	// OpenDatabases is false when a server passkey opens no database at
+	// the server login, only in the database's own login; left out, it is
+	// true.
+	OpenDatabases *bool `yaml:"open_databases"`
 }
+
+// KeepLocked reports whether the server login leaves every database locked.
+func (w WebAuthn) KeepLocked() bool { return w.OpenDatabases != nil && !*w.OpenDatabases }
 
 // Enabled reports whether security keys and passkeys can be used.
 func (w WebAuthn) Enabled() bool { return w.RPID != "" }
@@ -236,10 +249,54 @@ type Database struct {
 	Type     string `yaml:"type"`
 	Path     string `yaml:"path"`
 	Password string `yaml:"password"`
+	// PasswordFile is a file that holds what Password otherwise would, such
+	// as a mounted Kubernetes secret or a systemd credential.
+	PasswordFile string `yaml:"password_file"`
 }
 
 // Background reports whether OpenKCA keeps the database open on its own.
-func (d Database) Background() bool { return d.Password != "" }
+func (d Database) Background() bool { return d.Password != "" || d.PasswordFile != "" }
+
+// maxPasswordFile is the largest password file read, in bytes.
+const maxPasswordFile = 4096
+
+// Secret returns the database's password or background secret, read from
+// PasswordFile if that is set (without the line break at its end); nil when
+// the database has none.
+func (d Database) Secret() ([]byte, error) {
+	if d.PasswordFile == "" {
+		return []byte(d.Password), nil
+	}
+	path := d.PasswordFile
+	if rest, ok := strings.CutPrefix(path, credentials); ok {
+		dir := os.Getenv("CREDENTIALS_DIRECTORY")
+		if dir == "" {
+			return nil, errors.New("systemd passes no credentials (CREDENTIALS_DIRECTORY is not set); add LoadCredential= to the service")
+		}
+		path = filepath.Join(dir, rest)
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	b, err := io.ReadAll(io.LimitReader(f, maxPasswordFile+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(b) > maxPasswordFile {
+		return nil, fmt.Errorf("%s is too large for a password", path)
+	}
+	if b = bytes.TrimRight(b, "\r\n"); len(b) == 0 {
+		return nil, fmt.Errorf("%s is empty", path)
+	}
+	return b, nil
+}
+
+// credentials at the start of a password_file stands for the folder systemd
+// passes a service's credentials in. It is known only inside the service,
+// so Secret resolves it, not Parse, which "openkca setup" uses as well.
+const credentials = "${CREDENTIALS_DIRECTORY}/"
 
 // Config is a parsed and checked configuration. Paths are absolute.
 type Config struct {
@@ -344,6 +401,12 @@ func (c *Config) check(base string) error {
 		return errors.New("general.idle_timeout must be at least 1m")
 	}
 	switch {
+	case g.MaxSession == 0:
+		g.MaxSession = DefaultMaxSession
+	case g.MaxSession < 5*time.Minute:
+		return errors.New("general.max_session must be at least 5m")
+	}
+	switch {
 	case g.MaxUploadMB == 0:
 		g.MaxUploadMB = DefaultMaxUploadMB
 	case g.MaxUploadMB < 0 || g.MaxUploadMB > 1<<20:
@@ -402,6 +465,14 @@ func (c *Config) check(base string) error {
 			return fmt.Errorf("%s: %w", where, err)
 		}
 		d.Path = p
+		if d.PasswordFile = strings.TrimSpace(d.PasswordFile); d.PasswordFile != "" {
+			if d.Password != "" {
+				return fmt.Errorf("%s: password and password_file exclude each other", where)
+			}
+			if !strings.HasPrefix(d.PasswordFile, credentials) {
+				d.PasswordFile = resolve(base, d.PasswordFile)
+			}
+		}
 		// The file name without .okca is the database's name in URLs and
 		// folders, so it must be unique too.
 		stem := strings.ToLower(strings.TrimSuffix(filepath.Base(p), filepath.Ext(p)))
@@ -472,7 +543,7 @@ func (w *WebAuthn) check(listen string) error {
 	w.RPID = strings.ToLower(strings.TrimSpace(w.RPID))
 	w.RPName = strings.TrimSpace(w.RPName)
 	if w.RPID == "" {
-		if len(w.Origins) > 0 || w.RPName != "" {
+		if len(w.Origins) > 0 || w.RPName != "" || w.OpenDatabases != nil {
 			return errors.New("general.webauthn: rp_id is required")
 		}
 		return nil
@@ -555,10 +626,10 @@ func resolve(base, p string) string {
 	return filepath.Join(base, p)
 }
 
-// HasPasswords reports whether any database password is configured.
+// HasPasswords reports whether the file holds any database password.
 func (c *Config) HasPasswords() bool {
 	for _, d := range c.Databases {
-		if d.Background() {
+		if d.Password != "" {
 			return true
 		}
 	}

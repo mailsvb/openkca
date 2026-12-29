@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -86,5 +87,56 @@ func TestSetDatabasePasswordFile(t *testing.T) {
 	}
 	if c, err := Load(file); err != nil || len(c.Databases) != 1 || c.Databases[0].Background() {
 		t.Fatalf("after removal: %+v %v", c, err)
+	}
+}
+
+// TestPasswordFile: the password may come from a file of its own, which
+// OpenKCA does not change.
+func TestPasswordFile(t *testing.T) {
+	dir, creds := t.TempDir(), t.TempDir()
+	write := func(p, text string) {
+		t.Helper()
+		if err := os.WriteFile(p, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	file := filepath.Join(dir, FileName)
+	write(file, "databases:\n  - name: Lab\n    path: lab.okca\n    password_file: lab.secret\n"+
+		"  - name: Two\n    path: two.okca\n    password_file: ${CREDENTIALS_DIRECTORY}/two\n")
+	c, err := Load(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lab, two := c.Databases[0], c.Databases[1]
+	if !lab.Background() || c.HasPasswords() {
+		t.Fatalf("databases: %+v", c.Databases)
+	}
+	if _, err := lab.Secret(); !os.IsNotExist(err) {
+		t.Fatalf("missing file: %v", err)
+	}
+	write(filepath.Join(dir, "lab.secret"), "\n")
+	if _, err := lab.Secret(); err == nil {
+		t.Fatal("empty file accepted")
+	}
+	write(filepath.Join(dir, "lab.secret"), " pass word \r\n")
+	if b, err := lab.Secret(); err != nil || string(b) != " pass word " {
+		t.Fatalf("secret %q %v", b, err)
+	}
+	t.Setenv("CREDENTIALS_DIRECTORY", "")
+	if _, err := two.Secret(); err == nil || !strings.Contains(err.Error(), "LoadCredential") {
+		t.Fatalf("no credentials: %v", err)
+	}
+	t.Setenv("CREDENTIALS_DIRECTORY", creds)
+	write(filepath.Join(creds, "two"), "secret-2")
+	if b, err := two.Secret(); err != nil || string(b) != "secret-2" {
+		t.Fatalf("credential %q %v", b, err)
+	}
+	for _, pw := range []string{"", "new"} {
+		if err := SetDatabasePassword(file, lab.Path, "Lab", pw); !errors.Is(err, ErrPasswordFile) {
+			t.Fatalf("set %q: %v", pw, err)
+		}
+	}
+	if _, err := Parse([]byte("databases:\n  - name: Lab\n    path: lab.okca\n    password: a\n    password_file: b\n"), dir); err == nil {
+		t.Fatal("password and password_file accepted together")
 	}
 }

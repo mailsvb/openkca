@@ -18,6 +18,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"runtime/debug"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -41,6 +42,9 @@ type Database struct {
 
 	signed uint64 // the snapshot's Gen when sign last ran (only sign uses it)
 
+	statusMu sync.Mutex
+	status   map[string]Status // by job
+
 	stop context.CancelFunc // ends its work; nil while not running (Holder.mu)
 	done chan struct{}      // closed when its work ended
 }
@@ -51,6 +55,52 @@ func (d *Database) Keyring() *vault.Keyring {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	return d.kr
+}
+
+// Status is how a database's background work went last.
+type Status struct {
+	LastRun time.Time
+	Err     string    // what went wrong, "" for nothing
+	Since   time.Time // when it began to go wrong
+}
+
+// The background jobs of a database.
+const (
+	jobSign = "sign" // CRLs and OCSP responder certificates
+	jobOCSP = "ocsp" // what answers OCSP requests
+)
+
+// Status returns how the background work went last: the newest run and, if
+// any job failed, the oldest failure that lasts.
+func (d *Database) Status() Status {
+	d.statusMu.Lock()
+	defer d.statusMu.Unlock()
+	var out Status
+	for _, s := range d.status {
+		if s.LastRun.After(out.LastRun) {
+			out.LastRun = s.LastRun
+		}
+		if s.Err != "" && (out.Err == "" || s.Since.Before(out.Since)) {
+			out.Err, out.Since = s.Err, s.Since
+		}
+	}
+	return out
+}
+
+func (d *Database) ran(job string, err error) {
+	d.statusMu.Lock()
+	defer d.statusMu.Unlock()
+	if d.status == nil {
+		d.status = map[string]Status{}
+	}
+	s := Status{LastRun: time.Now()}
+	if err != nil {
+		s.Err, s.Since = err.Error(), s.LastRun
+		if old := d.status[job]; old.Err != "" {
+			s.Since = old.Since
+		}
+	}
+	d.status[job] = s
 }
 
 // OCSP returns what answers OCSP requests for the database's CAs, nil when
@@ -131,6 +181,12 @@ func (h *Holder) try(ctx context.Context, name string, quiet bool) (wanted bool,
 	if h.secret == nil {
 		return false, nil
 	}
+	defer func() {
+		if p := recover(); p != nil {
+			slog.Error("opening a database in the background panicked", "db", name, "panic", p, "stack", string(debug.Stack()))
+			wanted, err = true, fmt.Errorf("internal error: %v", p)
+		}
+	}()
 	secret, err := h.secret(name)
 	if err != nil {
 		return true, fmt.Errorf("reading its secret: %w", err)
@@ -430,8 +486,8 @@ func (h *Holder) start(d *Database) {
 		// On its own, so that a revocation does not wait for CRLs to be
 		// signed.
 		var ocsp sync.WaitGroup
-		ocsp.Go(func() { d.follow(ctx, d.updateOCSP) })
-		d.follow(ctx, d.sign)
+		ocsp.Go(func() { d.follow(ctx, jobOCSP, d.updateOCSP) })
+		d.follow(ctx, jobSign, d.sign)
 		ocsp.Wait()
 	}()
 }
@@ -439,36 +495,63 @@ func (h *Holder) start(d *Database) {
 // sign does the CA work that is due: CRLs, and the certificates that sign
 // OCSP responses. New certificates alone make nothing due, so between two
 // ticks they do not have it look at every CRL again.
-func (d *Database) sign(ctx context.Context, kr *vault.Keyring, tick bool) {
+// It reports whether it looked.
+func (d *Database) sign(ctx context.Context, kr *vault.Keyring, tick bool) (bool, error) {
 	snap, err := d.Handle.Snapshot(ctx)
 	if err == nil {
 		if !tick && snap.Gen == d.signed {
-			return
+			return false, nil
 		}
 		d.signed = snap.Gen
 	}
-	if _, err := d.Handle.RenewOCSPResponders(ctx, kr, time.Now()); err != nil && ctx.Err() == nil {
-		slog.Error("background OCSP responder check failed", "db", d.Name, "err", err)
+	_, rerr := d.Handle.RenewOCSPResponders(ctx, kr, time.Now())
+	if rerr != nil && ctx.Err() == nil {
+		slog.Error("background OCSP responder check failed", "db", d.Name, "err", rerr)
 	}
-	if _, err := d.Handle.SignDueCRLs(ctx, kr, time.Now()); err != nil && ctx.Err() == nil {
-		slog.Error("background CRL check failed", "db", d.Name, "err", err)
+	_, serr := d.Handle.SignDueCRLs(ctx, kr, time.Now())
+	if serr != nil && ctx.Err() == nil {
+		slog.Error("background CRL check failed", "db", d.Name, "err", serr)
 	}
+	return true, errors.Join(rerr, serr, d.Handle.AutoFailures())
 }
 
-func (d *Database) updateOCSP(ctx context.Context, kr *vault.Keyring, _ bool) {
+func (d *Database) updateOCSP(ctx context.Context, kr *vault.Keyring, _ bool) (bool, error) {
 	x, err := d.Handle.OCSPIndex(ctx, kr, d.ocsp.Load(), time.Now())
 	if err != nil {
 		if ctx.Err() == nil {
 			slog.Error("reading the certificates for OCSP failed", "db", d.Name, "err", err)
 		}
-		return
+		return true, err
 	}
 	d.ocsp.Store(x)
+	return true, nil
+}
+
+// job is work that follow calls. It reports whether it did anything and what
+// went wrong.
+type job func(ctx context.Context, kr *vault.Keyring, tick bool) (bool, error)
+
+// runJob calls do and records how it went. A panic, say over a certificate
+// nobody expected, is an error of this database: it must not end the server
+// and with it every other database.
+func (d *Database) runJob(ctx context.Context, name string, do job, kr *vault.Keyring, tick bool) {
+	did, err := func() (did bool, err error) {
+		defer func() {
+			if p := recover(); p != nil {
+				slog.Error("background work panicked", "db", d.Name, "job", name, "panic", p, "stack", string(debug.Stack()))
+				did, err = true, fmt.Errorf("internal error: %v", p)
+			}
+		}()
+		return do(ctx, kr, tick)
+	}()
+	if did && ctx.Err() == nil {
+		d.ran(name, err)
+	}
 }
 
 // follow calls do at once, after every change to the database and every
 // TickInterval until ctx ends; tick says that it is not for a change.
-func (d *Database) follow(ctx context.Context, do func(ctx context.Context, kr *vault.Keyring, tick bool)) {
+func (d *Database) follow(ctx context.Context, name string, do job) {
 	changed := d.Handle.Watch()
 	defer d.Handle.Unwatch(changed)
 	t := time.NewTicker(TickInterval)
@@ -476,7 +559,7 @@ func (d *Database) follow(ctx context.Context, do func(ctx context.Context, kr *
 	tick := true
 	for {
 		if kr := d.Keyring(); kr != nil {
-			do(ctx, kr, tick)
+			d.runJob(ctx, name, do, kr, tick)
 		}
 		tick = false
 		select {
