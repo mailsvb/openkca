@@ -9,6 +9,7 @@ import (
 	"github.com/go-webauthn/webauthn/protocol"
 	"github.com/go-webauthn/webauthn/webauthn"
 
+	"github.com/mailsvb/openkca/internal/auth"
 	"github.com/mailsvb/openkca/internal/db"
 	"github.com/mailsvb/openkca/internal/store"
 	"github.com/mailsvb/openkca/internal/vault"
@@ -29,17 +30,18 @@ var errServerPasskeyGone = errors.New("the server passkey of this unlock method 
 // server login (server-passkeys.json): a passkey removed there no longer
 // opens the database.
 //
-// The library binds a ceremony to one user handle and wants the user to
-// own every allowed credential, while a server passkey answers with the
-// server login's handle. So the check runs with that handle, and a user
+// The passkey must be one of who is signed in. The library binds a ceremony
+// to one user handle and wants the user to own every allowed credential,
+// while a server passkey answers with that user's handle. So the check runs
+// with that handle, and a user
 // holding the ceremony's credentials, in which the server passkey's entry
 // is the server login's.
-func (s *Server) verifyServerSlot(u *dbUser, ce *ceremony, parsed *protocol.ParsedCredentialAssertionData) (*webauthn.Credential, error) {
+func (s *Server) verifyServerSlot(r *http.Request, u *dbUser, ce *ceremony, parsed *protocol.ParsedCredentialAssertionData) (*webauthn.Credential, error) {
 	k, ok := s.passkeys.ByCredential(parsed.RawID)
-	if !ok {
+	if !ok || k.User != serverSession(r).User {
 		return nil, errServerPasskeyGone
 	}
-	v := &dbUser{id: s.passkeys.UserID(), name: u.name, display: u.display}
+	v := &dbUser{id: s.passkeys.Handle(k.User), name: u.name, display: u.display}
 	for _, c := range u.creds {
 		if !bytes.Equal(c.ID, k.CredentialID) {
 			v.creds = append(v.creds, c)
@@ -58,17 +60,17 @@ func (s *Server) verifyServerSlot(u *dbUser, ce *ceremony, parsed *protocol.Pars
 	return cred, nil
 }
 
-// serverSlotsFree returns the server login's user with the passkeys that
+// serverSlotsFree returns the user owner with those server passkeys that
 // do not open the database yet (ms are its unlock methods).
-func (s *Server) serverSlotsFree(ms []db.UnlockMethod) *serverUser {
+func (s *Server) serverSlotsFree(owner auth.User, ms []db.UnlockMethod) *serverUser {
 	have := map[string]bool{}
 	for i := range ms {
 		if ms[i].ServerPasskey() {
 			have[string(ms[i].CredentialID)] = true
 		}
 	}
-	u := &serverUser{id: s.passkeys.UserID()}
-	for _, k := range s.passkeys.List() {
+	u := &serverUser{id: s.passkeys.Handle(owner.ID), name: owner.Username}
+	for _, k := range s.passkeys.List(owner.ID) {
 		if !have[string(k.CredentialID)] {
 			u.creds = append(u.creds, passkeyCredential(&k))
 		}
@@ -85,7 +87,7 @@ func (s *Server) serverSlotBegin(w http.ResponseWriter, r *http.Request) {
 		s.jsonError(w, r, http.StatusNotFound, "methods.error.webauthn_off")
 		return
 	}
-	if s.passkeys.Count() == 0 {
+	if s.passkeys.Count(serverSession(r).User) == 0 {
 		s.jsonError(w, r, http.StatusNotFound, "methods.new.server-passkey.none")
 		return
 	}
@@ -104,7 +106,7 @@ func (s *Server) serverSlotBegin(w http.ResponseWriter, r *http.Request) {
 		s.jsonError(w, r, http.StatusConflict, "methods.error.toomany")
 		return
 	}
-	u := s.serverSlotsFree(ms)
+	u := s.serverSlotsFree(s.currentUser(r), ms)
 	if len(u.creds) == 0 {
 		s.jsonError(w, r, http.StatusConflict, "methods.error.serverpasskey_all")
 		return
@@ -146,14 +148,14 @@ func (s *Server) serverSlotFinish(w http.ResponseWriter, r *http.Request) {
 		s.jsonError(w, r, http.StatusBadRequest, "methods.error.webauthn")
 		return
 	}
-	cred, err := s.webauthn.ValidateLogin(s.serverUser(), ce.data, parsed)
+	cred, err := s.webauthn.ValidateLogin(s.serverUser(s.currentUser(r)), ce.data, parsed)
 	if err != nil {
 		s.log.Warn("server passkey for a database: assertion failed", logAttrs([]any{"db", ds.DBName, "ip", ip}, webauthnErrAttrs(err))...)
 		s.jsonError(w, r, http.StatusUnauthorized, "methods.error.assertion")
 		return
 	}
 	k, ok := s.passkeys.ByCredential(cred.ID)
-	if !ok {
+	if !ok || k.User != serverSession(r).User {
 		s.jsonError(w, r, http.StatusUnauthorized, "methods.error.assertion")
 		return
 	}

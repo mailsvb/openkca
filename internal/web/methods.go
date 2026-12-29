@@ -19,9 +19,10 @@ import (
 // methodRow is one unlock method on the methods page.
 type methodRow struct {
 	db.UnlockMethod
-	Configured bool // the configuration file opens the database with it
-	Current    bool // this session was opened with it
-	Orphan     bool // a server passkey that was removed from the server login
+	Configured bool   // the configuration file opens the database with it
+	Current    bool   // this session was opened with it
+	Orphan     bool   // a server passkey that was removed from the server login
+	Owner      string // whose server passkey it is
 	// Unused is a background method the configuration file no longer
 	// opens the database with.
 	Unused bool
@@ -46,7 +47,7 @@ func (s *Server) methodsData(r *http.Request) (map[string]any, error) {
 			}
 			row := methodRow{UnlockMethod: m, Configured: m.UUID == cfg, Current: m.UUID == cur}
 			if m.ServerPasskey() {
-				row.Orphan = !s.serverPasskeyExists(m.CredentialID)
+				row.Owner, row.Orphan = s.serverPasskeyOwner(m.CredentialID)
 			}
 			row.Unused = m.Type == vault.SlotBackground && !row.Configured
 			switch m.Type {
@@ -61,8 +62,12 @@ func (s *Server) methodsData(r *http.Request) (map[string]any, error) {
 		}
 	}
 	q := r.URL.Query()
-	cards, off := s.newMethodCards(r, passwords, keys, backup != nil, s.serverPasskeysFree(ms))
-	if k := s.backgroundOff(ds.DBName); k != "" {
+	cards, off := s.newMethodCards(r, passwords, keys, backup != nil, s.serverPasskeysFree(r, ms))
+	k := s.backgroundOff(ds.DBName)
+	if k == "" && !s.currentUser(r).Admin() {
+		k = "methods.new.background.admin"
+	}
+	if k != "" {
 		off["background"] = s.printer(r).T(k)
 		for i := range cards {
 			if cards[i].ID == "background" {
@@ -118,23 +123,37 @@ func (s *Server) methodsSignal(r *http.Request, h *store.Handle, ms []db.UnlockM
 	return signalJSON(protocol.NewSignalAllAcceptedCredentials(s.cfg.WebAuthn.RPID, u)), nil
 }
 
-// serverPasskeyExists reports whether credID is a passkey of the server
-// login.
-func (s *Server) serverPasskeyExists(credID []byte) bool {
+// serverPasskeyOwner returns the username of whose server passkey credID
+// is; gone means that it was removed.
+func (s *Server) serverPasskeyOwner(credID []byte) (username string, gone bool) {
+	if s.passkeys == nil {
+		return "", true
+	}
+	k, ok := s.passkeys.ByCredential(credID)
+	if !ok {
+		return "", true
+	}
+	u, ok := s.users.ByID(k.User)
+	return u.Username, !ok
+}
+
+// ownServerPasskey reports whether credID is a server passkey of who is
+// signed in.
+func (s *Server) ownServerPasskey(r *http.Request, credID []byte) bool {
 	if s.passkeys == nil {
 		return false
 	}
-	_, ok := s.passkeys.ByCredential(credID)
-	return ok
+	k, ok := s.passkeys.ByCredential(credID)
+	return ok && k.User == serverSession(r).User
 }
 
-// serverPasskeysFree counts the server login's passkeys that do not open
+// serverPasskeysFree counts the user's server passkeys that do not open
 // the database yet (ms are its unlock methods).
-func (s *Server) serverPasskeysFree(ms []db.UnlockMethod) int {
+func (s *Server) serverPasskeysFree(r *http.Request, ms []db.UnlockMethod) int {
 	if s.webauthn == nil || s.passkeys == nil {
 		return 0
 	}
-	return len(s.serverSlotsFree(ms).creds)
+	return len(s.serverSlotsFree(s.currentUser(r), ms).creds)
 }
 
 // newMethodKinds are the kinds of unlock method the Create overlay offers.
@@ -170,7 +189,7 @@ func (s *Server) newMethodCards(r *http.Request, passwords, keys int, backup boo
 		}
 	}
 	if _, ok := off["server-passkey"]; !ok && serverFree == 0 {
-		if s.passkeys == nil || s.passkeys.Count() == 0 {
+		if s.passkeys == nil || s.passkeys.Count(serverSession(r).User) == 0 {
 			off["server-passkey"] = pr.T("methods.new.server-passkey.none")
 		} else {
 			off["server-passkey"] = pr.T("methods.error.serverpasskey_all")

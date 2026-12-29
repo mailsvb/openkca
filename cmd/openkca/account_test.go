@@ -16,11 +16,11 @@ import (
 // text must not have a password hash.
 func checkAdmin(t *testing.T, path, username, password string) {
 	t.Helper()
-	accounts, err := auth.OpenAccount(filepath.Join(filepath.Dir(path), config.DataDirName))
+	accounts, err := auth.OpenUsers(filepath.Join(filepath.Dir(path), config.DataDirName))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if n, p := accounts.Check(username, []byte(password)); !n || !p {
+	if _, n, p := accounts.Check(username, []byte(password)); !n || !p {
 		t.Errorf("%s cannot sign in: username %v, password %v", username, n, p)
 	}
 	if b, _ := os.ReadFile(path); bytes.Contains(b, []byte("password_hash")) {
@@ -41,7 +41,7 @@ func oldConfig(t *testing.T, password string) (path, hash string) {
 }
 
 // start does what a start of the server does with the account.
-func start(t *testing.T, path string) (*auth.AccountStore, string, error) {
+func start(t *testing.T, path string) (*auth.UserStore, string, error) {
 	t.Helper()
 	cfg, err := config.Load(path)
 	if err != nil {
@@ -60,7 +60,7 @@ func TestMigrateServerPassword(t *testing.T) {
 		t.Fatal(err)
 	}
 	checkAdmin(t, path, "admin", "serverpass1")
-	if a := accounts.Get(); a.PasswordHash != hash || !a.PasswordSet.IsZero() {
+	if a := accounts.Admin(); a.PasswordHash != hash || !a.PasswordSet.IsZero() {
 		t.Errorf("account %+v", a)
 	}
 	if b, _ := os.ReadFile(path); string(b) != "# mine\ngeneral:\n  listen: \":9443\"\n  https: true\n" {
@@ -68,15 +68,15 @@ func TestMigrateServerPassword(t *testing.T) {
 	}
 
 	// Later starts leave the account alone, whatever the file says.
-	if err := accounts.SetUsername("sven"); err != nil {
+	if err := accounts.SetUsername(auth.AdministratorID, "sven"); err != nil {
 		t.Fatal(err)
 	}
 	other := auth.HashPassword([]byte("something else"))
 	b, _ := os.ReadFile(path)
 	os.WriteFile(path, bytes.Replace(b, []byte("general:\n"), []byte("general:\n  password_hash: \""+other+"\"\n"), 1), 0o600)
 	accounts, log, err := start(t, path)
-	if err != nil || accounts.Get().Username != "sven" || accounts.Get().PasswordHash != hash || !strings.Contains(log, "ignored") {
-		t.Errorf("second start: %v %+v\n%s", err, accounts.Get(), log)
+	if err != nil || accounts.Admin().Username != "sven" || accounts.Admin().PasswordHash != hash || !strings.Contains(log, "ignored") {
+		t.Errorf("second start: %v %+v\n%s", err, accounts.Admin(), log)
 	}
 	if b, _ := os.ReadFile(path); !bytes.Contains(b, []byte(other)) {
 		t.Error("someone's own password_hash was removed")
@@ -89,7 +89,7 @@ func TestMigrateKeepsOddConfig(t *testing.T) {
 	os.WriteFile(path, []byte("general: {password_hash: \""+hash+"\"}\n"), 0o600)
 	for range 2 {
 		accounts, log, err := start(t, path)
-		if err != nil || accounts.Get().Username != "admin" || !strings.Contains(log, "remove the line") {
+		if err != nil || accounts.Admin().Username != "admin" || !strings.Contains(log, "remove the line") {
 			t.Fatalf("%v\n%s", err, log)
 		}
 	}

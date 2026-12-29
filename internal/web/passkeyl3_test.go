@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/mailsvb/openkca/internal/auth"
 )
 
 // signalRE finds a page's list of accepted credentials for the Signal API.
@@ -145,8 +147,8 @@ func TestPasskeyUpgrade(t *testing.T) {
 	if st, _ := upgrade(t, ts.URL, c2, login(t, ts, c2), newSoftKey(true, false)); st != http.StatusOK {
 		t.Fatalf("second login's upgrade: %d", st)
 	}
-	if !srv.passkeys.HasLabel("Added at sign-in " + date + " (2)") {
-		t.Fatalf("numbered label missing: %+v", srv.passkeys.List())
+	if !srv.passkeys.HasLabel(auth.AdministratorID, "Added at sign-in "+date+" (2)") {
+		t.Fatalf("numbered label missing: %+v", srv.passkeys.List(auth.AdministratorID))
 	}
 
 	// The offer lapses.
@@ -160,7 +162,7 @@ func TestPasskeyUpgrade(t *testing.T) {
 	if st, _ := upgrade(t, ts.URL, c3, csrf3, newSoftKey(true, false)); st != http.StatusForbidden {
 		t.Fatalf("lapsed upgrade: %d", st)
 	}
-	if n := srv.passkeys.Count(); n != 2 {
+	if n := srv.passkeys.Total(); n != 2 {
 		t.Fatalf("%d passkeys", n)
 	}
 }
@@ -211,7 +213,7 @@ func TestPasskeyAutofillAndSignals(t *testing.T) {
 	// Remove the Mac: the page lists only the phone, and signing in with the
 	// Mac tells the browser to forget it.
 	var macID string
-	for _, k := range srv.passkeys.List() {
+	for _, k := range srv.passkeys.List(auth.AdministratorID) {
 		if k.Label == "Mac" {
 			macID = k.ID
 		}

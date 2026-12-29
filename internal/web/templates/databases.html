@@ -2,7 +2,7 @@
 <div class="page-head">
   <div>
     <h1>{{T "home.heading"}}</h1>
-    <p class="muted">{{T "home.intro"}}</p>
+    <p class="muted">{{if .Admin}}{{T "home.intro"}}{{else}}{{T "home.manager"}}{{end}}</p>
   </div>
 </div>
 <div class="stats">
@@ -38,7 +38,7 @@
 {{range .Data.CRLAlerts}}
 <p class="{{if .Expired}}error{{else}}warn{{end}}">{{if .Expired}}{{T "crlalert.expired" .Issuer .DBLabel (time .NextUpdate)}}{{else}}{{T "crlalert.expiring" .Issuer .DBLabel (time .NextUpdate)}}{{end}}</p>
 {{end}}
-{{if not .Data.Count}}<p class="notice">{{T "databases.empty"}} <a href="/new">{{T "home.create"}}</a></p>{{end}}
+{{if not .Data.Count}}<p class="notice">{{T "databases.empty"}}{{if .Admin}} <a href="/new">{{T "home.create"}}</a>{{end}}</p>{{end}}
 {{template "certstats" .}}
 {{template "foot" .}}
 

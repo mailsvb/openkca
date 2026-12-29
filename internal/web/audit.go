@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/mailsvb/openkca/internal/audit"
+	"github.com/mailsvb/openkca/internal/auth"
 	"github.com/mailsvb/openkca/internal/db"
 	"github.com/mailsvb/openkca/internal/store"
 )
@@ -27,6 +28,11 @@ func (s *Server) recordServer(ctx context.Context, e db.AuditEntry) (int64, erro
 		s.log.Error("writing the server's audit log failed", "action", e.Action, "err", err)
 	}
 	return id, err
+}
+
+// auditServerAs is auditServer for who is just signing in with l.
+func (s *Server) auditServerAs(r *http.Request, l auth.Login, action, detail string) error {
+	return s.auditServer(audit.WithActor(audit.WithClient(r.Context(), clientIP(r)), s.actorOf(l)), action, detail)
 }
 
 // auditServerFailure records something that failed or was refused, before

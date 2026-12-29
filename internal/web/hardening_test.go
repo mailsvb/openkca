@@ -227,9 +227,9 @@ func TestRemovalEndsSessions(t *testing.T) {
 		t.Fatal("database login with the server passkey")
 	}
 
-	id := srv.passkeys.List()[0].ID
+	id := srv.passkeys.List(auth.AdministratorID)[0].ID
 	r = form("/passkeys/"+id+"/delete", url.Values{})
-	if p := body(t, r); r.StatusCode != http.StatusUnauthorized || srv.passkeys.Count() != 1 ||
+	if p := body(t, r); r.StatusCode != http.StatusUnauthorized || srv.passkeys.Total() != 1 ||
 		!strings.Contains(p, `id="dlg-remove-`+id+`" aria-labelledby="dlg-remove-`+id+`-h" open`) || !strings.Contains(p, "Wrong password") {
 		t.Fatalf("removed without the password, or the dialog does not say why: %d", r.StatusCode)
 	}

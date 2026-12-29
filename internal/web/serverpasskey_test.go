@@ -15,6 +15,8 @@ import (
 	"testing"
 
 	"github.com/go-webauthn/webauthn/protocol"
+
+	"github.com/mailsvb/openkca/internal/auth"
 )
 
 // browser is a client with its own cookie jar (client shares
@@ -95,7 +97,7 @@ func TestServerPasskeys(t *testing.T) {
 	if st, _ := addServerPasskey(t, ts.URL, browser(ts), "", newSoftKey(true, false), "X", serverPassword); st != http.StatusUnauthorized {
 		t.Fatalf("register without a session: %d", st)
 	}
-	if n := srv.passkeys.Count(); n != 2 {
+	if n := srv.passkeys.Total(); n != 2 {
 		t.Fatalf("%d passkeys", n)
 	}
 
@@ -143,7 +145,7 @@ func TestServerPasskeys(t *testing.T) {
 
 	// Removing one leaves the other and the password.
 	var macID string
-	for _, k := range srv.passkeys.List() {
+	for _, k := range srv.passkeys.List(auth.AdministratorID) {
 		if k.Label == "Mac" {
 			macID = k.ID
 		}

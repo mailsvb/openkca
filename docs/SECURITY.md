@@ -2,17 +2,46 @@
 
 [← Back to README](../README.md)
 
-- One administrator account protects the whole UI, with a username and an
-  Argon2id-hashed password in `data/.openkca/server-users.json` (readable by
-  the owner only). A wrong username and a wrong password get the same answer
-  after the same work; only the server log and the audit log say which it
-  was, without the name that was typed. A database's unlock methods
-  still apply after it. Both logins are rate limited: 5 failures a minute, for the server
+- Everybody signs in with a username and an Argon2id-hashed password from
+  `data/.openkca/server-users.json` (readable by the owner only), or a
+  passkey. A wrong username and a wrong password get the same answer after
+  the same work; only the server log and the audit log say which it was,
+  without a name that does not exist. A database's unlock methods still
+  apply after it. Both logins are rate limited: 5 failures a minute, for the server
   per client address (per /64 network with IPv6), for a database per
   database. Every attempt counts before it is checked, so parallel ones do not get
   around it. After 30 failed logins a minute from any addresses,
   each check takes a second longer. The server login, the databases and the EST
   connectors each run at most two Argon2id computations at a time, so parallel attempts cannot exhaust memory.
+- A successful login takes back only its own attempt, not the failed ones of
+  the same address: with an account of their own, nobody gets more guesses
+  at somebody else's password.
+- There is exactly one administrator, whose account can be neither deleted,
+  deactivated nor managed by anyone else, and whose role cannot be given
+  away; a users file that says otherwise stops the server from starting.
+  Everyone else is a manager. The server checks the role on every request
+  for user management, the server events, creating or importing databases and
+  keeping them open in the background.
+- Roles do not open databases, the administrator's neither: that takes one
+  of the database's unlock methods. Inside an open database there are no
+  roles: whoever knows a password of it can do everything in it, also change
+  its unlock methods or replace its data key, which locks others out. Give
+  each manager an unlock method of their own rather than sharing a password;
+  removing it takes the access back.
+- A database is open for the login that opened it. A server passkey opens a
+  database only for the user it belongs to. Managers see the names of all
+  databases, but certificate statistics, CRL warnings and background errors
+  only of those they have open.
+- A new user, or one whose password was reset, sets it with a one-time link:
+  a random 256-bit token, of which the server keeps only a hash, valid once
+  and for 24 hours. It is in the address's fragment, which browsers do not
+  send, so it is in no proxy's log. Whoever has the link can use it: send it
+  over a channel you trust. The administrator does not learn the password.
+- Resetting a password, deactivating and deleting a user end all their
+  sessions at once, which closes their databases. A deleted user may still
+  know passwords of databases: change those.
+- When somebody else signs in over a page that was locked or whose session
+  ended, the page is left at once.
 - Forms sent by another website are refused (`Sec-Fetch-Site`, or `Origin`
   compared with `Host`), the login included.
 - A login ends after 30 minutes without use and after 12 hours in any case
@@ -44,8 +73,9 @@
   the page is covered until the user signed in again. What was typed stays
   in the page meanwhile, in the browser's memory only.
 - The page to return to after a login must be a path on this server.
-- The *Profile* page lists every signed-in browser and ends single ones or
-  all others. A new password ends all others by itself.
+- The *Profile* page lists every browser the user is signed in with and ends
+  single ones or all others; the administrator does so for everybody on the
+  *Users* page. A new password ends all others by itself.
 - A signed-in browser alone changes nothing about the account: a new
   username or password and adding or removing a passkey each need the
   current password, or a registered passkey with user verification. A
@@ -53,9 +83,10 @@
   for who asked. So any registered passkey can also set a new password:
   remove the passkey of a lost device. Failed confirmations count toward
   the login rate limit, and all are in the server's audit log.
-- A forgotten password is replaced on the server with
-  `openkca set-password` or `openkca setup`: whoever can write the data
-  folder controls the account.
+- A manager's forgotten password is reset by the administrator, the
+  administrator's on the server with `openkca set-password` or `openkca
+  setup`: whoever can write the data
+  folder controls the accounts.
 - Before anyone is signed in, the login reads at most 64 KiB of a request,
   and nothing from an address that is rate limited.
 - With `general.webauthn.rp_id` set, passkeys can replace username
@@ -74,7 +105,7 @@
   confirmation too and signs out the other browsers that signed in with it.
 - The browser is told through the WebAuthn Signal API which passkeys are
   still registered: the Profile page and every passkey login list the
-  server login's passkeys, each database's Methods page lists its security
+  user's server passkeys, each database's Methods page lists its security
   keys and passkeys, and the password manager deletes the others. A passkey
   the server login does not know is reported as unknown only if it was made
   for the server login (its user handle), never one of a database. Removing

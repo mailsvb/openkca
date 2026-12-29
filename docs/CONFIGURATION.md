@@ -8,7 +8,7 @@ line option of `serve`. The rpm, MSI and container builds read their
 package's file instead (`/var/lib/openkca/config.yaml` for the rpm and the
 container, `C:\ProgramData\OpenKCA\config.yaml` for the MSI). The data
 folder is always `data` next to the configuration file: the databases, the
-self-issued TLS certificate, the administrator's account and the backups.
+self-issued TLS certificate, the users' accounts and the backups.
 `config.example.yaml` describes every setting.
 
 ```sh
@@ -73,19 +73,22 @@ configuration without an administrator account, started in a terminal, asks
 for username and password there; without a terminal OpenKCA stops with an
 error.
 
-### Administrator account
+### Users
 
-The administrator's username and password hash are in
-`data/.openkca/server-users.json`. Change them on the **Profile** page of
-the web UI, or with `openkca setup` (or `openkca set-password`) while you
-have no access; a change made on the command line takes effect after a
-restart. A username has 1 to 64 letters, digits or `. _ - @ +`; upper and
+The administrator adds other users on the **Users** page of the web UI; they
+are managers (see [Security](SECURITY.md)). Nothing about them is in the
+configuration file.
+
+All usernames and password hashes are in `data/.openkca/server-users.json`.
+The administrator changes their own on the **Profile** page of the web UI,
+or, without access to it, with `openkca setup` (or `openkca set-password`);
+a change made on the command line takes effect after a restart. A username has 1 to 64 letters, digits or `. _ - @ +`; upper and
 lower case make no difference at the login.
 
 **Update from 0.25 or earlier:** the server password becomes the password of
 the administrator `admin` at the first start. Sign in with that username
-and the password you had; passkeys and databases are not affected. OpenKCA
-takes `general.password_hash` out of the configuration file. Where it cannot
+and the password you had; passkeys, which become the administrator's, and
+databases are not affected. OpenKCA takes `general.password_hash` out of the configuration file. Where it cannot
 write the file, it logs a warning and ignores the key from then on. To go
 back to 0.25, set a password again with that version's `openkca setup`.
 

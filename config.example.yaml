@@ -2,9 +2,9 @@
 # the file given with --config. Relative paths are relative to this file's
 # folder. Keep the file readable by its owner only (chmod 600) when it holds
 # database passwords. The databases, the self-issued TLS certificate and the
-# backups are always in the folder data next to this file, and so is the
-# administrator's account (username, password, passkeys): it is made by the
-# setup wizard or "openkca setup" and changed on the Profile page.
+# backups are always in the folder data next to this file, and so are the
+# users with their passwords and passkeys: the administrator is made by the
+# setup wizard or "openkca setup" and adds others on the Users page.
 
 general:
   # Address to listen on; all interfaces by default.

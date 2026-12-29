@@ -244,9 +244,9 @@ func NewFile(s Settings) []byte {
 #
 # Keep the file readable by its owner only (chmod 600) when it holds
 # database passwords. The databases, the self-issued TLS certificate and
-# the backups are in the folder data next to this file, and so is the
-# administrator's account: change it on the Profile page of the web UI, or
-# with "openkca setup".
+# the backups are in the folder data next to this file, and so are the
+# users: change them in the web UI, the administrator also with
+# "openkca setup".
 
 general:
   # Address to listen on; all interfaces by default.

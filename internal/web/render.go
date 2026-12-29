@@ -51,7 +51,8 @@ type page struct {
 	Session      sessionState
 	PasskeyLogin bool
 	Here         string
-	User         string // the administrator's username, when signed in
+	User         string // the username of who is signed in
+	Admin        bool   // it is the administrator
 }
 
 // sideNav is what the sidebar lists while no database is shown: every
@@ -252,9 +253,10 @@ func (s *Server) render(w http.ResponseWriter, r *http.Request, status int, name
 	}
 	p.Activity = activityOf(r)
 	if ss := serverSession(r); ss != nil {
-		p.CSRF, p.User = ss.CSRF, s.cfg.Account.Get().Username
+		u := s.currentUser(r)
+		p.CSRF, p.User, p.Admin = ss.CSRF, u.Username, u.Admin()
 		p.PasskeyUpgrade = s.webauthn != nil && s.passkeys != nil &&
-			s.passkeys.Count() < auth.MaxPasskeys && ss.UpgradeDue()
+			s.passkeys.Count(ss.User) < auth.MaxPasskeys && ss.UpgradeDue()
 		p.PasskeyLogin, p.Here = s.passkeyLogin(), "/"
 		if r.Method == http.MethodGet {
 			p.Here = r.URL.EscapedPath()
@@ -324,7 +326,7 @@ func (s *Server) header(r *http.Request, ds *session.Session) *dbHeader {
 		if s.webauthn != nil {
 			if ms, err := ds.Handle.Methods(r.Context()); err == nil {
 				h.Keys = slices.ContainsFunc(ms, func(m db.UnlockMethod) bool {
-					return m.WebAuthn() && (!m.ServerPasskey() || s.serverPasskeyExists(m.CredentialID))
+					return m.WebAuthn() && (!m.ServerPasskey() || s.ownServerPasskey(r, m.CredentialID))
 				})
 			}
 		}

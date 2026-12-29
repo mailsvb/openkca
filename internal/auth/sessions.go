@@ -34,13 +34,15 @@ func tokenID(token string) string {
 
 // Login says how and from where a user signed in.
 type Login struct {
+	User    string // the user's ID
+	Name    string // their username then, for the logs should they be removed
 	Method  string // "password" or `passkey "<name>"`
 	Passkey string // the ID of the server passkey they used, "" for the password
 	Client  string // their address
 	Agent   string // their browser's User-Agent
 }
 
-// ServerSession proves for one browser that the administrator signed in.
+// ServerSession proves for one browser that a user signed in.
 type ServerSession struct {
 	ID   string // names the session; the browser's token is not stored
 	CSRF string
@@ -325,7 +327,8 @@ func (l *Limiter) Blocked(key string) bool {
 // Take counts an attempt before it is checked and reports whether it may
 // be made: false when key has used up its failures. Unlike Blocked and then
 // Fail, parallel attempts cannot pass it together. After a success call
-// Reset; when the attempt turned out to be none, Forgive.
+// Reset, or Forgive when another attempt under the same key may be meant
+// for something else; when the attempt turned out to be none, Forgive.
 func (l *Limiter) Take(key string) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()

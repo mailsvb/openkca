@@ -23,9 +23,9 @@ type admin struct {
 
 // currentAdmin returns the administrator of the account store, else the one
 // the configuration's old password_hash stands for.
-func currentAdmin(accounts *auth.AccountStore, passwordHash string) admin {
+func currentAdmin(accounts *auth.UserStore, passwordHash string) admin {
 	if accounts.Exists() {
-		a := accounts.Get()
+		a := accounts.Admin()
 		return admin{a.Username, a.PasswordHash}
 	}
 	return admin{auth.DefaultUsername, passwordHash}
@@ -34,8 +34,8 @@ func currentAdmin(accounts *auth.AccountStore, passwordHash string) admin {
 // openAccount opens the administrator's account of a configuration. The
 // server password of an installation from before 0.26 becomes the password
 // of the administrator "admin", once, and leaves the configuration file.
-func openAccount(cfg *config.Config, log *slog.Logger) (*auth.AccountStore, error) {
-	accounts, err := auth.OpenAccount(cfg.General.DataDir)
+func openAccount(cfg *config.Config, log *slog.Logger) (*auth.UserStore, error) {
+	accounts, err := auth.OpenUsers(cfg.General.DataDir)
 	if err != nil {
 		return nil, fmt.Errorf("the administrator's account: %w", err)
 	}
@@ -49,12 +49,12 @@ func openAccount(cfg *config.Config, log *slog.Logger) (*auth.AccountStore, erro
 		if !auth.ValidHash(h) {
 			return nil, errors.New("general.password_hash is not a password hash; run \"openkca setup --config " + cfg.File + "\" in a terminal")
 		}
-		if err := accounts.Create(auth.DefaultUsername, h, time.Time{}); err != nil {
+		if err := accounts.CreateAdmin(auth.DefaultUsername, h, time.Time{}); err != nil {
 			return nil, fmt.Errorf("the administrator's account: %w", err)
 		}
 		log.Info("the server password is now the password of the administrator account; sign in with this username",
 			"username", auth.DefaultUsername, "file", accounts.Path())
-	case accounts.Get().PasswordHash != h:
+	case accounts.Admin().PasswordHash != h:
 		// Left alone: someone may have put it there to change the password.
 		log.Warn("general.password_hash is no longer used and ignored: change the password on the Profile page or with \"openkca setup\", and remove the line",
 			"file", cfg.File)

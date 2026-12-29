@@ -67,7 +67,7 @@ func TestMessageKeys(t *testing.T) {
 			keys = append(keys, m[1])
 		}
 	}
-	goKeyRE := regexp.MustCompile(`"((?:approve|login|dblogin|error|keycheck|status|session|sessions|private|options|databases|tab|editor|newkey|newsshkey|sshkey|newpgpkey|pgpkey|dbpw|item|keypw|create|import|ca|rev|crlgen|renew|oid|trash|audit|converted|converting|methods|connector|passkeys|account|home|stats|newdb|inspect|setup|acme)\.[a-z_.]*[a-z])"`)
+	goKeyRE := regexp.MustCompile(`"((?:approve|login|dblogin|error|keycheck|status|session|sessions|private|options|databases|tab|editor|newkey|newsshkey|sshkey|newpgpkey|pgpkey|dbpw|item|keypw|create|import|ca|rev|crlgen|renew|oid|trash|audit|converted|converting|methods|connector|passkeys|account|users|welcome|home|stats|newdb|inspect|setup|acme)\.[a-z_.]*[a-z])"`)
 	gofiles, _ := filepath.Glob("*.go")
 	for _, f := range gofiles {
 		if strings.HasSuffix(f, "_test.go") {

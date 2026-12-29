@@ -1,4 +1,4 @@
-// Package auth implements the server login: the administrator's account,
+// Package auth implements the server login: the users, their
 // passkeys, server sessions with CSRF tokens, login rate limiting and the TLS certificate.
 package auth
 
@@ -31,7 +31,10 @@ func HashPassword(pw []byte) string {
 	if _, err := rand.Read(salt); err != nil {
 		panic(err)
 	}
-	key := argon2.IDKey(pw, salt, argonTime, argonMemory, argonThreads, argonKeyLen)
+	return encodeHash(salt, argon2.IDKey(pw, salt, argonTime, argonMemory, argonThreads, argonKeyLen))
+}
+
+func encodeHash(salt, key []byte) string {
 	enc := base64.RawStdEncoding
 	return fmt.Sprintf("$argon2id$v=%d$m=%d,t=%d,p=%d$%s$%s", argon2.Version, argonMemory, argonTime, argonThreads,
 		enc.EncodeToString(salt), enc.EncodeToString(key))

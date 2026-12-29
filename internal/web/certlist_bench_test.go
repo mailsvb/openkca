@@ -135,7 +135,7 @@ func BenchmarkCertPages(b *testing.B) {
 	b.Run("stats", func(b *testing.B) {
 		b.ReportAllocs()
 		for b.Loop() {
-			if st := srv.computeStats(ctx, time.Now()); st.Total != stored+1 {
+			if st := srv.readStats(ctx, time.Now()).view(allDBs); st.Total != stored+1 {
 				b.Fatal(st.Total)
 			}
 		}

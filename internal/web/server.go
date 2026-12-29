@@ -18,6 +18,7 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -58,7 +59,7 @@ const maxLoginForm = 64 << 10
 // Config configures a Server.
 type Config struct {
 	Store       *store.Store
-	Account     *auth.AccountStore // the administrator
+	Users       *auth.UserStore
 	Catalog     *i18n.Catalog
 	IdleTimeout time.Duration
 	MaxSession  time.Duration // how long a login lasts at most
@@ -93,6 +94,7 @@ type Config struct {
 type Server struct {
 	cfg        Config
 	store      *store.Store
+	users      *auth.UserStore
 	auth       *auth.Sessions
 	dbs        *session.Manager
 	srvLimit   *auth.Limiter // server logins, per client (auth.ClientKey)
@@ -130,12 +132,13 @@ func New(cfg Config) (*Server, error) {
 	if cfg.Logger == nil {
 		cfg.Logger = slog.Default()
 	}
-	if cfg.Account == nil || !cfg.Account.Exists() {
+	if cfg.Users == nil || !cfg.Users.Exists() {
 		return nil, errors.New("there is no administrator account")
 	}
 	s := &Server{
 		cfg:        cfg,
 		store:      cfg.Store,
+		users:      cfg.Users,
 		auth:       auth.NewSessions(cfg.IdleTimeout),
 		dbs:        session.NewManager(cfg.IdleTimeout),
 		srvLimit:   auth.NewLimiter(5, time.Minute),
@@ -168,7 +171,7 @@ func New(cfg Config) (*Server, error) {
 	if s.webauthn != nil {
 		n := 0
 		if s.passkeys != nil {
-			n = s.passkeys.Count()
+			n = s.passkeys.Total()
 		}
 		s.log.Info("webauthn enabled", "rp_id", cfg.WebAuthn.RPID, "origins", strings.Join(cfg.WebAuthn.Origins, " "),
 			"server_passkeys", n)
@@ -220,6 +223,8 @@ func (s *Server) Run(ctx context.Context) {
 
 func (s *Server) routes() {
 	m := http.NewServeMux()
+	// What only the administrator may do.
+	admin := func(h http.HandlerFunc) http.HandlerFunc { return s.requireServer(requireAdmin(s, h)) }
 	static, _ := fs.Sub(staticFS, "static")
 	m.Handle("GET /static/", http.StripPrefix("/static/", staticHandler(http.FileServerFS(static))))
 	m.HandleFunc("GET "+HealthPath, healthz)
@@ -238,10 +243,22 @@ func (s *Server) routes() {
 	m.HandleFunc("POST /session/extend", s.requireServer(s.sessionExtend))
 	m.HandleFunc("POST /session/lock", s.requireServer(s.sessionLock))
 	m.HandleFunc("GET /profile", s.requireServer(s.profile))
-	m.HandleFunc("POST /profile/username", s.requireServer(s.changeUsername))
+	m.HandleFunc("POST /profile/username", admin(s.changeUsername))
 	m.HandleFunc("POST /profile/password", s.requireServer(s.changePassword))
 	m.HandleFunc("POST /profile/confirm/begin", s.requireServer(s.profileConfirmBegin))
 	m.HandleFunc("POST /profile/confirm/finish", s.requireServer(s.profileConfirmFinish))
+	m.HandleFunc("GET /users", admin(s.usersPage))
+	m.HandleFunc("POST /users", admin(s.userCreate))
+	m.HandleFunc("GET /users/{id}", admin(s.userPage))
+	m.HandleFunc("POST /users/{id}/rename", admin(s.userRename))
+	m.HandleFunc("POST /users/{id}/reset", admin(s.userReset))
+	m.HandleFunc("POST /users/{id}/passkeys/remove", admin(s.userPasskeysRemove))
+	m.HandleFunc("POST /users/{id}/sessions/end", admin(s.userSessionsEnd))
+	m.HandleFunc("POST /users/{id}/deactivate", admin(s.userDeactivate))
+	m.HandleFunc("POST /users/{id}/activate", admin(s.userActivate))
+	m.HandleFunc("POST /users/{id}/delete", admin(s.userDelete))
+	m.HandleFunc("GET /welcome", s.welcomePage) // the one-time link of a new user
+	m.HandleFunc("POST /welcome", s.welcome)
 	// Pages of their own until 0.25, now sections of the profile.
 	m.Handle("GET /sessions", http.RedirectHandler("/profile#sessions", http.StatusSeeOther))
 	m.Handle("GET /passkeys", http.RedirectHandler("/profile#passkeys", http.StatusSeeOther))
@@ -255,10 +272,10 @@ func (s *Server) routes() {
 	m.HandleFunc("POST /passkeys/{id}/delete", s.requireServer(s.passkeyDelete))
 	m.HandleFunc("GET /{$}", s.requireServer(s.databases))
 	m.HandleFunc("POST /stats/refresh", s.requireServer(s.statsRefresh))
-	m.HandleFunc("GET /new", s.requireServer(s.newDBPage))
-	m.HandleFunc("GET /new/{mode}", s.requireServer(s.newDBPage))
-	m.HandleFunc("POST /{$}", s.requireServer(s.createDB))
-	m.HandleFunc("POST /import", s.requireServer(s.importDB))
+	m.HandleFunc("GET /new", admin(s.newDBPage))
+	m.HandleFunc("GET /new/{mode}", admin(s.newDBPage))
+	m.HandleFunc("POST /{$}", admin(s.createDB))
+	m.HandleFunc("POST /import", admin(s.importDB))
 	// The tools, outside a database and inside one (where the database
 	// stays in the sidebar).
 	m.HandleFunc("GET /oid", s.requireServer(s.oidPage))
@@ -295,9 +312,9 @@ func (s *Server) routes() {
 	m.HandleFunc("GET /db/{name}/audit", s.requireServer(s.requireDB(s.auditPage(s.dbAuditSource))))
 	m.HandleFunc("POST /db/{name}/audit/verify", s.requireServer(s.requireDB(s.auditVerify(s.dbAuditSource))))
 	m.HandleFunc("POST /db/{name}/audit/export", s.requireServer(s.requireDB(s.auditExport(s.dbAuditSource))))
-	m.HandleFunc("GET /events", s.requireServer(s.auditPage(s.serverAuditSource)))
-	m.HandleFunc("POST /events/verify", s.requireServer(s.auditVerify(s.serverAuditSource)))
-	m.HandleFunc("POST /events/export", s.requireServer(s.auditExport(s.serverAuditSource)))
+	m.HandleFunc("GET /events", admin(s.auditPage(s.serverAuditSource)))
+	m.HandleFunc("POST /events/verify", admin(s.auditVerify(s.serverAuditSource)))
+	m.HandleFunc("POST /events/export", admin(s.auditExport(s.serverAuditSource)))
 	m.HandleFunc("GET /db/{name}/item/{id}", s.requireServer(s.requireDB(s.item)))
 	m.HandleFunc("GET /db/{name}/item/{id}/menu", s.requireServer(s.requireDB(s.itemMenu)))
 	m.HandleFunc("GET /db/{name}/trash/{id}/menu", s.requireServer(s.requireDB(s.trashMenu)))
@@ -339,8 +356,8 @@ func (s *Server) routes() {
 	m.HandleFunc("POST /db/{name}/methods/password", s.requireServer(s.requireDB(s.addPassword)))
 	m.HandleFunc("POST /db/{name}/methods/backup-code", s.requireServer(s.requireDB(s.backupCode)))
 	m.HandleFunc("POST /db/{name}/methods/rekey", s.requireServer(s.requireDB(s.rekey)))
-	m.HandleFunc("POST /db/{name}/methods/background", s.requireServer(s.requireDB(s.addBackground)))
-	m.HandleFunc("POST /db/{name}/methods/background/stop", s.requireServer(s.requireDB(s.stopBackground)))
+	m.HandleFunc("POST /db/{name}/methods/background", admin(s.requireDB(s.addBackground)))
+	m.HandleFunc("POST /db/{name}/methods/background/stop", admin(s.requireDB(s.stopBackground)))
 	m.HandleFunc("POST /db/{name}/methods/{id}/rename", s.requireServer(s.requireDB(s.renameMethod)))
 	m.HandleFunc("POST /db/{name}/methods/{id}/password", s.requireServer(s.requireDB(s.changeMethodPassword)))
 	m.HandleFunc("POST /db/{name}/methods/{id}/remove", s.requireServer(s.requireDB(s.removeMethod)))
@@ -512,12 +529,16 @@ type peerInfo struct {
 	secure bool // it reached OpenKCA, or the proxy in front, over TLS
 }
 
-// actor names who acts in a server session, for the audit log: the
-// administrator, as they are called now, and how they signed in.
+// actor names who acts in a server session, for the audit log: the user,
+// as they are called now, and how they signed in.
 func (s *Server) actor(ss *auth.ServerSession) string { return s.actorOf(ss.Login) }
 
 func (s *Server) actorOf(l auth.Login) string {
-	return s.cfg.Account.Get().Username + " (" + l.Method + ")"
+	name := l.Name
+	if u, ok := s.users.ByID(l.User); ok {
+		name = u.Username
+	}
+	return name + " (" + l.Method + ")"
 }
 
 func serverSession(r *http.Request) *auth.ServerSession {
@@ -642,6 +663,33 @@ func (s *Server) requireServer(next http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
+// requireAdmin refuses everybody but the administrator.
+func requireAdmin(s *Server, next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if u := s.currentUser(r); !u.Admin() {
+			s.log.Warn("refused: only for the administrator", "user", u.Username, "method", r.Method, "path", r.URL.Path, "ip", clientIP(r))
+			if wantsJSON(r) {
+				s.jsonError(w, r, http.StatusForbidden, "error.forbidden")
+				return
+			}
+			s.render(w, r, http.StatusForbidden, "error", &page{Title: "error.forbidden.title", Error: "error.forbidden"})
+			return
+		}
+		next(w, r)
+	}
+}
+
+// currentUser returns who is signed in, an empty user (with no role) for
+// nobody.
+func (s *Server) currentUser(r *http.Request) auth.User {
+	ss := serverSession(r)
+	if ss == nil {
+		return auth.User{}
+	}
+	u, _ := s.users.ByID(ss.User)
+	return u
+}
+
 // requireDBSession finds the server session's session on the database, also
 // while the database is still being converted.
 func (s *Server) requireDBSession(next http.HandlerFunc) http.HandlerFunc {
@@ -753,11 +801,12 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	if len(username) > 4*auth.MaxUsername {
 		username = ""
 	}
-	if key, status := s.checkLogin(r, username, pw); key != "" {
+	u, key, status := s.checkLogin(r, username, pw)
+	if key != "" {
 		refuse(status, key, next)
 		return
 	}
-	ss := s.startServerSession(w, r, "password", nil)
+	ss := s.startServerSession(w, r, u, "password", nil)
 	if ss == nil {
 		refuse(http.StatusInternalServerError, "login.error.audit", next)
 		return
@@ -773,17 +822,16 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, next, http.StatusSeeOther)
 }
 
-// startServerSession logs the browser in after a password or passkey (k). It
+// startServerSession logs the user u in after a password or passkey (k). It
 // returns nil when the login cannot be recorded in the audit log: then
 // there is none.
-func (s *Server) startServerSession(w http.ResponseWriter, r *http.Request, method string, k *auth.Passkey) *auth.ServerSession {
+func (s *Server) startServerSession(w http.ResponseWriter, r *http.Request, u auth.User, method string, k *auth.Passkey) *auth.ServerSession {
 	how, passkey := method, ""
 	if k != nil {
 		how, passkey = fmt.Sprintf("%s %q", method, k.Label), k.ID
 	}
-	l := auth.Login{Method: how, Passkey: passkey, Client: clientIP(r), Agent: userAgent(r)}
-	ctx := audit.WithActor(audit.WithClient(r.Context(), clientIP(r)), s.actorOf(l))
-	if err := s.auditServer(ctx, "server.login", how); err != nil {
+	l := auth.Login{User: u.ID, Name: u.Username, Method: how, Passkey: passkey, Client: clientIP(r), Agent: userAgent(r)}
+	if err := s.auditServerAs(r, l, "server.login", how); err != nil {
 		return nil
 	}
 	// A fresh ID on every login (session fixation).
@@ -793,11 +841,14 @@ func (s *Server) startServerSession(w http.ResponseWriter, r *http.Request, meth
 	ss, token := s.auth.Create(l)
 	s.setCookie(w, r, sessionCookie(r), token, "/", 0)
 	s.offerDevice(w, r, ss)
-	attrs := []any{"ip", clientIP(r), "username", s.cfg.Account.Get().Username, "method", method}
+	attrs := []any{"ip", clientIP(r), "username", u.Username, "method", method}
 	if k != nil {
 		attrs = append(attrs, "passkey", k.Label)
 	}
 	s.log.Info("server login", attrs...)
+	if err := s.users.SignedIn(u.ID); err != nil {
+		s.log.Error("saving the users", "err", err)
+	}
 	return ss
 }
 
@@ -820,11 +871,13 @@ func (s *Server) signOut(w http.ResponseWriter, r *http.Request, detail string) 
 
 func (s *Server) databases(w http.ResponseWriter, r *http.Request) {
 	side := s.sideNav(r)
-	bgDBs, bgConns := s.backgroundCounts(r.Context())
+	see := s.visible(r)
+	bgDBs, bgConns := s.backgroundCounts(r.Context(), see)
 	p := &page{Title: "home.title", Side: side, Data: map[string]any{
 		"Count": len(side.Databases), "OpenCount": len(side.Open),
 		"BackgroundCount": bgDBs, "ConnectorCount": bgConns,
-		"CRLAlerts": s.crlAlerts(), "Stats": s.stats.get(), "BackgroundFailures": s.cfg.Background.Failures(),
+		"CRLAlerts": s.crlAlerts(see), "Stats": s.stats.get().view(see),
+		"BackgroundFailures": slices.DeleteFunc(slices.Clone(s.cfg.Background.Failures()), func(f background.Failure) bool { return !see(f.Name) }),
 	}}
 	q := r.URL.Query()
 	if e := q.Get("error"); strings.HasPrefix(e, "dblogin.error.") && side.DialogError == "" {
@@ -842,12 +895,25 @@ type crlAlert struct {
 	DBLabel string
 }
 
-func (s *Server) crlAlerts() []crlAlert {
+// visible says of which databases the start page tells more than the name:
+// all for the administrator, those open in this session for a manager.
+func (s *Server) visible(r *http.Request) func(name string) bool {
+	if s.currentUser(r).Admin() {
+		return func(string) bool { return true }
+	}
+	open := s.dbs.OpenDatabases(serverSession(r).ID)
+	return func(name string) bool { _, ok := open[name]; return ok }
+}
+
+func (s *Server) crlAlerts(see func(name string) bool) []crlAlert {
 	if s.cfg.CRLAlerts == nil {
 		return nil
 	}
 	var out []crlAlert
 	for _, a := range s.cfg.CRLAlerts() {
+		if !see(a.DB) {
+			continue
+		}
 		label := a.DB
 		if c, ok := s.store.ConfiguredDB(a.DB); ok {
 			label = c.Label

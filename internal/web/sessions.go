@@ -26,9 +26,10 @@ const sessionWarn = 2 * time.Minute
 type sessionState struct {
 	SignedIn bool   `json:"signed_in"`
 	CSRF     string `json:"csrf,omitempty"`
-	DBOpen   bool   `json:"db_open"` // the database of ?db= is open
-	Left     int    `json:"left"`    // seconds until it ends, unless it is used
-	Warn     int    `json:"warn"`    // seconds before that to warn
+	User     string `json:"user,omitempty"` // the ID of who is signed in
+	DBOpen   bool   `json:"db_open"`        // the database of ?db= is open
+	Left     int    `json:"left"`           // seconds until it ends, unless it is used
+	Warn     int    `json:"warn"`           // seconds before that to warn
 	// Limit is what ends it: "idle", "max" (using it does not help) or "db"
 	// (the database closes, the login goes on).
 	Limit string `json:"limit,omitempty"`
@@ -39,7 +40,7 @@ func (s *Server) sessionState(ss *auth.ServerSession, dbName string) sessionStat
 		return sessionState{}
 	}
 	left, extends := s.auth.Left(ss)
-	st := sessionState{SignedIn: true, CSRF: ss.CSRF, Limit: "idle", Warn: int(min(sessionWarn, s.cfg.IdleTimeout/3) / time.Second)}
+	st := sessionState{SignedIn: true, CSRF: ss.CSRF, User: ss.User, Limit: "idle", Warn: int(min(sessionWarn, s.cfg.IdleTimeout/3) / time.Second)}
 	if !extends {
 		st.Limit = "max"
 	}
@@ -84,7 +85,7 @@ func (s *Server) sessionLock(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, withNext("/login", safeNext(r.PostFormValue("back"), "/")), http.StatusSeeOther)
 }
 
-// sessionRow is one session on the profile page.
+// sessionRow is one session on the profile page or on a user's.
 type sessionRow struct {
 	auth.Info
 	Browser, OS string // "" when unknown
@@ -92,11 +93,14 @@ type sessionRow struct {
 	Current     bool
 }
 
-// sessionRows lists where the user is signed in, this browser first.
-func (s *Server) sessionRows(r *http.Request) []sessionRow {
+// sessionRows lists where a user is signed in, this browser first.
+func (s *Server) sessionRows(r *http.Request, user string) []sessionRow {
 	cur := serverSession(r).ID
 	var rows []sessionRow
 	for _, i := range s.auth.List() {
+		if i.User != user {
+			continue
+		}
 		row := sessionRow{Info: i, Current: i.ID == cur}
 		row.Browser, row.OS = describeAgent(i.Agent)
 		for _, name := range slices.Sorted(maps.Keys(s.dbs.OpenDatabases(i.ID))) {
@@ -111,12 +115,12 @@ func (s *Server) sessionRows(r *http.Request) []sessionRow {
 	return rows
 }
 
-// sessionsEnd signs out one other browser, or all without an ID. This
-// browser signs out with the menu.
+// sessionsEnd signs the user out in one other browser, or in all without
+// an ID. This browser signs out with the menu.
 func (s *Server) sessionsEnd(w http.ResponseWriter, r *http.Request) {
-	cur, id := serverSession(r).ID, r.PathValue("id")
+	cur, id := serverSession(r), r.PathValue("id")
 	n := s.auth.EndWhere("ended from another browser", func(ss *auth.ServerSession) bool {
-		return ss.ID != cur && (id == "" || ss.ID == id)
+		return ss.User == cur.User && ss.ID != cur.ID && (id == "" || ss.ID == id)
 	})
 	s.log.Info("sessions ended from another browser", "sessions", n, "ip", clientIP(r))
 	http.Redirect(w, r, "/profile?notice=ended#sessions", http.StatusSeeOther)
