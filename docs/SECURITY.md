@@ -13,11 +13,28 @@
   compared with `Host`), the login included.
 - A login ends after 30 minutes without use and after 12 hours in any case
   (`general.idle_timeout`, `general.max_session`), and closes the databases it opened.
-- The browser has one cookie, a random 256-bit session token. Over TLS it is
+- The browser has one session cookie, a random 256-bit token. Over TLS it is
   named `__Host-okca`: browsers take such a cookie only from this very host over
   TLS, so a subdomain cannot plant one. The server keeps only the token's
   SHA-256 hash, in memory, and gives out a new token at every login. The open
   databases belong to that session and have no cookie of their own.
+- A session is bound to its device where the browser can (Device Bound
+  Session Credentials: Chrome, rolled out since version 145 on Windows and
+  147 on macOS). After the login the browser makes a key in the TPM or
+  Secure Enclave. From then on every request also needs a second cookie,
+  `__Host-okca-device`, which lasts 10 minutes and is renewed only for a
+  challenge signed with that key. Copied cookies are thus of no use on
+  another device after at most 10½ minutes. A bound session never falls back:
+  without the second cookie the user signs in again, and the attempt is
+  recorded in the server's audit log, once per address. Limits: malware that runs on the device
+  itself can still use the session there, and could interfere while the key
+  is made. Until the browser first sends the second cookie, at most 15
+  seconds, requests without it are taken, as they may have been on their
+  way.
+  It needs HTTPS with a certificate the browser trusts: Chrome does not bind
+  after a certificate warning was clicked away. Other browsers go on
+  with the session cookie alone; *Sessions* shows which are bound.
+  `general.device_bound_sessions: false` turns it off.
 - A page asks how long its session lasts without making it last longer. When
   it ended, or with *Lock now*, the databases are closed, their keys wiped and
   the page is covered until the user signed in again. What was typed stays

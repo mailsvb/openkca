@@ -321,7 +321,8 @@ func run(ctx context.Context, cfg *config.Config, log *slog.Logger) error {
 		return err
 	}
 	srv, err := web.New(web.Config{Store: st, PasswordHash: g.PasswordHash, Catalog: cat, IdleTimeout: g.IdleTimeout, MaxSession: g.MaxSession,
-		MaxUpload: g.MaxUploadMB << 20, Logger: log, CRLAlerts: monitor.Alerts, TrustedProxies: g.Proxies,
+		NoDeviceBinding: g.NoDeviceBinding(),
+		MaxUpload:       g.MaxUploadMB << 20, Logger: log, CRLAlerts: monitor.Alerts, TrustedProxies: g.Proxies,
 		WebAuthn:   web.WebAuthnConfig{RPID: g.WebAuthn.RPID, RPName: g.WebAuthn.RPName, Origins: g.WebAuthn.Origins, KeepLocked: g.WebAuthn.KeepLocked()},
 		Background: bg, ClientCertHeader: cfg.EST.ClientCertHeader, ACMEBaseURL: cfg.ACME.BaseURL, ConfigFile: cfg.File, Audit: events})
 	if err != nil {

@@ -9,6 +9,8 @@ import (
 	"slices"
 	"sync"
 	"time"
+
+	"github.com/mailsvb/openkca/internal/dbsc"
 )
 
 // NewID returns 32 random bytes, URL-safe base64 encoded.
@@ -43,6 +45,8 @@ type ServerSession struct {
 	CSRF string
 	Lang string // explicit language choice, "" = Accept-Language
 	Login
+	// Device is the device the session is bound to, if the browser can.
+	Device   dbsc.Binding
 	created  time.Time
 	lastSeen time.Time
 
@@ -168,6 +172,20 @@ func (s *Sessions) get(token string, use bool) *ServerSession {
 	return ss
 }
 
+// ByDevice returns the live session whose device binding is called id, nil
+// for none. It does not refresh the idle timer.
+func (s *Sessions) ByDevice(id string) *ServerSession {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := time.Now()
+	for _, ss := range s.m {
+		if id != "" && ss.Device.ID() == id && s.expired(ss, now) == "" {
+			return ss
+		}
+	}
+	return nil
+}
+
 // Left returns how long a session lasts when it is not used any more, and
 // whether using it helps: not when its maximum duration ends it.
 func (s *Sessions) Left(ss *ServerSession) (left time.Duration, extends bool) {
@@ -188,6 +206,7 @@ type Info struct {
 	ID string
 	Login
 	Created, LastSeen time.Time
+	Bound             bool // to its device
 }
 
 // List returns the live sessions, the most recently used first.
@@ -198,7 +217,7 @@ func (s *Sessions) List() []Info {
 	var out []Info
 	for _, ss := range s.m {
 		if s.expired(ss, now) == "" {
-			out = append(out, Info{ID: ss.ID, Login: ss.Login, Created: ss.created, LastSeen: ss.lastSeen})
+			out = append(out, Info{ID: ss.ID, Login: ss.Login, Created: ss.created, LastSeen: ss.lastSeen, Bound: ss.Device.ID() != ""})
 		}
 	}
 	slices.SortFunc(out, func(a, b Info) int { return b.LastSeen.Compare(a.LastSeen) })

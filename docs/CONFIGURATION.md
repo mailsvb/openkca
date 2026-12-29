@@ -115,6 +115,7 @@ databases:
 | `trusted_proxies`|          | IP addresses or CIDR ranges of reverse proxies whose `X-Forwarded-For` and `X-Forwarded-Proto` count |
 | `idle_timeout`   | `30m`    | idle timeout of server and database sessions                     |
 | `max_session`    | `12h`    | how long a login lasts at most, also while it is used            |
+| `device_bound_sessions` | `true` | ties a login to its device in browsers that can (Device Bound Session Credentials); `false` turns it off for all |
 | `max_upload_mb`  | `256`    | largest upload (database file or items to import), in MB         |
 | `password_hash`  | required | argon2id hash of the server password, from `openkca setup` or `openkca set-password` |
 | `webauthn`       |          | security keys and passkeys as unlock methods, and passkeys for the server login (below) |

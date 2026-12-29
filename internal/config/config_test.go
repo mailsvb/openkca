@@ -302,3 +302,16 @@ func TestNewFileRPID(t *testing.T) {
 		t.Errorf("webauthn = %+v", w)
 	}
 }
+
+func TestDeviceBoundSessions(t *testing.T) {
+	const base = "general:\n  password_hash: \"$argon2id$v=19$m=8,t=1,p=1$c2FsdHNhbHQ$aGFzaGhhc2hoYXNoaGFzaA\"\n"
+	for extra, off := range map[string]bool{"": false, "  device_bound_sessions: true\n": false, "  device_bound_sessions: false\n": true} {
+		c, err := Parse([]byte(base+extra), t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if c.General.NoDeviceBinding() != off {
+			t.Errorf("%q: off = %v", extra, !off)
+		}
+	}
+}
