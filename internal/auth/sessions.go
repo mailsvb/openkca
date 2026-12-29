@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/mailsvb/openkca/internal/approval"
 	"github.com/mailsvb/openkca/internal/dbsc"
 )
 
@@ -33,18 +34,20 @@ func tokenID(token string) string {
 
 // Login says how and from where a user signed in.
 type Login struct {
-	Actor   string // for the audit log: "password" or `passkey "<name>"`
+	Method  string // "password" or `passkey "<name>"`
 	Passkey string // the ID of the server passkey they used, "" for the password
 	Client  string // their address
 	Agent   string // their browser's User-Agent
 }
 
-// ServerSession proves the server password for one browser.
+// ServerSession proves for one browser that the administrator signed in.
 type ServerSession struct {
 	ID   string // names the session; the browser's token is not stored
 	CSRF string
 	Lang string // explicit language choice, "" = Accept-Language
 	Login
+	// The approvals of single changes to the account (Approve).
+	approval.Set
 	// Device is the device the session is bound to, if the browser can.
 	Device   dbsc.Binding
 	created  time.Time
@@ -52,12 +55,12 @@ type ServerSession struct {
 
 	mu sync.Mutex
 	// upgradeUntil is until when the browser may add a passkey without
-	// typing the server password again: shortly after it signed in with
+	// typing the password again: shortly after it signed in with
 	// the password. Zero once used.
 	upgradeUntil time.Time
 }
 
-// OfferUpgrade lets the browser add a passkey without the server password
+// OfferUpgrade lets the browser add a passkey without the password
 // for d, once: right after a login with the password.
 func (s *ServerSession) OfferUpgrade(d time.Duration) {
 	s.mu.Lock()

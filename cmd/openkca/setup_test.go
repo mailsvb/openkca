@@ -14,7 +14,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mailsvb/openkca/internal/auth"
 	"github.com/mailsvb/openkca/internal/config"
 )
 
@@ -75,7 +74,7 @@ func TestSetupUnattended(t *testing.T) {
 		return c
 	}
 
-	if _, err := setupUnattended(path, flags("https")); err == nil || !strings.Contains(err.Error(), "no server password") {
+	if _, err := setupUnattended(path, flags("https")); err == nil || !strings.Contains(err.Error(), "no password") {
 		t.Fatalf("without a password: %v", err)
 	}
 	f := flags("https", "port", "crl-port", "password")
@@ -88,9 +87,10 @@ func TestSetupUnattended(t *testing.T) {
 		t.Fatalf("new file: %v %v", changed, err)
 	}
 	c := load()
-	if g := c.General; g.TLS() || g.Listen != ":8080" || c.CRL.ListenAddr() != "" || !auth.CheckPassword(g.PasswordHash, []byte("serverpass1")) {
+	if g := c.General; g.TLS() || g.Listen != ":8080" || c.CRL.ListenAddr() != "" {
 		t.Fatalf("new file: %+v %q", g, c.CRL.ListenAddr())
 	}
+	checkAdmin(t, path, "admin", "serverpass1")
 
 	cert, key := writePair(t, dir)
 	f = flags("https", "tls-cert", "tls-key", "copy-tls", "crl-port")
@@ -104,9 +104,10 @@ func TestSetupUnattended(t *testing.T) {
 	}
 	c = load()
 	if g := c.General; !g.TLS() || g.TLSCert != filepath.Join(dir, "conf", "tls.crt") || g.TLSKey != filepath.Join(dir, "conf", "tls.key") ||
-		c.CRL.ListenAddr() != ":9080" || !auth.CheckPassword(g.PasswordHash, []byte("serverpass1")) {
+		c.CRL.ListenAddr() != ":9080" {
 		t.Fatalf("TLS: %+v %q", g, c.CRL.ListenAddr())
 	}
+	checkAdmin(t, path, "admin", "serverpass1")
 	if changed, err := setupUnattended(path, f); err != nil || changed {
 		t.Fatalf("again: %v %v", changed, err)
 	}

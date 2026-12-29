@@ -96,7 +96,7 @@ sudo dnf install openkca</pre>
 <h2>After the install</h2>
 <p>The openkca service starts with a setup wizard on
 <code>https://&lt;host&gt;:9080/</code>. It asks for the one-time setup token
-that <code>sudo journalctl -u openkca | grep setup_token</code> shows, the server password,
+that <code>sudo journalctl -u openkca | grep setup_token</code> shows, the administrator's username and password,
 HTTPS or HTTP and the host name for passkeys. The
 configuration is then in <code>/var/lib/openkca/config.yaml</code> and the databases in
 <code>/var/lib/openkca/data</code>. Run <code>sudo openkca setup</code> to

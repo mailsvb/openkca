@@ -57,11 +57,11 @@ const maxLoginForm = 64 << 10
 
 // Config configures a Server.
 type Config struct {
-	Store        *store.Store
-	PasswordHash string // argon2id hash of the server password
-	Catalog      *i18n.Catalog
-	IdleTimeout  time.Duration
-	MaxSession   time.Duration // how long a login lasts at most
+	Store       *store.Store
+	Account     *auth.AccountStore // the administrator
+	Catalog     *i18n.Catalog
+	IdleTimeout time.Duration
+	MaxSession  time.Duration // how long a login lasts at most
 	// NoDeviceBinding does not bind sessions to their device (package dbsc).
 	NoDeviceBinding bool
 	MaxUpload       int64 // import size limit in bytes
@@ -95,8 +95,8 @@ type Server struct {
 	store      *store.Store
 	auth       *auth.Sessions
 	dbs        *session.Manager
-	srvLimit   *auth.Limiter // server password, per client (auth.ClientKey)
-	srvAll     *auth.Limiter // server password, all clients: slows down, see checkServerPassword
+	srvLimit   *auth.Limiter // server logins, per client (auth.ClientKey)
+	srvAll     *auth.Limiter // server passwords, all clients: slows down, see limitedCheck
 	origins    http.CrossOriginProtection
 	dbLimit    *auth.Limiter // database passwords, per database
 	keyLimit   *auth.Limiter // own key passwords, per database session
@@ -129,6 +129,9 @@ func New(cfg Config) (*Server, error) {
 	}
 	if cfg.Logger == nil {
 		cfg.Logger = slog.Default()
+	}
+	if cfg.Account == nil || !cfg.Account.Exists() {
+		return nil, errors.New("there is no administrator account")
 	}
 	s := &Server{
 		cfg:        cfg,
@@ -234,10 +237,16 @@ func (s *Server) routes() {
 	m.HandleFunc("POST "+refreshPath, s.deviceRefresh)
 	m.HandleFunc("POST /session/extend", s.requireServer(s.sessionExtend))
 	m.HandleFunc("POST /session/lock", s.requireServer(s.sessionLock))
-	m.HandleFunc("GET /sessions", s.requireServer(s.sessionsPage))
+	m.HandleFunc("GET /profile", s.requireServer(s.profile))
+	m.HandleFunc("POST /profile/username", s.requireServer(s.changeUsername))
+	m.HandleFunc("POST /profile/password", s.requireServer(s.changePassword))
+	m.HandleFunc("POST /profile/confirm/begin", s.requireServer(s.profileConfirmBegin))
+	m.HandleFunc("POST /profile/confirm/finish", s.requireServer(s.profileConfirmFinish))
+	// Pages of their own until 0.25, now sections of the profile.
+	m.Handle("GET /sessions", http.RedirectHandler("/profile#sessions", http.StatusSeeOther))
+	m.Handle("GET /passkeys", http.RedirectHandler("/profile#passkeys", http.StatusSeeOther))
 	m.HandleFunc("POST /sessions/{id}/end", s.requireServer(s.sessionsEnd))
 	m.HandleFunc("POST /sessions/end-others", s.requireServer(s.sessionsEnd))
-	m.HandleFunc("GET /passkeys", s.requireServer(s.passkeysPage))
 	m.HandleFunc("POST /passkeys/register/begin", s.requireServer(s.passkeyRegisterBegin))
 	m.HandleFunc("POST /passkeys/register/finish", s.requireServer(s.passkeyRegisterFinish))
 	m.HandleFunc("POST /passkeys/register/abort", s.requireServer(s.passkeyRegisterAbort))
@@ -477,7 +486,7 @@ func (s *Server) serverSessionEnded(ss *auth.ServerSession, reason string) {
 	s.inspect.end(ss.ID)
 	s.dh.end(ss.ID)
 	if reason != auth.EndLogout {
-		ctx := audit.WithActor(audit.WithClient(context.Background(), ss.Client), ss.Actor)
+		ctx := audit.WithActor(audit.WithClient(context.Background(), ss.Client), s.actor(ss))
 		s.auditServer(ctx, "server.logout", reason)
 	}
 }
@@ -501,6 +510,14 @@ const (
 type peerInfo struct {
 	ip     string
 	secure bool // it reached OpenKCA, or the proxy in front, over TLS
+}
+
+// actor names who acts in a server session, for the audit log: the
+// administrator, as they are called now, and how they signed in.
+func (s *Server) actor(ss *auth.ServerSession) string { return s.actorOf(ss.Login) }
+
+func (s *Server) actorOf(l auth.Login) string {
+	return s.cfg.Account.Get().Username + " (" + l.Method + ")"
 }
 
 func serverSession(r *http.Request) *auth.ServerSession {
@@ -620,7 +637,7 @@ func (s *Server) requireServer(next http.HandlerFunc) http.HandlerFunc {
 				return
 			}
 		}
-		ctx := audit.WithActor(audit.WithClient(context.WithValue(r.Context(), ctxServer, ss), clientIP(r)), ss.Actor)
+		ctx := audit.WithActor(audit.WithClient(context.WithValue(r.Context(), ctxServer, ss), clientIP(r)), s.actor(ss))
 		next(w, r.WithContext(ctx))
 	}
 }
@@ -711,17 +728,18 @@ func (s *Server) loginPage(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	// The dialog over a page whose session ended asks for JSON.
+	username := ""
 	refuse := func(status int, key, next string) {
 		if wantsJSON(r) {
 			s.jsonError(w, r, status, key)
 			return
 		}
 		p := s.loginForm(r, next)
-		p.Error = key
+		p.Error, p.Data["Username"] = key, username
 		s.render(w, r, status, "login", p)
 	}
 	// Nobody is signed in yet: refuse before reading the form, and read no
-	// more than a password needs (a larger multipart form would be spooled
+	// more than a login needs (a larger multipart form would be spooled
 	// to the system temp folder).
 	if s.srvLimit.Blocked(clientKey(r)) {
 		refuse(http.StatusTooManyRequests, "login.error.ratelimit", "")
@@ -731,11 +749,11 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	next := safeNext(r.PostFormValue("next"), "/")
 	pw := []byte(r.PostFormValue("password"))
 	defer clear(pw)
-	if key, status := s.checkServerPassword(r, pw); key != "" {
-		if key == "login.error.password" {
-			s.log.Warn("server login failed", "ip", clientIP(r))
-			s.auditServerFailure(r, "server.login_failed", "password")
-		}
+	username = strings.TrimSpace(r.PostFormValue("username"))
+	if len(username) > 4*auth.MaxUsername {
+		username = ""
+	}
+	if key, status := s.checkLogin(r, username, pw); key != "" {
 		refuse(status, key, next)
 		return
 	}
@@ -759,22 +777,23 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 // returns nil when the login cannot be recorded in the audit log: then
 // there is none.
 func (s *Server) startServerSession(w http.ResponseWriter, r *http.Request, method string, k *auth.Passkey) *auth.ServerSession {
-	actor, passkey := method, ""
+	how, passkey := method, ""
 	if k != nil {
-		actor, passkey = fmt.Sprintf("%s %q", method, k.Label), k.ID
+		how, passkey = fmt.Sprintf("%s %q", method, k.Label), k.ID
 	}
-	ctx := audit.WithActor(audit.WithClient(r.Context(), clientIP(r)), actor)
-	if err := s.auditServer(ctx, "server.login", actor); err != nil {
+	l := auth.Login{Method: how, Passkey: passkey, Client: clientIP(r), Agent: userAgent(r)}
+	ctx := audit.WithActor(audit.WithClient(r.Context(), clientIP(r)), s.actorOf(l))
+	if err := s.auditServer(ctx, "server.login", how); err != nil {
 		return nil
 	}
 	// A fresh ID on every login (session fixation).
 	if old := s.auth.Look(sessionToken(r)); old != nil {
 		s.auth.End(old.ID)
 	}
-	ss, token := s.auth.Create(auth.Login{Actor: actor, Passkey: passkey, Client: clientIP(r), Agent: userAgent(r)})
+	ss, token := s.auth.Create(l)
 	s.setCookie(w, r, sessionCookie(r), token, "/", 0)
 	s.offerDevice(w, r, ss)
-	attrs := []any{"ip", clientIP(r), "method", method}
+	attrs := []any{"ip", clientIP(r), "username", s.cfg.Account.Get().Username, "method", method}
 	if k != nil {
 		attrs = append(attrs, "passkey", k.Label)
 	}
@@ -1003,7 +1022,7 @@ func (s *Server) convertingPage(w http.ResponseWriter, r *http.Request) {
 		}
 		s.dbs.End(ds.ID, "imported")
 		nds := s.dbs.Create(serverSession(r).ID, rep.Target, h, kr, nil)
-		nds.SetUser(serverSession(r).Actor, clientIP(r))
+		nds.SetUser(s.actor(serverSession(r)), clientIP(r))
 		nds.Confirm() // the password was typed when the import began
 		q := "?notice=converted&name=" + url.QueryEscape(ds.DBName)
 		if n := rep.OwnPassLegacy + rep.Unopened; n > 0 {
@@ -1043,11 +1062,11 @@ func (s *Server) fail(w http.ResponseWriter, r *http.Request, err error) {
 	s.render(w, r, http.StatusInternalServerError, "error", &page{Title: "error.title", Error: "error.internal"})
 }
 
-// upgradeWindow is how long after a login with the server password the
+// upgradeWindow is how long after a login with the password the
 // browser may add a passkey without typing it again (a variable for
 // tests).
 var upgradeWindow = 2 * time.Minute
 
-// slowLogin is how much longer a check of the server password takes while
+// slowLogin is how much longer a check of the password takes while
 // many of them fail (a variable for tests).
 var slowLogin = time.Second

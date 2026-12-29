@@ -203,7 +203,7 @@ func TestPasskeyAutofillAndSignals(t *testing.T) {
 	if ids := acceptedIDs(t, out["signal"]); !slices.Equal(ids, sortedIDs(mac, phone)) {
 		t.Fatalf("signal after sign-in: %v", ids)
 	}
-	r, _ = c.Get(ts.URL + "/passkeys")
+	r, _ = c.Get(ts.URL + "/profile")
 	if ids := acceptedIDs(t, pageSignal(t, body(t, r))); !slices.Equal(ids, sortedIDs(mac, phone)) {
 		t.Fatalf("signal on the passkeys page: %v", ids)
 	}
@@ -221,7 +221,7 @@ func TestPasskeyAutofillAndSignals(t *testing.T) {
 		t.Fatal(err)
 	}
 	body(t, resp)
-	r, _ = c.Get(ts.URL + "/passkeys")
+	r, _ = c.Get(ts.URL + "/profile")
 	if ids := acceptedIDs(t, pageSignal(t, body(t, r))); !slices.Equal(ids, sortedIDs(phone)) {
 		t.Fatalf("signal after removal: %v", ids)
 	}

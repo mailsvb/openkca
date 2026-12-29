@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -101,6 +102,41 @@ func setValue(b []byte, e Edit) ([]byte, error) {
 	return bytes.Join(lines, nil), nil
 }
 
+// passwordHashComments are what OpenKCA wrote above password_hash.
+var passwordHashComments = []string{
+	"# Hash of the server password that protects the whole web UI.",
+	"# Change it with: openkca setup",
+	"# Create it with: openkca set-password",
+}
+
+// RemovePasswordHash takes general.password_hash out of a configuration
+// file's text, with the comment OpenKCA wrote above it, and leaves the rest
+// as it is. Without that key it returns b.
+func RemovePasswordHash(b []byte) ([]byte, error) {
+	var doc yaml.Node
+	if err := yaml.Unmarshal(b, &doc); err != nil {
+		return nil, err
+	}
+	if len(doc.Content) == 0 {
+		return b, nil
+	}
+	_, general := lookup(doc.Content[0], "general")
+	k, v := lookup(general, "password_hash")
+	if k == nil {
+		return b, nil
+	}
+	if general.Style&yaml.FlowStyle != 0 || v.Kind != yaml.ScalarNode || v.Line != k.Line && v.Value != "" ||
+		v.Style&(yaml.LiteralStyle|yaml.FoldedStyle) != 0 {
+		return nil, errors.New("general.password_hash is not on a line of its own; remove it by hand")
+	}
+	lines := bytes.SplitAfter(b, []byte("\n"))
+	from := k.Line - 1
+	for from > 0 && slices.Contains(passwordHashComments, string(bytes.TrimSpace(lines[from-1]))) {
+		from--
+	}
+	return bytes.Join(slices.Delete(lines, from, k.Line), nil), nil
+}
+
 // lookup returns the key and value nodes of key in mapping m.
 func lookup(m *yaml.Node, key string) (k, v *yaml.Node) {
 	if m == nil || m.Kind != yaml.MappingNode {
@@ -190,12 +226,11 @@ func closingQuote(line string, i int) int {
 
 // Settings are the values "openkca setup" asks for.
 type Settings struct {
-	Listen       string // the web UI's address
-	CRLListen    string // the CRL server's address, "" = off
-	HTTPS        bool
-	TLSCert      string // "" = self-issued certificate
-	TLSKey       string
-	PasswordHash string
+	Listen    string // the web UI's address
+	CRLListen string // the CRL server's address, "" = off
+	HTTPS     bool
+	TLSCert   string // "" = self-issued certificate
+	TLSKey    string
 	// RPID is general.webauthn.rp_id, "" = no security keys and passkeys.
 	// Only a new file gets it; the edits of an existing file leave it.
 	RPID string
@@ -209,7 +244,9 @@ func NewFile(s Settings) []byte {
 #
 # Keep the file readable by its owner only (chmod 600) when it holds
 # database passwords. The databases, the self-issued TLS certificate and
-# the backups are in the folder data next to this file.
+# the backups are in the folder data next to this file, and so is the
+# administrator's account: change it on the Profile page of the web UI, or
+# with "openkca setup".
 
 general:
   # Address to listen on; all interfaces by default.
@@ -223,9 +260,6 @@ general:
   # Reverse proxies (IP or CIDR) whose X-Forwarded-For header names the
   # client, e.g. ["127.0.0.1"]; without them the proxy is the client.
   trusted_proxies: []
-  # Hash of the server password that protects the whole web UI.
-  # Change it with: openkca setup
-  password_hash: %q
   # Host name for security keys and passkeys as unlock methods, e.g.
   # ca.example.org; without it they are not offered.
   webauthn:
@@ -240,5 +274,5 @@ crl:
 
 # Databases OpenKCA knows by name; the files in data are listed anyway.
 databases: []
-`, s.Listen, s.HTTPS, s.TLSCert, s.TLSKey, s.PasswordHash, s.RPID, s.CRLListen))
+`, s.Listen, s.HTTPS, s.TLSCert, s.TLSKey, s.RPID, s.CRLListen))
 }

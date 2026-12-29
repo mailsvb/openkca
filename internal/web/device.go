@@ -51,8 +51,8 @@ func (s *Server) session(r *http.Request, use bool) *auth.ServerSession {
 			if skip := r.Header.Get("Secure-Session-Skipped"); skip != "" && len(skip) < 200 {
 				detail += fmt.Sprintf(" (the browser reports %q)", skip)
 			}
-			s.log.Warn("request with a session cookie refused: "+detail, "path", r.URL.Path, "ip", clientIP(r), "login", ss.Actor)
-			s.auditServerFailure(r, "server.session_refused", detail+"; login: "+ss.Actor)
+			s.log.Warn("request with a session cookie refused: "+detail, "path", r.URL.Path, "ip", clientIP(r), "login", s.actor(ss))
+			s.auditServerFailure(r, "server.session_refused", detail+"; login: "+s.actor(ss))
 		}
 		return nil
 	}
@@ -75,7 +75,7 @@ func (s *Server) deviceBind(w http.ResponseWriter, r *http.Request) {
 		s.deviceFail(w, http.StatusBadRequest)
 		return
 	}
-	s.log.Info("session bound to its device", "ip", clientIP(r), "login", ss.Actor)
+	s.log.Info("session bound to its device", "ip", clientIP(r), "login", s.actor(ss))
 	s.deviceOK(w, r, ss, cookie)
 }
 
@@ -103,8 +103,8 @@ func (s *Server) deviceRefresh(w http.ResponseWriter, r *http.Request) {
 		s.deviceFail(w, http.StatusForbidden)
 		return
 	}
-	s.log.Warn("wrong proof for a session bound to a device", "ip", clientIP(r), "login", ss.Actor, "err", err)
-	s.auditServerFailure(r, "server.session_refused", "wrong proof of the device; login: "+ss.Actor)
+	s.log.Warn("wrong proof for a session bound to a device", "ip", clientIP(r), "login", s.actor(ss), "err", err)
+	s.auditServerFailure(r, "server.session_refused", "wrong proof of the device; login: "+s.actor(ss))
 	s.deviceFail(w, http.StatusUnauthorized)
 }
 

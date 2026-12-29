@@ -13,7 +13,7 @@ func TestSafeNext(t *testing.T) {
 	for next, ok := range map[string]bool{
 		"/db/lab/certs":                 true,
 		"/db/lab/certs?q=a%26b&f=1":     true,
-		"/passkeys":                     true,
+		"/profile":                      true,
 		"/?db=lab":                      true,
 		"/?db=lab&next=%2Fdb%2Flab%2Fx": true,
 		"":                              false,
@@ -100,7 +100,7 @@ func TestSessionCookie(t *testing.T) {
 	c := client(t, ts)
 	signIn := func() *http.Cookie {
 		t.Helper()
-		r, err := c.PostForm(ts.URL+"/login", url.Values{"password": {serverPassword}})
+		r, err := c.PostForm(ts.URL+"/login", url.Values{"username": {"admin"}, "password": {serverPassword}})
 		if err != nil || len(r.Cookies()) != 1 {
 			t.Fatalf("login: %v %v", err, r.Cookies())
 		}
@@ -184,10 +184,10 @@ func TestSessionState(t *testing.T) {
 	}
 
 	// Sign in again, then open the database, without leaving the page.
-	if code, out := postJSONForm(t, c, ts.URL+"/login", "", url.Values{"password": {"wrong"}}); code != http.StatusUnauthorized || out["error"] != "Wrong password." {
+	if code, out := postJSONForm(t, c, ts.URL+"/login", "", url.Values{"username": {"admin"}, "password": {"wrong"}}); code != http.StatusUnauthorized || out["error"] != "Wrong username or password." {
 		t.Fatalf("wrong password: %d %v", code, out)
 	}
-	if code, _ := postJSONForm(t, c, ts.URL+"/login", "", url.Values{"password": {serverPassword}}); code != http.StatusOK {
+	if code, _ := postJSONForm(t, c, ts.URL+"/login", "", url.Values{"username": {"admin"}, "password": {serverPassword}}); code != http.StatusOK {
 		t.Fatalf("sign in: %d", code)
 	}
 	st := state()
@@ -238,11 +238,11 @@ func TestReturnToPage(t *testing.T) {
 	if p := body(t, r); !strings.Contains(p, `name="next" value="/db/wa/certs?q=x"`) || !strings.Contains(p, `data-next="/db/wa/certs?q=x"`) {
 		t.Fatal("the login page forgets the page")
 	}
-	r, _ = b.PostForm(ts.URL+"/login", url.Values{"password": {"wrong"}, "next": {"/db/wa/certs?q=x"}})
+	r, _ = b.PostForm(ts.URL+"/login", url.Values{"username": {"admin"}, "password": {"wrong"}, "next": {"/db/wa/certs?q=x"}})
 	if !strings.Contains(body(t, r), `name="next" value="/db/wa/certs?q=x"`) {
 		t.Fatal("a wrong password forgets the page")
 	}
-	r, _ = b.PostForm(ts.URL+"/login", url.Values{"password": {serverPassword}, "next": {"/db/wa/certs?q=x"}})
+	r, _ = b.PostForm(ts.URL+"/login", url.Values{"username": {"admin"}, "password": {serverPassword}, "next": {"/db/wa/certs?q=x"}})
 	if loc(r) != "/db/wa/certs?q=x" {
 		t.Fatalf("after signing in: %s", loc(r))
 	}
@@ -265,7 +265,7 @@ func TestReturnToPage(t *testing.T) {
 	if loc(r) != "/db/wa/certs?q=x" {
 		t.Fatalf("after opening the database: %s", loc(r))
 	}
-	r, _ = b.PostForm(ts.URL+"/login", url.Values{"password": {serverPassword}, "next": {"//evil.example"}})
+	r, _ = b.PostForm(ts.URL+"/login", url.Values{"username": {"admin"}, "password": {serverPassword}, "next": {"//evil.example"}})
 	if loc(r) != "/" {
 		t.Fatalf("another website: %s", loc(r))
 	}
@@ -291,7 +291,7 @@ func TestSessionsPage(t *testing.T) {
 		}
 		others = append(others, o)
 	}
-	r, _ := c.Get(ts.URL + "/sessions")
+	r, _ := c.Get(ts.URL + "/profile")
 	page := body(t, r)
 	if strings.Count(page, "<tr data-current") != 1 || strings.Count(page, "/end\"") != 3 || !strings.Contains(page, ">wa</td>") || !strings.Contains(page, "after 30m") {
 		t.Fatalf("sessions page: %d", r.StatusCode)

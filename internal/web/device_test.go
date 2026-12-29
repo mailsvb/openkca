@@ -74,7 +74,7 @@ var (
 // signIn signs in and returns the challenge the answer offers.
 func signIn(t *testing.T, ts *httptest.Server, c *http.Client) string {
 	t.Helper()
-	r, err := c.PostForm(ts.URL+"/login", url.Values{"password": {serverPassword}})
+	r, err := c.PostForm(ts.URL+"/login", url.Values{"username": {"admin"}, "password": {serverPassword}})
 	if err != nil || r.StatusCode != http.StatusSeeOther {
 		t.Fatalf("login: %v %v", r, err)
 	}
@@ -147,7 +147,7 @@ func TestDeviceBinding(t *testing.T) {
 	if ss == nil || !signedIn(t, ts.URL, c) {
 		t.Fatal("the bound browser is not signed in")
 	}
-	if p, _ := c.Get(ts.URL + "/sessions"); !strings.Contains(body(t, p), "bound to device") {
+	if p, _ := c.Get(ts.URL + "/profile"); !strings.Contains(body(t, p), "bound to device") {
 		t.Error("the Sessions page does not show it")
 	}
 

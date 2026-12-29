@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/mailsvb/openkca/internal/approval"
 	"github.com/mailsvb/openkca/internal/auth"
 	"github.com/mailsvb/openkca/internal/store"
 	"github.com/mailsvb/openkca/internal/vault"
@@ -20,18 +21,20 @@ type Session struct {
 	ServerID string // the server session it belongs to
 	DBName   string
 	Handle   *store.Handle
+	// The approvals of single actions: taking out private keys and
+	// changing the unlock methods.
+	approval.Set
 
 	mu         sync.Mutex
 	keyring    *vault.Keyring
 	conversion *store.Conversion
 	lastSeen   time.Time
 	pending    Wipeable
-	method     string              // the unlock method the session was opened with
-	confirmed  time.Time           // until when options may be changed
-	approvals  map[string]approval // by token, see Approve
-	recovery   string              // see SetRecovery
-	credential string              // the WebAuthn credential ID it was opened with
-	actor      string              // who opened it, and from where
+	method     string    // the unlock method the session was opened with
+	confirmed  time.Time // until when options may be changed
+	recovery   string    // see SetRecovery
+	credential string    // the WebAuthn credential ID it was opened with
+	actor      string    // who opened it, and from where
 	client     string
 }
 

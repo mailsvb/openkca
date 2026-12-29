@@ -49,18 +49,17 @@
     <details class="menu user-menu">
       <summary class="user-chip" aria-label="{{T "user.menu"}}">
         <span class="avatar" aria-hidden="true">{{template "icon" "account"}}</span>
-        <span class="user-name">{{T "user.admin"}}</span>
+        <span class="user-name">{{.User}}</span>
         {{template "icon" "chevron"}}
       </summary>
       <dialog class="menu-panel user-panel" aria-label="{{T "user.menu"}}">
         <div class="user-panel-head">
           <span class="avatar" aria-hidden="true">{{template "icon" "account"}}</span>
-          <span><strong>{{T "user.admin"}}</strong><span class="muted small">{{T "user.signedin"}}</span></span>
+          <span><strong>{{.User}}</strong><span class="muted small">{{T "user.admin"}}</span></span>
           {{template "menuclose"}}
         </div>
         <div class="menu-body">
-        <a class="menu-item" href="/passkeys"{{if eq .Title "passkeys.title"}} aria-current="page"{{end}}>{{template "icon" "passkey"}}{{T "user.passkeys"}}</a>
-        <a class="menu-item" href="/sessions"{{if eq .Title "sessions.title"}} aria-current="page"{{end}}>{{template "icon" "monitor"}}{{T "user.sessions"}}</a>
+        <a class="menu-item" href="/profile"{{if eq .Title "account.title"}} aria-current="page"{{end}}>{{template "icon" "account"}}{{T "user.profile"}}</a>
         <a class="menu-item" href="/events"{{if eq .Title "audit.server.title"}} aria-current="page"{{end}}>{{template "icon" "audit"}}{{T "user.events"}}</a>
         <div class="menu-label">{{T "theme.label"}}</div>
         {{template "theme_switch" false}}
@@ -121,6 +120,8 @@
         <div class="dialog-actions"><button type="button" class="secondary" data-session-dismiss>{{T "session.dismiss"}}</button><button type="button" data-session-stay>{{T "session.stay"}}</button></div>
       </div>
       <form data-session-step="login" hidden>
+        <label for="session-user">{{T "login.username"}}</label>
+        <input type="text" id="session-user" name="username" value="{{.User}}" autocomplete="username" spellcheck="false" autocapitalize="off" required>
         <label for="session-pw">{{T "login.password"}}</label>
         <input type="password" id="session-pw" name="password" autocomplete="current-password" required>
         <div class="dialog-actions">

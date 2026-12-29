@@ -9,8 +9,8 @@
 # config.yaml.rpmsave if it had been changed.
 #
 # A first install has no configuration: the service then serves the setup
-# wizard over HTTPS on port 9080, which asks for the server password, HTTPS
-# or plain HTTP and the passkey host name and writes the configuration. It
+# wizard over HTTPS on port 9080, which asks for the administrator's
+# account, HTTPS or plain HTTP and the passkey host name and writes the configuration. It
 # asks for a one-time token, which is in the service's log. (Installs
 # up to 0.20 wrote a random server password into initial-password instead;
 # an upgrade keeps it.)
@@ -73,6 +73,6 @@ scheme=http
 grep -qx '  https: true' "$config" 2>/dev/null && scheme=https
 echo "openkca: the web UI is available at $scheme://<this host>:${port:-9080}/"
 if [ "${1:-1}" -eq 1 ]; then
-    echo "openkca: to choose HTTPS or HTTP, the ports and the server password, run: sudo openkca setup"
+    echo "openkca: to choose HTTPS or HTTP, the ports and the administrator password, run: sudo openkca setup"
 fi
 exit 0

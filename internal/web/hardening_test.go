@@ -228,12 +228,10 @@ func TestRemovalEndsSessions(t *testing.T) {
 	}
 
 	id := srv.passkeys.List()[0].ID
-	if l := loc(form("/passkeys/"+id+"/delete", url.Values{})); !strings.Contains(l, "login.error.password") || srv.passkeys.Count() != 1 {
-		t.Fatalf("removed without the password: %s", l)
-	}
-	r, _ = c.Get(ts.URL + "/passkeys?dialog=" + id + "&error=login.error.password")
-	if p := body(t, r); !strings.Contains(p, `id="dlg-remove-`+id+`" aria-labelledby="dlg-remove-`+id+`-h" open`) || !strings.Contains(p, "Wrong password") {
-		t.Fatal("the dialog does not show the error")
+	r = form("/passkeys/"+id+"/delete", url.Values{})
+	if p := body(t, r); r.StatusCode != http.StatusUnauthorized || srv.passkeys.Count() != 1 ||
+		!strings.Contains(p, `id="dlg-remove-`+id+`" aria-labelledby="dlg-remove-`+id+`-h" open`) || !strings.Contains(p, "Wrong password") {
+		t.Fatalf("removed without the password, or the dialog does not say why: %d", r.StatusCode)
 	}
 	form("/passkeys/"+id+"/delete", url.Values{"password": {serverPassword}})
 	if signedIn(t, ts.URL, b) {
@@ -270,7 +268,7 @@ func TestRemovalEndsSessions(t *testing.T) {
 	}
 	found := false
 	for _, e := range log {
-		found = found || e.Action == "database.lock" && e.Actor == "password" && e.Client != ""
+		found = found || e.Action == "database.lock" && e.Actor == "admin (password)" && e.Client != ""
 	}
 	if !found {
 		t.Errorf("closing is not in the audit log: %+v", log)

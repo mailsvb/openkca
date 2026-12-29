@@ -75,7 +75,7 @@ func TestSidebar(t *testing.T) {
 	}
 	ts, _ = newTestServer(t, func(cfg *Config) { cfg.Store = empty })
 	c = client(t, ts)
-	if r, err = c.PostForm(ts.URL+"/login", url.Values{"password": {serverPassword}}); err != nil {
+	if r, err = c.PostForm(ts.URL+"/login", url.Values{"username": {"admin"}, "password": {serverPassword}}); err != nil {
 		t.Fatal(err)
 	}
 	r.Body.Close()

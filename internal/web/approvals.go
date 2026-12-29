@@ -16,7 +16,7 @@ import (
 
 // Taking out private keys and changing the unlock methods need an approval
 // each: the user proves an unlock method for just that action, and the
-// token they get allows it once (session.Approve). An open session is not
+// token they get allows it once (package approval). An open session is not
 // enough, however recent its login. The action names what is approved, and
 // with it the item: one approved for a key is no use for another.
 const (

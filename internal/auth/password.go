@@ -1,5 +1,5 @@
-// Package auth implements the server login: the server password, server
-// sessions with CSRF tokens, login rate limiting and the TLS certificate.
+// Package auth implements the server login: the administrator's account,
+// passkeys, server sessions with CSRF tokens, login rate limiting and the TLS certificate.
 package auth
 
 import (

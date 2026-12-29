@@ -84,7 +84,7 @@ func (s *Server) sessionLock(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, withNext("/login", safeNext(r.PostFormValue("back"), "/")), http.StatusSeeOther)
 }
 
-// sessionRow is one session of the Sessions page.
+// sessionRow is one session on the profile page.
 type sessionRow struct {
 	auth.Info
 	Browser, OS string // "" when unknown
@@ -92,8 +92,8 @@ type sessionRow struct {
 	Current     bool
 }
 
-// sessionsPage lists where the user is signed in.
-func (s *Server) sessionsPage(w http.ResponseWriter, r *http.Request) {
+// sessionRows lists where the user is signed in, this browser first.
+func (s *Server) sessionRows(r *http.Request) []sessionRow {
 	cur := serverSession(r).ID
 	var rows []sessionRow
 	for _, i := range s.auth.List() {
@@ -108,12 +108,7 @@ func (s *Server) sessionsPage(w http.ResponseWriter, r *http.Request) {
 			rows = append(rows, row)
 		}
 	}
-	p := &page{Title: "sessions.title", Data: map[string]any{"Sessions": rows, "Others": len(rows) - 1,
-		"Idle": shortDuration(s.cfg.IdleTimeout), "Max": shortDuration(s.cfg.MaxSession)}}
-	if r.URL.Query().Get("notice") == "ended" {
-		p.Notice = "sessions.notice.ended"
-	}
-	s.render(w, r, http.StatusOK, "sessions", p)
+	return rows
 }
 
 // sessionsEnd signs out one other browser, or all without an ID. This
@@ -124,7 +119,7 @@ func (s *Server) sessionsEnd(w http.ResponseWriter, r *http.Request) {
 		return ss.ID != cur && (id == "" || ss.ID == id)
 	})
 	s.log.Info("sessions ended from another browser", "sessions", n, "ip", clientIP(r))
-	http.Redirect(w, r, "/sessions?notice=ended", http.StatusSeeOther)
+	http.Redirect(w, r, "/profile?notice=ended#sessions", http.StatusSeeOther)
 }
 
 // shortDuration writes a duration without its zero parts: "12h", "1h30m".

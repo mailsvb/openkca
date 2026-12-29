@@ -469,7 +469,7 @@ func (s *Server) openSessionFor(r *http.Request, ss *auth.ServerSession, name st
 		return false
 	}
 	ds := s.dbs.Create(ss.ID, name, h, kr, nil)
-	ds.SetUser(ss.Actor, clientIP(r))
+	ds.SetUser(s.actor(ss), clientIP(r))
 	if m != nil {
 		ds.SetMethod(m.UUID)
 		ds.SetCredential(m.CredentialID)

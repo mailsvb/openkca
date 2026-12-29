@@ -44,7 +44,7 @@ type Event struct {
 	At       time.Time
 	Action   string // e.g. "key.generate", "cert.revoke"
 	Outcome  string // Success or Failure; "" when recording means Success
-	Actor    string // who: "password", `passkey "MacBook"`, `connector "dev"`, System
+	Actor    string // who: `admin (password)`, `admin (passkey "MacBook")`, `connector "dev"`, System
 	Client   string // the client's address, "" for System
 	ItemID   int64  // 0 = the database itself
 	ItemUUID string // "" = the database itself

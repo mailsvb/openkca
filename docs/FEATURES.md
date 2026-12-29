@@ -4,9 +4,14 @@
 
 **Server login**
 
-- The server password, or a passkey (with `general.webauthn.rp_id` set):
-  register one per device on the page Passkeys; each registration needs
-  the server password. Any registered passkey signs in, each can be
+- One administrator account, made at the first start (`admin` unless you
+  choose another username). Sign in with username and password, or with a
+  passkey alone (with `general.webauthn.rp_id` set).
+- The **Profile** page (account menu) changes the username and the
+  password, adds and removes passkeys, and lists and ends sessions. Each
+  change to the first three is confirmed with the current password or a
+  registered passkey. A new password signs out all other browsers.
+- Register one passkey per device. Any of them signs in, each can be
   removed on its own, and the password stays as a fallback.
 - Passkeys appear in the login field's autofill list next to saved
   passwords, where the browser supports it; the button "Sign in with a
@@ -89,7 +94,7 @@
 - An audit log ("Events") records every change (keys generated, imported
   and exported, certificates issued, renewed and revoked, CRLs, options,
   unlock method changes, trash) and every successful or failed login, never
-  secrets: when, what, on which item, who (the server password, a passkey
+  secrets: when, what, on which item, who (the username, with a password or a passkey
   by name, a connector or OpenKCA itself), from which address and with
   which result, plus the details for programs (serial numbers, reasons,
   old and new values). It is shown per database and per item, can be

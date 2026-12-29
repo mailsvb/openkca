@@ -42,7 +42,7 @@ func firstRunFiles(t *testing.T) (path, cert, key string) {
 
 func TestApplyFirstRunHTTPS(t *testing.T) {
 	path, cert, key := firstRunFiles(t)
-	if err := applyFirstRun(path, []byte("correct horse"), true, "ca.example.org"); err != nil {
+	if err := applyFirstRun(path, "sven", []byte("correct horse"), true, "ca.example.org"); err != nil {
 		t.Fatal(err)
 	}
 	cfg, err := config.Load(path)
@@ -54,22 +54,20 @@ func TestApplyFirstRunHTTPS(t *testing.T) {
 		cfg.CRL.ListenAddr() != config.DefaultCRLListen {
 		t.Errorf("general = %+v, crl = %q", g, cfg.CRL.ListenAddr())
 	}
-	if !auth.CheckPassword(g.PasswordHash, []byte("correct horse")) {
-		t.Error("the password hash does not match")
-	}
+	checkAdmin(t, path, "sven", "correct horse")
 	for _, f := range []string{cert, key} {
 		if _, err := os.Stat(f); err != nil {
 			t.Errorf("HTTPS removed %s: %v", f, err)
 		}
 	}
-	if err := applyFirstRun(path, []byte("another one"), true, ""); err == nil {
+	if err := applyFirstRun(path, "sven", []byte("another one"), true, ""); err == nil {
 		t.Error("an existing configuration was overwritten")
 	}
 }
 
 func TestApplyFirstRunHTTP(t *testing.T) {
 	path, cert, key := firstRunFiles(t)
-	if err := applyFirstRun(path, []byte("correct horse"), false, ""); err != nil {
+	if err := applyFirstRun(path, "sven", []byte("correct horse"), false, ""); err != nil {
 		t.Fatal(err)
 	}
 	cfg, err := config.Load(path)

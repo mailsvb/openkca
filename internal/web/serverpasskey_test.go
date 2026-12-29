@@ -80,7 +80,7 @@ func TestServerPasskeys(t *testing.T) {
 	if st, _ := addServerPasskey(t, ts.URL, c, csrf, mac, "Mac", "wrong"); st != http.StatusUnauthorized {
 		t.Fatalf("register with a wrong password: %d", st)
 	}
-	if st, out := addServerPasskey(t, ts.URL, c, csrf, mac, "Mac", serverPassword); st != http.StatusOK || out["redirect"] != "/passkeys?notice=added" {
+	if st, out := addServerPasskey(t, ts.URL, c, csrf, mac, "Mac", serverPassword); st != http.StatusOK || out["redirect"] != "/profile?notice=passkey-added" {
 		t.Fatalf("register Mac: %d %v", st, out)
 	}
 	if st, _ := addServerPasskey(t, ts.URL, c, csrf, phone, "mac", serverPassword); st != http.StatusConflict {
@@ -99,7 +99,7 @@ func TestServerPasskeys(t *testing.T) {
 		t.Fatalf("%d passkeys", n)
 	}
 
-	r, _ = c.Get(ts.URL + "/passkeys")
+	r, _ = c.Get(ts.URL + "/profile")
 	page := body(t, r)
 	if !strings.Contains(page, "Mac") || !strings.Contains(page, "Phone") {
 		t.Fatal("passkeys page does not list both")

@@ -12,7 +12,6 @@
 //	  max_session: 12h              # a login lasts no longer than this
 //	  device_bound_sessions: true   # tie logins to their device, in browsers that can
 //	  max_upload_mb: 256
-//	  password_hash: "$argon2id$…"  # from "openkca set-password"
 //	  webauthn:                     # optional: security keys and passkeys
 //	    rp_id: ca.example.org       # the host name users open OpenKCA with
 //	    rp_name: OpenKCA            # optional, shown by the authenticator
@@ -212,10 +211,13 @@ type General struct {
 	MaxSession time.Duration `yaml:"max_session"`
 	// DeviceBoundSessions is false to not bind logins to their device; left
 	// out, it is true.
-	DeviceBoundSessions *bool    `yaml:"device_bound_sessions"`
-	MaxUploadMB         int64    `yaml:"max_upload_mb"`
-	PasswordHash        string   `yaml:"password_hash"`
-	WebAuthn            WebAuthn `yaml:"webauthn"`
+	DeviceBoundSessions *bool `yaml:"device_bound_sessions"`
+	MaxUploadMB         int64 `yaml:"max_upload_mb"`
+	// PasswordHash is the server password of an installation from before
+	// 0.26, when it became the password of the administrator "admin": it
+	// moves to the account in the data folder at the next start.
+	PasswordHash string   `yaml:"password_hash"`
+	WebAuthn     WebAuthn `yaml:"webauthn"`
 	// TrustedProxies are the addresses (IP or CIDR) of reverse proxies
 	// whose X-Forwarded-For and X-Forwarded-Proto headers are believed.
 	TrustedProxies []string `yaml:"trusted_proxies"`

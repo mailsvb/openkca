@@ -19,6 +19,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mailsvb/openkca/internal/auth"
 	"github.com/mailsvb/openkca/internal/db"
@@ -48,7 +49,14 @@ func newTestServer(t testing.TB, opts ...func(*Config)) (*httptest.Server, *Serv
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg := Config{Store: st, PasswordHash: auth.HashPassword([]byte(serverPassword)), Catalog: cat,
+	account, err := auth.OpenAccount(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := account.Create(auth.DefaultUsername, auth.HashPassword([]byte(serverPassword)), time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	cfg := Config{Store: st, Account: account, Catalog: cat,
 		Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
 	for _, o := range opts {
 		o(&cfg)
@@ -83,7 +91,7 @@ var methodIDRE = regexp.MustCompile(`/methods/([0-9a-f-]{36})/rename`)
 
 func login(t *testing.T, ts *httptest.Server, c *http.Client) string {
 	t.Helper()
-	r, err := c.PostForm(ts.URL+"/login", url.Values{"password": {serverPassword}})
+	r, err := c.PostForm(ts.URL+"/login", url.Values{"username": {"admin"}, "password": {serverPassword}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -128,7 +136,7 @@ func TestServerLoginFlow(t *testing.T) {
 			t.Errorf("missing header %s", h)
 		}
 	}
-	r, _ = c.PostForm(ts.URL+"/login", url.Values{"password": {"wrong"}})
+	r, _ = c.PostForm(ts.URL+"/login", url.Values{"username": {"admin"}, "password": {"wrong"}})
 	if r.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("wrong password: %d", r.StatusCode)
 	}
@@ -136,7 +144,7 @@ func TestServerLoginFlow(t *testing.T) {
 	// turned away instead of allocating another 64 MiB.
 	srv.loginSlots <- struct{}{}
 	srv.loginSlots <- struct{}{}
-	if r, _ := c.PostForm(ts.URL+"/login", url.Values{"password": {serverPassword}}); r.StatusCode != http.StatusTooManyRequests {
+	if r, _ := c.PostForm(ts.URL+"/login", url.Values{"username": {"admin"}, "password": {serverPassword}}); r.StatusCode != http.StatusTooManyRequests {
 		t.Fatalf("login with all slots busy: %d", r.StatusCode)
 	}
 	<-srv.loginSlots
@@ -755,12 +763,12 @@ func TestPlainHTTP(t *testing.T) {
 	if b := body(t, r); !strings.Contains(b, "not encrypted") || !strings.Contains(b, "data-insecure-note hidden") {
 		t.Error("no warning about the plain connection")
 	}
-	r, _ = c.PostForm(ts.URL+"/login", url.Values{"password": {serverPassword}})
+	r, _ = c.PostForm(ts.URL+"/login", url.Values{"username": {"admin"}, "password": {serverPassword}})
 	if r.StatusCode != http.StatusSeeOther || len(r.Cookies()) != 1 || r.Cookies()[0].Secure {
 		t.Fatalf("plain login: %d %+v", r.StatusCode, r.Cookies())
 	}
 
-	req, _ := http.NewRequest(http.MethodPost, ts.URL+"/login", strings.NewReader(url.Values{"password": {serverPassword}}.Encode()))
+	req, _ := http.NewRequest(http.MethodPost, ts.URL+"/login", strings.NewReader(url.Values{"username": {"admin"}, "password": {serverPassword}}.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("X-Forwarded-Proto", "https")
 	r, _ = c.Do(req)
