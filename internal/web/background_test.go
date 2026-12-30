@@ -102,6 +102,30 @@ func TestBackgroundMethod(t *testing.T) {
 		t.Fatalf("second add: %s", loc)
 	}
 
+	// Restoring the access with the backup code leaves it alone.
+	r, _ = c.PostForm(ts.URL+"/db/lab/methods/backup-code", url.Values{"csrf": {csrf}})
+	code := codeRE.FindStringSubmatch(body(t, r))
+	if code == nil {
+		t.Fatal("no backup code")
+	}
+	c.PostForm(ts.URL+"/db/lab/login", url.Values{"method": {"backup_code"}, "code": {code[1]}, "csrf": {csrf}})
+	r, _ = c.Get(ts.URL + "/db/lab/restore")
+	if p := body(t, r); !strings.Contains(p, "data-restore-kept") {
+		t.Fatal("the page does not say that the background method stays")
+	}
+	r, _ = c.PostForm(ts.URL+"/db/lab/restore", url.Values{"label": {"Lab"}, "password": {"password-new"}, "password2": {"password-new"}, "csrf": {csrf}})
+	if loc := r.Header.Get("Location"); loc != "/db/lab/restore/done" {
+		t.Fatalf("restore: %s", loc)
+	}
+	if bg.Get("lab") != d || d.Keyring() == nil {
+		t.Fatal("the restore closed the database in the background")
+	}
+	if kr, _, err := d.Handle.UnlockConfigured(ctx, []byte(secret)); err != nil {
+		t.Fatalf("restart after the restore: %v", err)
+	} else {
+		kr.Wipe()
+	}
+
 	// Removing it takes the secret out and closes the database in the
 	// background; the web session stays.
 	r, _ = c.PostForm(ts.URL+"/db/lab/methods/background/stop", url.Values{"csrf": {csrf}})
@@ -133,10 +157,10 @@ func TestBackgroundMethod(t *testing.T) {
 	}
 
 	// A password set in the file by hand stays a password.
-	if err := config.SetDatabasePassword(file, filepath.Join(st.Dir, "lab.okca"), "lab", "password-lab"); err != nil {
+	if err := config.SetDatabasePassword(file, filepath.Join(st.Dir, "lab.okca"), "lab", "password-new"); err != nil {
 		t.Fatal(err)
 	}
-	if err := bg.Add(ctx, "lab", []byte("password-lab")); err != nil {
+	if err := bg.Add(ctx, "lab", []byte("password-new")); err != nil {
 		t.Fatal(err)
 	}
 	r, _ = c.Get(ts.URL + "/db/lab/methods")
@@ -150,7 +174,7 @@ func TestBackgroundMethod(t *testing.T) {
 	if cfg, err = config.Load(file); err != nil || cfg.Databases[0].Background() || bg.Get("lab") != nil {
 		t.Fatalf("after stopping a password: %+v %v", cfg, err)
 	}
-	if _, err := d.Handle.Unlock(ctx, []byte("password-lab")); err != nil {
+	if _, err := d.Handle.Unlock(ctx, []byte("password-new")); err != nil {
 		t.Fatalf("the password went away: %v", err)
 	}
 }

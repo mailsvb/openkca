@@ -156,10 +156,22 @@
   `github.com/go-webauthn/webauthn`. A synced passkey makes the account it
   syncs with a way into the database.
 - The backup code is 128 random bits and shown once. A login with it is
-  for getting back in: that session may add an unlock method or set a new
-  password without a further confirmation, and once it did, or confirmed
-  with another method, the code is deleted. Until then it stays valid, so
-  that a closed browser or a restart does not lock its owner out for good.
+  for getting back in and for nothing else: the server refuses that session
+  everything in the database but the page that sets up a new password,
+  passkey or security key. This removes every other unlock method and the
+  used code and makes a new code, all in one transaction, closes the
+  database in every other browser and deletes OpenKCA's older backups.
+  Until then nothing changes and the code stays valid, so that a closed
+  browser or a restart does not lock its owner out for good. The one method
+  that stays is the one of a database kept open in the background, so that
+  its connectors and CRLs go on; the page says so. A Background secret logs
+  nobody in, but a `password` set by hand in the configuration still opens
+  the database. The data key stays the same: after a theft, replace it.
+- A database keeps at least one password, passkey or security key. Server
+  passkeys do not count, since the server login can drop them. One without
+  any password depends on `general.webauthn.rp_id`: when that changes or is
+  removed, only the backup code opens it, to set a new password. The last
+  password cannot be removed while WebAuthn is off.
 - A database configured with a `password` has its data key in memory for
   as long as OpenKCA runs, and the password is stored in plain text in the
   configuration file: anyone who can read that file or the process memory

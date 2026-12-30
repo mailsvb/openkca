@@ -72,13 +72,16 @@
   added and removed in the web UI without a restart). Each
   method wraps the same data key, so methods are added, renamed, changed
   and removed without touching a private key. A login with the backup code
-  leads to adding a new method; the code is deleted once there is one. Every change to
+  can only restore access: it asks for a new password, passkey or security
+  key, says which other methods that removes, and then shows a new backup
+  code. Every change to
   the unlock methods and every export of private keys is confirmed on its
   own with a password, security key or passkey of the database; the dialog
   says what for. Who opened the database with a key or passkey is asked for
   its touch right away. Options can be changed for 2 minutes after a login
   or confirmation. The
-  last password cannot be removed; the one the configuration file uses
+  last password, passkey or security key cannot be removed, so a database
+  can do without a password; the one the configuration file uses
   cannot be changed or removed while the database is open in the
   background (Stop background takes it out of the file). Until a backup code exists, every database
   page shows a notice. Removing or changing a method deletes the backups,

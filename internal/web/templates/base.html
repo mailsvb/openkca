@@ -30,7 +30,7 @@
   </div>
   {{if .DB}}{{template "nav_db" .}}{{else}}{{template "nav_databases" .}}{{end}}
   <nav class="nav-tools" aria-label="{{T "nav.tools"}}">
-    {{$tb := "/"}}{{if .DB}}{{$tb = print "/db/" .DB.Name "/"}}{{end}}
+    {{$tb := "/"}}{{if .DB}}{{if not .DB.Restoring}}{{$tb = print "/db/" .DB.Name "/"}}{{end}}{{end}}
     <a href="{{$tb}}oid"{{if eq .Title "oid.title"}} aria-current="page"{{end}} title="{{T "oid.title"}}">{{template "icon" "search"}}<span class="nav-label">{{T "oid.title"}}</span></a>
     <a href="{{$tb}}dh"{{if eq .Title "dh.heading"}} aria-current="page"{{end}} title="{{T "dh.title"}}">{{template "icon" "dh"}}<span class="nav-label">{{T "dh.title"}}</span></a>
     <a href="{{$tb}}inspect"{{if eq .Title "inspect.title"}} aria-current="page"{{end}} title="{{T "inspect.title"}}">{{template "icon" "inspect"}}<span class="nav-label">{{T "inspect.title"}}</span></a>
@@ -44,8 +44,7 @@
   <header class="appbar">
     <button type="button" class="icon-button sidebar-toggle" data-sidebar-open aria-controls="sidebar" aria-expanded="false" aria-label="{{T "nav.menu"}}">{{template "icon" "menu"}}</button>
     <span class="appbar-section">{{T .Title}}</span>
-    {{with .DB}}{{template "dbstatus_menu" .}}{{end}}
-    {{if .DB}}{{template "expert_switch" .}}{{end}}
+    {{if .DB}}{{if not .DB.Restoring}}{{template "dbstatus_menu" .DB}}{{template "expert_switch" .}}{{end}}{{end}}
     <details class="menu user-menu">
       <summary class="user-chip" aria-label="{{T "user.menu"}}">
         <span class="avatar" aria-hidden="true">{{template "icon" "account"}}</span>
@@ -90,7 +89,7 @@
 {{define "foot"}}
 </main>
 {{if .CSRF}}</div>
-{{if .DB}}{{template "dbdialogs" .}}{{end}}
+{{if .DB}}{{if not .DB.Restoring}}{{template "dbdialogs" .}}{{end}}{{end}}
 {{with .Side}}{{range .Databases}}{{if and .Status.Openable (not (index $.Side.Open .Name))}}{{template "dbopen" (dict "DB" . "Side" $.Side "CSRF" $.CSRF)}}{{end}}{{end}}{{end}}
 {{end}}
 {{if .CSRF}}{{template "sessiondialog" .}}{{end}}
@@ -134,11 +133,11 @@
       </form>
       {{if $s.DBOpen}}
       <form data-session-step="db" hidden>
-        <label for="session-dbpw">{{T "session.db.password" .DB.Label}}</label>
-        <input type="password" id="session-dbpw" name="password" autocomplete="off" required>
+        {{if not .DB.NoPassword}}<label for="session-dbpw">{{T "session.db.password" .DB.Label}}</label>
+        <input type="password" id="session-dbpw" name="password" autocomplete="off" required>{{end}}
         <div class="dialog-actions">
-          {{if .DB.Keys}}<button type="button" class="secondary" data-session-dbkey hidden>{{T "databases.key"}}</button>{{end}}
-          <button type="submit">{{T "databases.open"}}</button>
+          {{if .DB.Keys}}<button type="button"{{if not .DB.NoPassword}} class="secondary"{{end}} data-session-dbkey hidden>{{T "databases.key"}}</button>{{end}}
+          {{if not .DB.NoPassword}}<button type="submit">{{T "databases.open"}}</button>{{end}}
         </div>
       </form>
       {{end}}
@@ -260,13 +259,14 @@
 </nav>
 {{end}}
 
-{{/* nav_db: the sidebar's upper section inside a database. */}}
+{{/* nav_db: the sidebar's upper section inside a database. While the
+     access is being restored there is nothing to go to. */}}
 {{define "nav_db"}}{{$cur := .Tab}}{{$db := .DB.Name}}
 <nav class="nav-main" aria-label="{{.DB.Label}}">
   <div class="dbhead">
     <a class="nav-back" href="/" title="{{T "nav.back"}}" aria-label="{{T "nav.back"}}">{{template "icon" "back"}}</a>
     <span class="dbtitle"{{if ne .DB.Label .DB.Name}} title="{{.DB.Name}}"{{end}}><strong>{{.DB.Label}}</strong>{{if ne .DB.Label .DB.Name}}<span>{{.DB.Name}}</span>{{end}}</span>
-    <details class="menu dbmenu">
+    {{if not .DB.Restoring}}<details class="menu dbmenu">
       <summary class="icon-button dbmenu-button" title="{{T "dbmenu.label"}}" aria-label="{{T "dbmenu.label"}}">{{template "icon" "more"}}</summary>
       <dialog class="menu-panel dbmenu-panel" aria-label="{{T "dbmenu.label"}}">{{template "menuhead" (T "dbmenu.label")}}
         <a class="menu-item" href="/db/{{$db}}/methods"{{if eq $cur "methods"}} aria-current="page"{{end}}>{{template "icon" "unlock"}}{{T "methods.title"}}</a>
@@ -279,10 +279,14 @@
           <button type="submit" class="menu-item">{{template "icon" "lock"}}{{T "db.close"}}</button>
         </form>
       {{template "menufoot"}}
-    </details>
+    </details>{{end}}
   </div>
+  {{if .DB.Restoring}}
+  <a href="/db/{{$db}}/restore" aria-current="page" title="{{T "restore.title"}}">{{template "icon" "unlock"}}<span class="nav-label">{{T "restore.title"}}</span></a>
+  {{else}}
   {{range tabs}}<a href="/db/{{$db}}/{{.}}"{{if eq . $cur}} aria-current="page"{{end}} title="{{T (print "tab." .)}}">{{template "icon" .}}<span class="nav-label">{{T (print "tab." .)}}</span></a>{{end}}
   {{range dbtabs}}<a href="/db/{{$db}}/{{.}}"{{if eq . $cur}} aria-current="page"{{end}} title="{{T (print "tab." .)}}">{{template "icon" .}}<span class="nav-label">{{T (print "tab." .)}}</span></a>{{end}}
+  {{end}}
 </nav>
 {{end}}
 
@@ -317,11 +321,11 @@
         <input type="hidden" name="csrf" value="{{$csrf}}">
         <input type="hidden" name="back" value="{{if $h.Reauth}}{{$h.HereURI}}{{else}}{{$h.Here}}{{end}}">
         <input type="hidden" name="approve" value="{{$h.Approve}}">
-        <label for="reauth-pw">{{T "methods.confirm.password"}}</label>
-        <input type="password" id="reauth-pw" name="password" autocomplete="current-password" required>
+        {{if not $h.NoPassword}}<label for="reauth-pw">{{T "methods.confirm.password"}}</label>
+        <input type="password" id="reauth-pw" name="password" autocomplete="current-password" required>{{end}}
         <div class="dialog-actions">
-          {{if $h.Keys}}<button type="button" class="secondary" data-webauthn="confirm" data-reauth-key data-approve="{{$h.Approve}}" data-db="{{$db}}" data-csrf="{{$csrf}}" hidden>{{T "reauth.key"}}</button>{{end}}
-          <button type="submit">{{T "methods.confirm.submit"}}</button>
+          {{if $h.Keys}}<button type="button"{{if not $h.NoPassword}} class="secondary"{{end}} data-webauthn="confirm" data-reauth-key data-approve="{{$h.Approve}}" data-db="{{$db}}" data-csrf="{{$csrf}}" hidden>{{T "reauth.key"}}</button>{{end}}
+          {{if not $h.NoPassword}}<button type="submit">{{T "methods.confirm.submit"}}</button>{{end}}
         </div>
       </form>
       <p class="error small" role="alert" data-webauthn-error data-cancelled="{{T "methods.error.cancelled"}}" data-failed="{{T "methods.error.webauthn"}}" hidden></p>
@@ -366,6 +370,10 @@
 {{if not $h.Background}}
 {{template "dlg" (dict "ID" "dbdlg-rekey" "Open" (eq $h.Dialog "rekey") "Error" $h.DialogError "Icon" "refresh" "Title" "methods.rekey.heading" "Sub" $h.Label "Danger" true)}}
       <p class="small">{{T "methods.rekey.help"}}</p>
+      {{if $h.NoPassword}}
+      <p class="warn small">{{T "methods.rekey.nopassword"}}</p>
+      <div class="dialog-actions"><a class="button" href="/db/{{$db}}/methods?dialog=newmethod-password">{{T "methods.addpw.submit"}}</a></div>
+      {{else}}
       <form method="post" action="/db/{{$db}}/methods/rekey">
         <input type="hidden" name="csrf" value="{{$csrf}}">
         <input type="hidden" name="back" value="{{$h.Here}}">
@@ -374,6 +382,7 @@
         <input type="password" id="rekey-pw" name="password" autocomplete="current-password" required>
         <div class="dialog-actions"><button type="submit" class="secondary" formmethod="dialog" formnovalidate>{{T "dialog.cancel"}}</button><button type="submit" class="danger">{{T "methods.rekey.submit"}}</button></div>
       </form>
+      {{end}}
 {{template "dialogfoot"}}
 {{end}}
 {{end}}
@@ -398,11 +407,13 @@
       <form method="post" action="/db/{{$d.Name}}/login">
         <input type="hidden" name="csrf" value="{{$csrf}}">
         {{if and $sel .Side.Next}}<input type="hidden" name="next" value="{{.Side.Next}}">{{end}}
-        <label for="pw-{{$d.Name}}">{{T "databases.password"}}</label>
+        {{if $d.HasPassword}}<label for="pw-{{$d.Name}}">{{T "databases.password"}}</label>
         <input type="password" id="pw-{{$d.Name}}" name="password" autocomplete="off" autofocus>
+        {{else}}<p class="muted small">{{T "databases.nopassword"}}</p>
+        {{if not .Side.WebAuthn}}<p class="warn small">{{T "methods.webauthn.off"}}</p>{{end}}{{end}}
         <div class="dialog-actions">
-          {{if and .Side.WebAuthn $d.HasWebAuthn}}<button type="button" class="secondary" data-webauthn="login" data-db="{{$d.Name}}" data-csrf="{{$csrf}}"{{if and $sel .Side.Next}} data-next="{{.Side.Next}}"{{end}} hidden>{{T "databases.key"}}</button>{{end}}
-          <button type="submit">{{T "databases.open"}}</button>
+          {{if and .Side.WebAuthn $d.HasWebAuthn}}<button type="button"{{if $d.HasPassword}} class="secondary"{{end}} data-webauthn="login" data-db="{{$d.Name}}" data-csrf="{{$csrf}}"{{if and $sel .Side.Next}} data-next="{{.Side.Next}}"{{end}} hidden>{{T "databases.key"}}</button>{{end}}
+          {{if $d.HasPassword}}<button type="submit">{{T "databases.open"}}</button>{{end}}
         </div>
       </form>
       {{if $d.HasBackupCode}}
@@ -414,7 +425,7 @@
           <label class="sr-only" for="code-{{$d.Name}}">{{T "databases.backupcode.label"}}</label>
           <input type="text" id="code-{{$d.Name}}" name="code" placeholder="{{T "databases.backupcode.placeholder"}}" autocomplete="off" spellcheck="false" required>
           <p class="muted small">{{T "databases.backupcode.help"}}</p>
-          <div class="dialog-actions"><button type="submit" class="secondary">{{T "databases.open"}}</button></div>
+          <div class="dialog-actions"><button type="submit" class="secondary">{{T "restore.title"}}</button></div>
         </form>
       </details>
       {{end}}

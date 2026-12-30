@@ -368,7 +368,8 @@ func TestWebAuthnAndBackupCode(t *testing.T) {
 		t.Fatal("no key login on the database list")
 	}
 
-	// Backup code: shown once, works until there is another way in.
+	// Backup code: shown once. What a login with it leads to is tested in
+	// recovery_test.go.
 	if st, out := keyLogin(yubi); st != http.StatusOK {
 		t.Fatalf("login: %d %v", st, out)
 	}
@@ -385,16 +386,10 @@ func TestWebAuthnAndBackupCode(t *testing.T) {
 	if loc := form("/db/wa/login", url.Values{"method": {"backup_code"}, "code": {"AAAAA-AAAAA-AAAAA-AAAAA-AAAAAA"}}).Header.Get("Location"); !strings.Contains(loc, "dblogin.error.code") {
 		t.Fatalf("wrong code: %s", loc)
 	}
-	if loc := form("/db/wa/login", url.Values{"method": {"backup_code"}, "code": {strings.ToLower(m[1])}}).Header.Get("Location"); !strings.Contains(loc, "notice=codeused") {
+	if loc := form("/db/wa/login", url.Values{"method": {"backup_code"}, "code": {strings.ToLower(m[1])}}).Header.Get("Location"); loc != "/db/wa/restore" {
 		t.Fatalf("backup code: %s", loc)
 	}
-	if loc := form("/db/wa/auth", url.Values{"password": {"password1"}}).Header.Get("Location"); strings.Contains(loc, "error") {
-		t.Fatalf("confirming with the password: %s", loc)
-	}
 	logout()
-	if loc := form("/db/wa/login", url.Values{"method": {"backup_code"}, "code": {m[1]}}).Header.Get("Location"); !strings.Contains(loc, "dblogin.error.code") {
-		t.Fatalf("code used twice: %s", loc)
-	}
 
 	// Without an approval nothing changes; a password or a key gives it.
 	approving.Store(false)

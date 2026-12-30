@@ -80,6 +80,7 @@ type ceremony struct {
 	typ, label string
 	prfSalt    []byte
 	cred       *webauthn.Credential // created, waiting for its PRF output
+	recovery   string               // the backup code whose session restores its access with it, "" when it is added
 }
 
 // ceremonies holds the started ceremonies by server session, purpose and
@@ -468,14 +469,16 @@ func (s *Server) openSessionFor(r *http.Request, ss *auth.ServerSession, name st
 		h.Release()
 		return false
 	}
-	ds := s.dbs.Create(ss.ID, name, h, kr, nil)
+	var ds *session.Session
+	if m != nil && m.Type == vault.SlotBackupCode {
+		ds = s.dbs.CreateRestoring(ss.ID, name, h, kr, m.UUID)
+	} else {
+		ds = s.dbs.Create(ss.ID, name, h, kr, nil)
+	}
 	ds.SetUser(s.actor(ss), clientIP(r))
 	if m != nil {
 		ds.SetMethod(m.UUID)
 		ds.SetCredential(m.CredentialID)
-		if m.Type == vault.SlotBackupCode {
-			ds.SetRecovery(m.UUID)
-		}
 	}
 	ds.Confirm()
 	s.log.Info("database opened", "db", name, "ip", clientIP(r), "method", detail)
@@ -513,7 +516,10 @@ func (s *Server) webauthnConfirmFinish(w http.ResponseWriter, r *http.Request) {
 }
 
 // registerBegin starts adding a security key or passkey. It needs an
-// approval, which holds for the ceremony it starts.
+// approval, which holds for the ceremony it starts. A session that restores
+// access (restore.go) needs none: its user has nothing left to prove. The
+// key then replaces the others, so their number does not matter, and the
+// authenticator of one of them may be used again.
 func (s *Server) registerBegin(w http.ResponseWriter, r *http.Request) {
 	ds := dbSession(r)
 	if s.webauthn == nil {
@@ -535,6 +541,10 @@ func (s *Server) registerBegin(w http.ResponseWriter, r *http.Request) {
 		s.jsonError(w, r, http.StatusInternalServerError, "methods.error.webauthn")
 		return
 	}
+	recovery := ds.Recovery()
+	if recovery != "" {
+		keys = nil
+	}
 	if len(keys) >= store.MaxWebAuthn {
 		s.jsonError(w, r, http.StatusConflict, "methods.error.toomany")
 		return
@@ -548,7 +558,7 @@ func (s *Server) registerBegin(w http.ResponseWriter, r *http.Request) {
 			exclude = append(exclude, c.Descriptor())
 		}
 	}
-	if !s.mayAdd(w, r, actAddKey) {
+	if recovery == "" && !s.mayAdd(w, r, actAddKey) {
 		return
 	}
 	salt := make([]byte, prfSaltLen)
@@ -580,7 +590,7 @@ func (s *Server) registerBegin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.ceremonies.put(ceremonyKey(serverSession(r).ID, "register", ds.DBName),
-		&ceremony{data: *data, typ: typ, label: label, prfSalt: salt})
+		&ceremony{data: *data, typ: typ, label: label, prfSalt: salt, recovery: recovery})
 	s.writeJSON(w, http.StatusOK, creation)
 }
 
@@ -592,7 +602,7 @@ func (s *Server) registerFinish(w http.ResponseWriter, r *http.Request) {
 	ds := dbSession(r)
 	key := ceremonyKey(serverSession(r).ID, "register", ds.DBName)
 	ce := s.ceremonies.take(key)
-	if ce == nil || s.webauthn == nil || ce.cred != nil {
+	if ce == nil || s.webauthn == nil || ce.cred != nil || ce.recovery != ds.Recovery() {
 		s.jsonError(w, r, http.StatusBadRequest, "methods.error.expired")
 		return
 	}
@@ -646,7 +656,7 @@ func (s *Server) registerFinish(w http.ResponseWriter, r *http.Request) {
 func (s *Server) registerPRF(w http.ResponseWriter, r *http.Request) {
 	ds := dbSession(r)
 	ce := s.ceremonies.take(ceremonyKey(serverSession(r).ID, "register", ds.DBName))
-	if ce == nil || s.webauthn == nil || ce.cred == nil {
+	if ce == nil || s.webauthn == nil || ce.cred == nil || ce.recovery != ds.Recovery() {
 		s.jsonError(w, r, http.StatusBadRequest, "methods.error.expired")
 		return
 	}
@@ -695,6 +705,10 @@ func methodOf(ce *ceremony, cred *webauthn.Credential) db.UnlockMethod {
 func (s *Server) storeKey(w http.ResponseWriter, r *http.Request, ds *session.Session, ce *ceremony, cred *webauthn.Credential, prf []byte, signCount uint32) {
 	m := methodOf(ce, cred)
 	m.SignCount = signCount
+	if ce.recovery != "" {
+		s.restoreWithKey(w, r, ds, ce.recovery, m, prf)
+		return
+	}
 	if _, err := ds.Handle.AddWebAuthn(r.Context(), ds.Keyring(), m, prf); err != nil {
 		key := "methods.error.webauthn"
 		switch {
@@ -707,7 +721,6 @@ func (s *Server) storeKey(w http.ResponseWriter, r *http.Request, ds *session.Se
 		s.jsonError(w, r, http.StatusUnprocessableEntity, key)
 		return
 	}
-	s.recovered(r, ds)
 	s.log.Info("unlock method added", "db", ds.DBName, "type", m.Type, "ip", clientIP(r))
 	s.writeJSON(w, http.StatusOK, map[string]string{"redirect": dbPath(ds.DBName) + "methods?notice=added"})
 }

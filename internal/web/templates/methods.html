@@ -1,20 +1,11 @@
 {{template "head" .}}
-{{$db := .DB.Name}}{{$csrf := .CSRF}}{{$min := .Data.MinLen}}{{$maxl := .Data.MaxLabel}}{{$dlg := .Data.Dialog}}{{$derr := .Data.DialogError}}{{$pws := .Data.Passwords}}{{$rec := .Data.Recovery}}
+{{$db := .DB.Name}}{{$csrf := .CSRF}}{{$min := .Data.MinLen}}{{$maxl := .Data.MaxLabel}}{{$dlg := .Data.Dialog}}{{$derr := .Data.DialogError}}
 <div class="toolbar listbar"{{with .Data.Signal}} data-passkey-signal="{{.}}"{{end}}>
   <div class="newbuttons"><a class="button" href="?dialog=newmethod" data-open-dialog="dlg-newmethod" aria-label="{{T "methods.create"}}" title="{{T "methods.create"}}">{{template "icon" "plus"}}<span class="btn-label">{{T "list.create"}}</span></a></div>
 </div>
 
 {{if .Data.NewCode}}
-<section class="card backupcode-card" aria-labelledby="newcode-h">
-  <h2 id="newcode-h">{{T "methods.backup.new.heading"}}</h2>
-  <p>{{T "methods.backup.new.help"}}</p>
-  <p><code id="backup-code" class="backupcode">{{.Data.NewCode}}</code></p>
-  <div class="actions">
-    <button type="button" data-copy="backup-code" data-copied="{{T "methods.copied"}}">{{T "methods.copy"}}</button>
-    <button type="button" class="secondary" data-download="backup-code" data-filename="{{$db}}-backup-code.txt">{{T "methods.download"}}</button>
-    <button type="button" class="secondary" data-print>{{T "methods.print"}}</button>
-  </div>
-</section>
+{{template "newbackupcode" .}}
 {{end}}
 
 {{with .Data.BackgroundFailure}}
@@ -56,7 +47,7 @@
         {{if eq .Type "backup_code"}}<a class="menu-item" href="?dialog=method-{{.UUID}}" data-open-dialog="dlg-newcode">{{template "icon" "refresh"}}{{T "methods.backup.regenerate"}}</a>{{end}}
         {{end}}
         <hr class="menu-sep">
-        {{if and (eq .Type "password") (le $pws 1) (not .Configured)}}<button type="button" class="menu-item danger" disabled title="{{T "methods.error.last"}}">{{template "icon" "trash"}}{{T "methods.remove.submit"}}</button>
+        {{if and .Last (not .Configured)}}<button type="button" class="menu-item danger" disabled title="{{T "methods.error.last"}}">{{template "icon" "trash"}}{{T "methods.remove.submit"}}</button>
         {{else if or $.Admin (not .Configured)}}<a class="menu-item danger" href="?dialog=method-{{.UUID}}" data-open-dialog="dlg-remove-{{.UUID}}">{{template "icon" "trash"}}{{if and .Configured (ne .Type "background")}}{{T "methods.background.stop"}}{{else}}{{T "methods.remove.submit"}}{{end}}</a>{{end}}
       {{template "rowmenufoot"}}
     </tr>
@@ -86,7 +77,7 @@
       {{if eq .Type "password"}}
       <details class="dialog-section" id="cp-section-{{.UUID}}">
         <summary>{{T "methods.change.submit"}}</summary>
-        <form method="post" action="/db/{{$db}}/methods/{{.UUID}}/password"{{if not $rec}} data-approve="methods/{{.UUID}}/password"{{end}}>
+        <form method="post" action="/db/{{$db}}/methods/{{.UUID}}/password" data-approve="methods/{{.UUID}}/password">
           <input type="hidden" name="approval" value="{{$.DB.Approval}}">
           <input type="hidden" name="csrf" value="{{$csrf}}">
           <input type="hidden" name="back" value="/db/{{$db}}/methods">
@@ -101,7 +92,7 @@
       </details>
       {{end}}
       {{if eq .Type "backup_code"}}
-      <form method="post" action="/db/{{$db}}/methods/backup-code"{{if not $rec}} data-approve="methods/backup-code"{{end}} class="dialog-row">
+      <form method="post" action="/db/{{$db}}/methods/backup-code" data-approve="methods/backup-code" class="dialog-row">
         <input type="hidden" name="approval" value="{{$.DB.Approval}}">
         <input type="hidden" name="csrf" value="{{$csrf}}">
         <input type="hidden" name="back" value="/db/{{$db}}/methods">
@@ -111,7 +102,8 @@
       </form>
       {{end}}
       {{end}}
-      {{$last := and (eq .Type "password") (le $pws 1)}}
+      {{$last := .Last}}{{$lastpw := and (eq .Type "password") $.Data.LastPassword (not .Last) (not .Configured)}}
+      {{if $lastpw}}<p class="muted small">{{T "methods.remove.lastpassword"}}</p>{{end}}
       <div class="dialog-actions dialog-actions-split">
         {{if and .Configured (not $.Admin)}}
         <span class="muted small">{{T "methods.background.admin"}}</span>
@@ -148,13 +140,14 @@
         <input type="hidden" name="back" value="/db/{{$db}}/methods">
         <input type="hidden" name="dialog" value="{{$id}}">
         <p>{{if .Configured}}{{T "methods.remove.stop.text"}}{{else}}{{T "methods.remove.text"}}{{end}}</p>
+        {{if $lastpw}}<p class="warn small">{{T "methods.remove.lastpassword"}}</p>{{end}}
         <div class="dialog-actions"><button type="submit" class="secondary" formmethod="dialog">{{T "dialog.cancel"}}</button><button type="submit" class="danger">{{if and .Configured (ne .Type "background")}}{{T "methods.background.stop"}}{{else}}{{T "methods.remove.submit"}}{{end}}</button></div>
       </form>
 {{template "dialogfoot"}}
 {{end}}
 {{if and (eq .Type "backup_code") (not .Configured)}}
 {{template "dlg" (dict "ID" "dlg-newcode" "Open" false "Icon" "refresh" "H" .Label "Sub" (T (print "methods.type." .Type)))}}
-      <form method="post" action="/db/{{$db}}/methods/backup-code"{{if not $rec}} data-approve="methods/backup-code"{{end}}>
+      <form method="post" action="/db/{{$db}}/methods/backup-code" data-approve="methods/backup-code">
         <input type="hidden" name="approval" value="{{$.DB.Approval}}">
         <input type="hidden" name="csrf" value="{{$csrf}}">
         <input type="hidden" name="back" value="/db/{{$db}}/methods">
@@ -173,7 +166,7 @@
      choice). ?dialog=newmethod opens the choice, newmethod-<kind> a kind's
      step; without JavaScript the links load the page with that step. */}}
 {{define "newmethod"}}{{$db := .DB.Name}}{{$csrf := .CSRF}}{{$maxl := .Data.MaxLabel}}{{$min := .Data.MinLen}}
-{{$step := .Data.NewStep}}{{$off := .Data.NewOff}}{{$derr := .Data.DialogError}}{{$back := print "/db/" $db "/methods"}}{{$rec := .Data.Recovery}}
+{{$step := .Data.NewStep}}{{$off := .Data.NewOff}}{{$derr := .Data.DialogError}}{{$back := print "/db/" $db "/methods"}}
 <dialog class="dialog dialog-wide stepdialog" id="dlg-newmethod" data-steps aria-labelledby="newmethod-{{or $step "choose"}}-h"{{if $step}} open data-autoopen{{end}}>
   <div class="dialog-box" data-step="choose"{{if and $step (ne $step "choose")}} hidden{{end}}>
     <span class="dialog-icon" aria-hidden="true">{{template "icon" "unlock"}}</span>
@@ -216,7 +209,7 @@
       {{$o := index $off $kind}}{{if $o}}
       <p class="warn">{{$o}}</p>
       {{else if eq $kind "password"}}
-      <form method="post" action="/db/{{$db}}/methods/password"{{if not $rec}} data-approve="methods/password"{{end}}>
+      <form method="post" action="/db/{{$db}}/methods/password" data-approve="methods/password">
         <input type="hidden" name="approval" value="{{$.DB.Approval}}">
         <input type="hidden" name="csrf" value="{{$csrf}}">
         <input type="hidden" name="back" value="{{$back}}">
@@ -231,7 +224,7 @@
         <div class="dialog-actions"><button type="submit">{{T "methods.addpw.submit"}}</button><button type="submit" class="secondary dialog-cancel" formmethod="dialog" formnovalidate>{{T "dialog.cancel"}}</button></div>
       </form>
       {{else if eq $kind "backup-code"}}
-      <form method="post" action="/db/{{$db}}/methods/backup-code"{{if not $rec}} data-approve="methods/backup-code"{{end}}>
+      <form method="post" action="/db/{{$db}}/methods/backup-code" data-approve="methods/backup-code">
         <input type="hidden" name="approval" value="{{$.DB.Approval}}">
         <input type="hidden" name="csrf" value="{{$csrf}}">
         <input type="hidden" name="back" value="{{$back}}">
@@ -251,7 +244,7 @@
       </form>
       {{else if eq $kind "server-passkey"}}
       <p class="muted small">{{T "methods.new.server-passkey.intro"}}</p>
-      <form data-webauthn="server"{{if not $rec}} data-approve="methods/server-passkey"{{end}} data-db="{{$db}}" data-csrf="{{$csrf}}">
+      <form data-webauthn="server" data-approve="methods/server-passkey" data-db="{{$db}}" data-csrf="{{$csrf}}">
         <input type="hidden" name="approval" value="{{$.DB.Approval}}">
         <p class="muted small" data-webauthn-status hidden>{{T "methods.addkey.touch"}}</p>
         <p class="muted small" data-webauthn-unsupported hidden>{{T "methods.webauthn.browser"}}</p>
@@ -260,7 +253,7 @@
       <p class="error" role="alert" data-webauthn-error data-cancelled="{{T "methods.error.cancelled"}}" data-failed="{{T "methods.error.webauthn"}}" hidden></p>
       {{else}}
       <p class="muted small">{{T "methods.addkey.help"}}</p>
-      <form data-webauthn="register"{{if not $rec}} data-approve="methods/key"{{end}} data-db="{{$db}}" data-csrf="{{$csrf}}">
+      <form data-webauthn="register" data-approve="methods/key" data-db="{{$db}}" data-csrf="{{$csrf}}">
         <input type="hidden" name="approval" value="{{$.DB.Approval}}">
         <input type="hidden" name="type" value="{{if eq $kind "passkey"}}passkey{{else}}security_key{{end}}">
         <label for="addkey-label-{{$kind}}">{{T "methods.add.label"}}</label>
@@ -275,4 +268,18 @@
   </div>
   {{end}}
 </dialog>
+{{end}}
+
+{{/* newbackupcode: a backup code just made (.Data.NewCode), shown once. */}}
+{{define "newbackupcode"}}
+<section class="card backupcode-card" aria-labelledby="newcode-h">
+  <h2 id="newcode-h">{{T "methods.backup.new.heading"}}</h2>
+  <p>{{T "methods.backup.new.help"}}</p>
+  <p><code id="backup-code" class="backupcode">{{.Data.NewCode}}</code></p>
+  <div class="actions">
+    <button type="button" data-copy="backup-code" data-copied="{{T "methods.copied"}}">{{T "methods.copy"}}</button>
+    <button type="button" class="secondary" data-download="backup-code" data-filename="{{.DB.Name}}-backup-code.txt">{{T "methods.download"}}</button>
+    <button type="button" class="secondary" data-print>{{T "methods.print"}}</button>
+  </div>
+</section>
 {{end}}
