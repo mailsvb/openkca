@@ -26,7 +26,7 @@
     <tr><td class="mono small">{{.KeyID}}</td><td>{{.Algorithm}}</td>
       <td>{{range $j, $u := .Usages}}{{if $j}}, {{end}}{{T (print "pgpkey.usage." $u)}}{{end}}{{if .Revoked}} · <strong>{{T "status.revoked"}}</strong>{{end}}</td>
       <td>{{if .Expires.IsZero}}{{T "pgpkey.expiry.never"}}{{else}}{{time .Expires}}{{end}}</td>
-      <td>{{with .Key}}<a href="/db/{{$db}}/item/{{.ID}}">{{.Name}}</a>{{if not .HasPrivate}} · {{T "pgpkey.publiconly"}}{{end}}{{else}}<span class="muted">{{T "pgpkey.notstored"}}</span>{{end}}</td>
+      <td>{{with .Key}}<a href="/db/{{$db}}/item/{{.ID}}">{{.Name}}</a>{{if not .Usable}} · {{T "pgpkey.publiconly"}}{{end}}{{else}}<span class="muted">{{T "pgpkey.notstored"}}</span>{{end}}</td>
       {{with .Key}}{{template "rowmenu" (dict "ID" .ID "Name" .Name "Href" (print "/db/" $db "/item/" .ID) "Src" (print "/db/" $db "/item/" .ID "/menu"))}}{{else}}<td class="col-actions"></td>{{end}}</tr>
     {{end}}</tbody>
   </table></div>

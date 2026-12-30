@@ -14,6 +14,7 @@ import (
 
 	"github.com/mailsvb/openkca/internal/codec"
 	"github.com/mailsvb/openkca/internal/db"
+	"github.com/mailsvb/openkca/internal/keyprovider"
 	"github.com/mailsvb/openkca/internal/pki"
 	"github.com/mailsvb/openkca/internal/vault"
 )
@@ -136,6 +137,21 @@ func (h *Handle) GeneratePGPKey(ctx context.Context, name, comment string, spec 
 	return id, err
 }
 
+// insertGenerated seals a key made for OpenPGP with the DEK and stores it as
+// a new item. OpenPGP keys are always the database's own: certifying them
+// and handing out their secret parts takes the key itself.
+func insertGenerated(ctx context.Context, tx *db.Tx, name, comment string, key crypto.Signer, kr *vault.Keyring) (int64, error) {
+	spki, err := pki.MarshalPublicKey(key.Public())
+	if err != nil {
+		return 0, err
+	}
+	blob, err := sealKey(kr, key, spki)
+	if err != nil {
+		return 0, err
+	}
+	return insertCreated(ctx, tx, name, comment, &keyprovider.Created{SPKI: spki, Protection: db.ProtDEK, Material: blob})
+}
+
 // CreatePGP certifies a stored key as the primary key of a new OpenPGP
 // key, with the given subkeys.
 func (h *Handle) CreatePGP(ctx context.Context, keyID int64, subs []PGPSubkey, p codec.PGPParams, kr *vault.Keyring, kp KeyPasswords) error {
@@ -150,7 +166,7 @@ func (h *Handle) CreatePGP(ctx context.Context, keyID int64, subs []PGPSubkey, p
 	if PGPOf(snap, keyID) != nil {
 		return errors.New("the key has an OpenPGP certificate already")
 	}
-	primary, err := h.signer(ctx, k, kr, kp)
+	primary, err := h.rawKey(ctx, k, kr, kp)
 	if err != nil {
 		return err
 	}
@@ -190,7 +206,7 @@ func (h *Handle) pgpSubkeys(ctx context.Context, subs []PGPSubkey, kr *vault.Key
 		if k == nil {
 			return nil, errors.New("subkey not found")
 		}
-		if keys[i], err = h.signer(ctx, k, kr, kp); err != nil {
+		if keys[i], err = h.rawKey(ctx, k, kr, kp); err != nil {
 			return nil, err
 		}
 	}
@@ -239,7 +255,7 @@ func (h *Handle) AddPGPSubkey(ctx context.Context, primaryID int64, sub PGPSubke
 	if sub.Spec == nil && (sub.KeyID == primaryID || PGPOf(snap, sub.KeyID) != nil) {
 		return errors.New("the key is the primary key of an OpenPGP key")
 	}
-	primary, err := h.signer(ctx, findKey(snap, primaryID), kr, kp)
+	primary, err := h.rawKey(ctx, findKey(snap, primaryID), kr, kp)
 	if err != nil {
 		return err
 	}
@@ -293,13 +309,13 @@ func (h *Handle) pgpSecrets(ctx context.Context, snap *db.Snapshot, v *PGPView, 
 	keys := make([]crypto.Signer, len(v.KeyIDs))
 	for i, id := range v.KeyIDs {
 		k := findKey(snap, id)
-		if id == 0 || k == nil || !k.HasPrivate || k.Token {
+		if id == 0 || !k.Exportable() {
 			if i == 0 {
 				return nil, ErrNoPrivateKey
 			}
 			continue
 		}
-		s, err := h.signer(ctx, k, kr, kp)
+		s, err := h.rawKey(ctx, k, kr, kp)
 		if err != nil {
 			return nil, err
 		}
@@ -323,7 +339,7 @@ func (e *exporter) pgp() error {
 		}
 		switch {
 		case f&codec.FRevocation != 0:
-			k, err := e.h.signer(e.ctx, r.key, e.req.Keyring, e.req.Keys)
+			k, err := e.h.rawKey(e.ctx, r.key, e.req.Keyring, e.req.Keys)
 			if err != nil {
 				return err
 			}

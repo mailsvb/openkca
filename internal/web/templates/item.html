@@ -68,7 +68,7 @@
     <dt>{{T "item.uuid"}}</dt><dd class="mono">{{$d.Item.UUID}}</dd>
     {{if $d.Item.Comment}}<dt>{{T "item.comment"}}</dt><dd class="pre">{{$d.Item.Comment}}</dd>{{end}}
     <dt>{{T "key.algorithm"}}</dt><dd>{{template "pubkey" $d.KeyInfo}}</dd>
-    <dt>{{T "key.private"}}</dt><dd>{{if not $k.HasPrivate}}{{T "private.none"}}{{else if eq $k.Protection 2}}{{T "private.own"}}{{if $k.Legacy}} · {{T "private.legacy"}}{{end}}{{else if eq $k.Protection 3}}{{T "private.token"}}{{else}}{{T "private.db"}}{{end}}</dd>
+    <dt>{{T "key.private"}}</dt><dd>{{if eq $k.Protection 1}}{{T "private.db"}}{{else if eq $k.Protection 2}}{{T "private.own"}}{{if $k.Legacy}} · {{T "private.legacy"}}{{end}}{{else if eq $k.Protection 3}}{{T "private.token"}}{{else}}{{T "private.none"}}{{end}}</dd>
     <dt>{{T "fp.sha256"}}</dt><dd class="mono small">{{$d.KeyInfo.SHA256}}</dd>
     <dt>{{T "fp.sha1"}}</dt><dd class="mono small">{{$d.KeyInfo.SHA1}}</dd>
   </dl>
@@ -165,8 +165,8 @@
 {{if $d.Export}}<a class="menu-item" href="/db/{{$db}}/item/{{$id}}?dialog=export" data-open-dialog="dlg-{{$p}}export">{{template "icon" "download"}}{{T "actions.export"}}</a>{{end}}
 <a class="menu-item" href="/db/{{$db}}/item/{{$id}}?dialog=rename" data-open-dialog="dlg-{{$p}}rename">{{template "icon" "templates"}}{{T "actions.rename.short"}}</a>
 {{if eq $d.Kind "key"}}
-{{if and $k.HasPrivate (ne $k.Protection 3)}}<a class="menu-item" href="/db/{{$db}}/item/{{$id}}?dialog=password" data-open-dialog="dlg-{{$p}}password">{{template "icon" "lock"}}{{T "actions.password"}}</a>{{end}}
-{{if $k.HasPrivate}}<a class="menu-item" href="/db/{{$db}}/item/{{$id}}?dialog=check" data-open-dialog="dlg-{{$p}}check">{{template "icon" "check-circle"}}{{T "actions.check"}}</a>{{end}}
+{{if $k.Exportable}}<a class="menu-item" href="/db/{{$db}}/item/{{$id}}?dialog=password" data-open-dialog="dlg-{{$p}}password">{{template "icon" "lock"}}{{T "actions.password"}}</a>{{end}}
+{{if $k.Usable}}<a class="menu-item" href="/db/{{$db}}/item/{{$id}}?dialog=check" data-open-dialog="dlg-{{$p}}check">{{template "icon" "check-circle"}}{{T "actions.check"}}</a>{{end}}
 {{end}}
 {{if $d.SSH}}<a class="menu-item" href="/db/{{$db}}/item/{{$id}}/ssh">{{template "icon" "connectors"}}{{T "actions.sshkey"}}</a>{{end}}
 {{if $d.PGP}}<a class="menu-item" href="/db/{{$db}}/item/{{$id}}/pgp">{{template "icon" "keys"}}{{T "actions.pgpkey"}}</a>{{end}}
@@ -239,7 +239,7 @@
       </form>
 {{template "dialogfoot"}}
 {{if eq $d.Kind "key"}}
-{{if and $k.HasPrivate (ne $k.Protection 3)}}
+{{if $k.Exportable}}
 {{template "dialoghead" (dict "ID" "password" "D" $d "Icon" "lock" "Title" "keypw.heading")}}
       <form method="post" action="/db/{{$db}}/item/{{$id}}/key-password">
         {{template "itemhidden" $}}
@@ -254,7 +254,7 @@
       </form>
 {{template "dialogfoot"}}
 {{end}}
-{{if $k.HasPrivate}}
+{{if $k.Usable}}
 {{template "dialoghead" (dict "ID" "check" "D" $d "Icon" "keys" "Title" "keycheck.button")}}
       <form class="keycheck" hx-post="/db/{{$db}}/item/{{$id}}/check-key" hx-target="#{{$p}}keycheck" hx-swap="innerHTML">
         {{if eq $k.Protection 2}}

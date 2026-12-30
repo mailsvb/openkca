@@ -124,7 +124,7 @@ func (h *Handle) Dump(ctx context.Context, w io.Writer, kr *vault.Keyring, expor
 // own format, or the legacy form of old .xdb files, which no other program reads) only its
 // public key is written and ownPass reports it.
 func (h *Handle) dumpKey(ctx context.Context, k *db.Key, kr *vault.Keyring, exportPass []byte) (data []byte, ownPass bool, err error) {
-	if !k.HasPrivate || k.Token {
+	if !k.Exportable() {
 		return codec.PEM(codec.PEMPublicKey, k.Public), false, nil
 	}
 	sk, err := h.DB.StoredPrivateKey(ctx, k.ID)

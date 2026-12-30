@@ -1,12 +1,17 @@
 package web
 
 import (
+	"context"
 	"html"
 	"net/http"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/mailsvb/openkca/internal/db"
+	"github.com/mailsvb/openkca/internal/pki"
 )
 
 // TestKeyPageAndStatus checks the database status menu, the key page's
@@ -141,5 +146,82 @@ func TestKeyPageAndStatus(t *testing.T) {
 	post("/db/kp/methods/backup-code", url.Values{})
 	if b := get("/db/kp/keys"); !strings.Contains(b, `data-status="ok"`) {
 		t.Error("the status is not ok with a backup code")
+	}
+}
+
+// TestTokenKey checks a key that is on a security token (such keys come from
+// imported databases): the list and its page say so and offer nothing that
+// takes the private key.
+func TestTokenKey(t *testing.T) {
+	ts, srv := newTestServer(t)
+	c := client(t, ts)
+	csrf := login(t, ts, c)
+	for _, f := range []struct {
+		path string
+		v    url.Values
+	}{
+		{"/", url.Values{"name": {"tok"}, "password": {"password1"}, "password2": {"password1"}}},
+		{"/db/tok/login", url.Values{"password": {"password1"}}},
+	} {
+		f.v.Set("csrf", csrf)
+		r, err := c.PostForm(ts.URL+f.path, f.v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.Body.Close()
+	}
+	ctx := context.Background()
+	h, err := srv.cfg.Store.Acquire(ctx, "tok")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h.Release()
+	key, err := pki.GenerateKey(pki.KeySpec{Type: "EC", Curve: "P-256"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	spki, err := pki.MarshalPublicKey(key.Public())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var id int64
+	if err := h.DB.Write(ctx, func(tx *db.Tx) (err error) {
+		id, err = tx.InsertKey(ctx, db.NewKey{Name: "card", KeyType: "EC", Len: 256, SPKI: spki, Protection: db.ProtToken})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	h.Invalidate()
+
+	get := func(path string) string {
+		t.Helper()
+		r, err := c.Get(ts.URL + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return html.UnescapeString(body(t, r))
+	}
+	item := "/db/tok/item/" + strconv.FormatInt(id, 10)
+	if !strings.Contains(get("/db/tok/keys"), "Security token") {
+		t.Error("the list does not say that the key is on a token")
+	}
+	page := get(item)
+	if !strings.Contains(page, "Security token") {
+		t.Error("the key's page does not say that it is on a token")
+	}
+	for _, no := range []string{"?dialog=check", "?dialog=password", "check-key"} {
+		if strings.Contains(page, no) {
+			t.Errorf("the key's page has %s", no)
+		}
+	}
+	req, _ := http.NewRequest("POST", ts.URL+item+"/check-key", nil)
+	req.Header.Set("X-CSRF-Token", csrf)
+	req.Header.Set("HX-Request", "true")
+	r, err := c.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b := body(t, r); !strings.Contains(b, "on a security token") {
+		t.Errorf("key check: %s", b)
 	}
 }

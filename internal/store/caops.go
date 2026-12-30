@@ -194,7 +194,7 @@ func (h *Handle) generateCRL(ctx context.Context, caID int64, o CRLOptions, kr *
 		return 0, errors.New("not a CA certificate")
 	}
 	k := findKey(snap, ca.KeyID)
-	if k == nil || !k.HasPrivate {
+	if !k.Usable() {
 		return 0, errors.New("the private key of the CA is not in the database")
 	}
 	key, err := h.unlock(ctx, k.ID, k.KeyType, kr, kp)
@@ -290,7 +290,7 @@ func (h *Handle) Renew(ctx context.Context, certID int64, o RenewOptions, kr *va
 		}
 	}
 	k := findKey(snap, signer.KeyID)
-	if k == nil || !k.HasPrivate {
+	if !k.Usable() {
 		return 0, errors.New("the private key of the issuer is not in the database")
 	}
 	key, err := h.unlock(ctx, k.ID, k.KeyType, kr, kp)

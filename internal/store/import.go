@@ -10,6 +10,7 @@ import (
 
 	"github.com/mailsvb/openkca/internal/codec"
 	"github.com/mailsvb/openkca/internal/db"
+	"github.com/mailsvb/openkca/internal/keyprovider"
 	"github.com/mailsvb/openkca/internal/pki"
 	"github.com/mailsvb/openkca/internal/vault"
 )
@@ -101,14 +102,28 @@ func (h *Handle) Import(ctx context.Context, plans []ImportPlan, selected []int,
 	sort.SliceStable(order, func(a, b int) bool {
 		return importOrder[plans[order[a]].Type] < importOrder[plans[order[b]].Type]
 	})
+	// Keys go to their provider before the transaction, which must not wait
+	// for one outside of the database.
+	keys := map[int]*keyprovider.Created{}
+	for _, i := range order {
+		if i < 0 || i >= len(plans) {
+			return nil, errors.New("invalid selection")
+		}
+		p := plans[i]
+		if p.Type != db.TypeKey || p.Private == nil || p.Action == ImportExists || p.Action == ImportPGP {
+			continue
+		}
+		k, err := h.importKey(ctx, p.Private, p.DER, kr)
+		if err != nil {
+			return nil, err
+		}
+		keys[i] = k
+	}
 	var results []ImportResult
 	err := h.DB.Write(ctx, func(tx *db.Tx) error {
 		results = results[:0]
 		items := []int64{}
 		for _, i := range order {
-			if i < 0 || i >= len(plans) {
-				return errors.New("invalid selection")
-			}
 			p := plans[i]
 			r := ImportResult{Index: i, Action: p.Action}
 			var err error
@@ -118,9 +133,9 @@ func (h *Handle) Import(ctx context.Context, plans []ImportPlan, selected []int,
 				r.ID = p.Existing.ID
 			case ImportComplete:
 				r.ID = p.Existing.ID
-				err = h.completeKey(ctx, tx, p, kr, t)
+				err = completeKey(ctx, tx, p, keys[i], t)
 			default:
-				r.ID, err = insertObject(ctx, tx, p.Object, kr)
+				r.ID, err = insertObject(ctx, tx, p.Object, keys[i])
 			}
 			if err == nil && p.PGP != nil && r.ID != 0 {
 				err = setPGPCert(ctx, tx, r.ID, p.PGP)
@@ -138,32 +153,26 @@ func (h *Handle) Import(ctx context.Context, plans []ImportPlan, selected []int,
 	return results, err
 }
 
-func (h *Handle) completeKey(ctx context.Context, tx *db.Tx, p ImportPlan, kr *vault.Keyring, t Translator) error {
-	blob, err := kr.Seal(p.Private, p.Object.DER)
-	if err != nil {
-		return err
-	}
+func completeKey(ctx context.Context, tx *db.Tx, p ImportPlan, key *keyprovider.Created, t Translator) error {
 	comment, err := tx.Comment(ctx, p.Existing.ID)
 	if err != nil {
 		return err
 	}
 	date := p.Existing.Date.UTC().Format(time.DateTime)
 	comment = db.AppendComment(comment, t("import.key_extended", date, p.Name))
-	return tx.CompleteKey(ctx, p.Existing.ID, blob, db.ProtDEK, comment)
+	return tx.CompleteKey(ctx, p.Existing.ID, key.Material, key.Protection, comment)
 }
 
 const sourceImported = 1
 
-func insertObject(ctx context.Context, tx *db.Tx, o codec.Object, kr *vault.Keyring) (int64, error) {
+// insertObject stores an object as a new item; key is the private part of a
+// key that has one.
+func insertObject(ctx context.Context, tx *db.Tx, o codec.Object, key *keyprovider.Created) (int64, error) {
 	switch o.Type {
 	case db.TypeKey:
 		k := db.NewKey{Name: o.Name, Comment: o.Comment, Source: sourceImported, KeyType: pki.KeyTypeText(o.KeyType), Len: o.KeyBits, SPKI: o.DER}
-		if o.Private != nil {
-			blob, err := kr.Seal(o.Private, o.DER)
-			if err != nil {
-				return 0, err
-			}
-			k.Private, k.Protection = blob, db.ProtDEK
+		if key != nil {
+			k.Private, k.Protection = key.Material, key.Protection
 		}
 		return tx.InsertKey(ctx, k)
 	case db.TypeCert:

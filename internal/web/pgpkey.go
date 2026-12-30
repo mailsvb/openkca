@@ -246,14 +246,14 @@ func (s *Server) pgpKeyForm(r *http.Request, snap *db.Snapshot) (*pgpKeyForm, bo
 				f.Subkeys = append(f.Subkeys, pgpSubRow{PGPKeyInfo: info, Key: sk})
 			}
 		}
-		f.Private = k.HasPrivate && !k.Token
+		f.Private = k.Exportable()
 		f.Expired = v.Info.Expired(time.Now())
 		primaries := map[int64]bool{}
 		for _, c := range snap.PGP {
 			primaries[c.KeyID] = true
 		}
 		for _, sk := range snap.Keys {
-			if sk.HasPrivate && !sk.Token && !inCert[sk.ID] && !primaries[sk.ID] {
+			if sk.Exportable() && !inCert[sk.ID] && !primaries[sk.ID] {
 				info := pki.DescribePublicKey(sk.Public)
 				f.Eligible = append(f.Eligible, keyChoice{strconv.FormatInt(sk.ID, 10), sk.Name + " (" + info.Algorithm + " " + strconv.Itoa(info.Bits) + ")"})
 			}
@@ -269,7 +269,7 @@ func (s *Server) pgpKeyForm(r *http.Request, snap *db.Snapshot) (*pgpKeyForm, bo
 	if err != nil {
 		return nil, false
 	}
-	f.CanCreate = k.HasPrivate && !k.Token && (codec.PGPCompatible(pub, 4, false) || codec.PGPCompatible(pub, 6, false))
+	f.CanCreate = k.Exportable() && (codec.PGPCompatible(pub, 4, false) || codec.PGPCompatible(pub, 6, false))
 	f.OwnPass = k.Protection == db.ProtPassword
 	if spec := encryptionSpec(pub); spec != nil {
 		f.SubkeySpec = spec.Type
