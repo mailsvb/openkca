@@ -105,8 +105,11 @@ func TestAccountRestoreWithPassword(t *testing.T) {
 	_, p := admin.post("/db/wa/methods/backup-code", nil)
 	dbCode := codeRE.FindStringSubmatch(p)[1]
 
-	if p := admin.page("/"); !strings.Contains(p, `data-alert="account-nobackup"`) {
-		t.Error("nothing says that the account has no backup code")
+	// Only the account menu says so, not the dashboard itself.
+	if p := admin.page("/"); !strings.Contains(p, `<div class="status-alert status-warn" data-alert="account-nobackup">`) {
+		t.Error("the account menu does not say that the account has no backup code")
+	} else if strings.Count(p, "Your account has no backup code yet.") != 1 {
+		t.Error("the dashboard repeats the notice of the account menu")
 	}
 	if p := (as{t: t, ts: ts, c: browser(ts)}).page("/login"); strings.Contains(p, "backup_code") {
 		t.Error("the login offers backup codes nobody has")

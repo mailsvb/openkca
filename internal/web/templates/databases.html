@@ -32,7 +32,6 @@
     <span class="label">{{T "home.stat.crlalerts"}}</span>
   </div>
 </div>
-{{if .NoCode}}<p class="warn" data-alert="account-nobackup">{{T "logins.nobackup"}} <a href="/profile?dialog=newmethod-backup-code">{{T "methods.nobackup.link"}}</a></p>{{end}}
 {{range .Data.BackgroundFailures}}
 <p class="error" data-background-failure="{{.Name}}">{{T "home.background.failed" .Label .Err (time .Next)}}</p>
 {{end}}
