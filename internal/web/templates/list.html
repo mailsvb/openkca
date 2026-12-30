@@ -38,6 +38,11 @@
   <tbody id="rows">{{template "rows" .}}</tbody>
 </table>
 </div>
+{{if eq .Tab "certs"}}<div class="openissuer" data-open-issuer role="region" aria-label="{{T "list.openissuer"}}" hidden>
+  <button type="button" class="link" data-open-issuer-show title="{{T "list.openissuer.show"}}"></button>
+  <span class="muted small" data-open-issuer-count></span>
+  <button type="button" class="secondary" data-open-issuer-close>{{T "list.openissuer.close"}}</button>
+</div>{{end}}
 {{if .Data.Trashed}}<p class="muted small"><a href="/db/{{.DB.Name}}/trash">{{T "list.trashed" .Data.Trashed}}</a></p>{{end}}
 
 {{$d := dict "Dialog" .Data.Dialog "Item" (dict "Name" "")}}
@@ -85,5 +90,5 @@
 <td class="col-name" colspan="{{.Span}}"><span class="tree">
   {{- range .M.Guides}}<span class="tree-g {{.}}" aria-hidden="true"></span>{{end}}
   {{- if .M.Guides}}<span class="twisty twisty-leaf" aria-hidden="true"></span>{{end -}}
-  <a href="{{.M.URL}}" data-load-more>{{T "list.more"}}</a> <span class="muted small">{{T "list.more.count" .M.Shown .M.Total}}</span></span></td><td></td></tr>
+  <a href="{{.M.URL}}" data-load-more>{{T "list.more"}}</a> <span class="muted small" data-more-count>{{T "list.more.count" .M.Shown .M.Total}}</span></span></td><td></td></tr>
 {{end}}

@@ -41,7 +41,6 @@ var columns = map[string][]Column{
 // Row is one list row; Cells is keyed by column key.
 type Row struct {
 	ID       int64
-	Depth    int
 	Cells    map[string]string
 	Classes  map[string]string // per cell CSS class (expiry colours)
 	Unusable bool
@@ -61,45 +60,6 @@ type Row struct {
 
 	cert   *db.Cert // a certificate, whose cells certCells makes
 	status certStatus
-}
-
-// treeGuides fills Tree and Guides of rows listed depth-first.
-func treeGuides(rows []Row) {
-	last := make([]bool, len(rows))
-	var more []bool
-	for i := len(rows) - 1; i >= 0; i-- {
-		d := rows[i].Depth
-		for len(more) <= d {
-			more = append(more, false)
-		}
-		last[i] = !more[d]
-		more[d] = true
-		for k := d + 1; k < len(more); k++ {
-			more[k] = false
-		}
-	}
-	var lastAt []bool
-	for i := range rows {
-		d := rows[i].Depth
-		lastAt = append(lastAt[:d], last[i])
-		rows[i].Tree = true
-		rows[i].Guides = nil
-		if d == 0 {
-			continue
-		}
-		for l := 1; l < d; l++ {
-			if lastAt[l] {
-				rows[i].Guides = append(rows[i].Guides, "g-blank")
-			} else {
-				rows[i].Guides = append(rows[i].Guides, "g-pipe")
-			}
-		}
-		if last[i] {
-			rows[i].Guides = append(rows[i].Guides, "g-end")
-		} else {
-			rows[i].Guides = append(rows[i].Guides, "g-tee")
-		}
-	}
 }
 
 // certStatus classifies a certificate for the list's colours.
@@ -314,6 +274,7 @@ func (s *Server) listData(w http.ResponseWriter, r *http.Request, tab, dialog st
 		hideUnusable = truthy(snap.Settings["hide_unusable"])
 	}
 	now := time.Now()
+	nested := tab == "certs" && !plain && q == ""
 	var rows []Row
 	switch tab {
 	case "keys":
@@ -356,44 +317,13 @@ func (s *Server) listData(w http.ResponseWriter, r *http.Request, tab, dialog st
 			}})
 		}
 	case "certs":
-		var add func(c *db.Cert, depth int, parent int64)
-		seen := map[int64]bool{}
-		add = func(c *db.Cert, depth int, parent int64) {
-			if seen[c.ID] {
-				return
-			}
-			seen[c.ID] = true
-			st := statusOf(c, ix.revs, snap, now)
-			show := !(hideUnusable && st.Unusable) && matchesCert(q, c)
-			if show {
-				rows = append(rows, Row{ID: c.ID, Depth: depth, ParentID: parent, Unusable: st.Unusable, cert: c, status: st})
-			}
-			if !plain && q == "" {
-				// Children of a row that is not shown move up to its place.
-				idx, childDepth, childParent := len(rows)-1, depth, parent
-				if show {
-					childDepth, childParent = depth+1, c.ID
-				}
-				for _, ch := range ix.children[c.ID] {
-					add(ch, childDepth, childParent)
-				}
-				if show {
-					rows[idx].HasChildren = len(rows) > idx+1
-				}
-			}
+		if nested {
+			break // see below
 		}
 		for _, c := range snap.Certs {
-			isRoot := c.IssuerID == 0 || c.IssuerID == c.ID || ix.certs[c.IssuerID] == nil
-			if plain || q != "" || isRoot {
-				add(c, 0, 0)
+			if st := statusOf(c, ix.revs, snap, now); !(hideUnusable && st.Unusable) && matchesCert(q, c) {
+				rows = append(rows, Row{ID: c.ID, Unusable: st.Unusable, cert: c, status: st})
 			}
-		}
-		// Issuer cycles would leave certificates unvisited; list them flat.
-		for _, c := range snap.Certs {
-			add(c, 0, 0)
-		}
-		if !plain && q == "" {
-			treeGuides(rows)
 		}
 	case "templates":
 		for _, t := range snap.Templates {
@@ -432,21 +362,28 @@ func (s *Server) listData(w http.ResponseWriter, r *http.Request, tab, dialog st
 	}
 	v := r.URL.Query()
 	base, isPart := dbPath(ds.DBName)+tab, v.Has("parent")
-	parent := queryID(v, "parent")
+	parent, after := queryID(v, "parent"), queryID(v, "after")
+	link := func(parent, after int64) string { return partURL(base, v, parent, after) }
+	long := len(rows) > listWhole || nested && len(snap.Certs) > listWhole
 	switch {
-	case isPart || len(rows) > listWhole && len(selected) == 0:
-		rows = partOf(rows, parent, queryID(v, "after"), func(parent, after int64) string { return partURL(base, v, parent, after) })
-	case len(rows) > listWhole:
+	case long && !isPart && len(selected) > 0:
 		// The delete dialog without JavaScript: exactly what it deletes,
 		// wherever that is in the list.
-		var l []Row
-		for _, row := range rows {
-			if slices.Contains(selected, row.ID) {
-				row.Depth, row.ParentID, row.HasChildren, row.Tree, row.Guides = 0, 0, false, false, nil
-				l = append(l, row)
+		if nested {
+			for _, c := range snap.Certs {
+				st := statusOf(c, ix.revs, snap, now)
+				rows = append(rows, Row{ID: c.ID, Unusable: st.Unusable, cert: c, status: st})
 			}
 		}
-		rows = l
+		rows = slices.DeleteFunc(rows, func(row Row) bool { return !slices.Contains(selected, row.ID) })
+	case nested && (isPart || long):
+		rows = newCertTree(ix, hideUnusable, now).part(parent, after, link)
+	case nested:
+		rows = newCertTree(ix, hideUnusable, now).all()
+	case isPart && parent != 0:
+		rows = nil // nothing is nested here
+	case isPart || long:
+		rows = partOf(rows, after, link)
 	}
 	for i := range rows {
 		if rows[i].cert != nil {

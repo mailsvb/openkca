@@ -915,6 +915,16 @@ table.list tr[hidden] { display: none; }
 html:not(.js) table.list tr[hidden] { display: table-row; }
 html:not(.js) button.twisty { visibility: hidden; }
 .morerow[aria-busy="true"] { opacity: .6; }
+/* The open CA, while its row is scrolled out of sight. */
+.openissuer {
+  position: sticky; bottom: 12px; z-index: 5; display: flex; align-items: center; gap: .3rem .9rem;
+  width: fit-content; max-width: 100%; margin-top: 12px; padding: .4rem .5rem .4rem 1rem;
+  background: var(--surface); border: 1px solid var(--border-strong); border-radius: 10px; box-shadow: var(--elev-2);
+}
+.openissuer[hidden] { display: none; }
+.openissuer > span { flex: none; }
+.openissuer button { flex: none; min-height: 0; padding: .25rem .8rem; font-size: .9rem; }
+.openissuer button.link { flex: 0 1 auto; min-width: 0; padding: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 650; }
 dl.props { display: grid; grid-template-columns: minmax(120px, max-content) 1fr; gap: 6px 16px; margin: 0; }
 dl.props dt { color: var(--muted); }
 dl.props dd { margin: 0; overflow-wrap: anywhere; }

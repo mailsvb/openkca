@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"crypto"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -36,46 +37,69 @@ func getAs(ds *session.Session, path string) *http.Request {
 	return r.WithContext(context.WithValue(r.Context(), ctxDB, ds))
 }
 
-// fillCerts stores a root CA and n certificates it signed in one
-// transaction and returns their IDs, the root's first.
-func fillCerts(t testing.TB, ds *session.Session, n int) (ids []int64) {
+// testCert is a certificate that fillTree stored.
+type testCert struct {
+	id   int64
+	cert *x509.Certificate
+	key  crypto.Signer // a CA's
+}
+
+// fillTree stores certificates in one transaction. fill gets a function
+// that signs one with the CA by, nil for a self-signed one, valid for days
+// from now, and stores it; it may run twice, if the transaction does.
+func fillTree(t testing.TB, ds *session.Session, fill func(add func(by *testCert, name string, ca bool, days int) *testCert)) {
 	t.Helper()
 	ctx := context.Background()
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	leaf, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
-	from := time.Now().Add(-time.Hour)
-	root := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{Country: []string{"DE"}, CommonName: "Bench Root"},
-		NotBefore: from, NotAfter: from.AddDate(10, 0, 0), IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign}
+	from, serial := time.Now().AddDate(0, 0, -30), int64(0)
 	err = ds.Handle.DB.Write(ctx, func(tx *db.Tx) error {
-		ids = nil
-		insert := func(c *x509.Certificate) error {
-			der, err := x509.CreateCertificate(rand.Reader, c, root, key.Public(), key)
+		fill(func(by *testCert, name string, ca bool, days int) *testCert {
+			serial++
+			c := &x509.Certificate{SerialNumber: big.NewInt(serial),
+				Subject:   pkix.Name{Country: []string{"DE"}, Organization: []string{"Example"}, CommonName: name},
+				NotBefore: from, NotAfter: time.Now().AddDate(0, 0, days), BasicConstraintsValid: true, IsCA: ca}
+			out := &testCert{cert: c, key: leaf}
+			if ca {
+				c.KeyUsage = x509.KeyUsageCertSign
+				if out.key, err = ecdsa.GenerateKey(elliptic.P256(), rand.Reader); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				c.DNSNames, c.KeyUsage, c.ExtKeyUsage = []string{name}, x509.KeyUsageDigitalSignature, []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}
+			}
+			if by == nil {
+				by = out
+			}
+			der, err := x509.CreateCertificate(rand.Reader, c, by.cert, out.key.Public(), by.key)
 			if err != nil {
-				return err
+				t.Fatal(err)
 			}
-			id, err := tx.InsertCert(ctx, db.NewCert{Name: c.Subject.CommonName, Source: db.SourceGenerated, DER: der})
-			ids = append(ids, id)
-			return err
-		}
-		if err := insert(root); err != nil {
-			return err
-		}
-		for i := range n {
-			name := fmt.Sprintf("d%d.internal", i)
-			if err := insert(&x509.Certificate{SerialNumber: big.NewInt(int64(i) + 1000),
-				Subject:  pkix.Name{Country: []string{"DE"}, Organization: []string{"Example"}, CommonName: name},
-				DNSNames: []string{name}, NotBefore: from, NotAfter: from.AddDate(0, 1, 0),
-				KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}}); err != nil {
-				return err
+			if out.id, err = tx.InsertCert(ctx, db.NewCert{Name: name, Source: db.SourceGenerated, DER: der}); err != nil {
+				t.Fatal(err)
 			}
-		}
+			return out
+		})
 		return nil
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
+}
+
+// fillCerts stores a root CA and n certificates it signed and returns
+// their IDs, the root's first.
+func fillCerts(t testing.TB, ds *session.Session, n int) (ids []int64) {
+	t.Helper()
+	fillTree(t, ds, func(add func(*testCert, string, bool, int) *testCert) {
+		root := add(nil, "Bench Root", true, 3650)
+		ids = []int64{root.id}
+		for i := range n {
+			ids = append(ids, add(root, fmt.Sprintf("d%d.internal", i), false, 30).id)
+		}
+	})
 	return ids
 }
 
@@ -138,6 +162,48 @@ func BenchmarkCertPages(b *testing.B) {
 			if st := srv.readStats(ctx, time.Now()).view(allDBs); st.Total != stored+1 {
 				b.Fatal(st.Total)
 			}
+		}
+	})
+}
+
+// BenchmarkCertTree measures the parts of the nested list in a database
+// with a hundred thousand certificates below a hundred CAs of one root.
+func BenchmarkCertTree(b *testing.B) {
+	ctx := context.Background()
+	_, srv := newTestServer(b)
+	if err := srv.store.Create(ctx, "bench", []byte("password1"), vault.Default); err != nil {
+		b.Fatal(err)
+	}
+	ds := openSession(b, srv, "bench", nil)
+	var root, sub *testCert
+	fillTree(b, ds, func(add func(*testCert, string, bool, int) *testCert) {
+		root = add(nil, "Bench Root", true, 3650)
+		for i := range 100 {
+			sub = add(root, fmt.Sprintf("Bench CA %d", i), true, 3000)
+			for k := range 1000 {
+				add(sub, fmt.Sprintf("d%d-%d.internal", i, k), false, 30)
+			}
+		}
+	})
+	if _, err := ds.Handle.Snapshot(ctx); err != nil {
+		b.Fatal(err)
+	}
+	for _, c := range []struct{ name, path string }{
+		{"top", "certs"}, {"cas", "certs?parent=" + itoa(int(root.id))}, {"part", "certs?parent=" + itoa(int(sub.id))},
+	} {
+		b.Run(c.name, func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				if _, ok := srv.listData(httptest.NewRecorder(), getAs(ds, c.path), "certs", "", nil); !ok {
+					b.Fatal("no list")
+				}
+			}
+		})
+	}
+	b.Run("index", func(b *testing.B) {
+		snap, _ := ds.Handle.Snapshot(ctx)
+		for b.Loop() {
+			newIndex(snap)
 		}
 	})
 }

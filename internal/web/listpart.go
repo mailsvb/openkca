@@ -8,7 +8,7 @@ import (
 
 // A list of more than listWhole rows is sent in parts: at first the top
 // level, and listPart rows more each time the row below them asks for it.
-// What a CA issued stays out until the CA is opened.
+// What a CA issued stays out until the CA is opened (certTree).
 const (
 	listWhole = 500
 	listPart  = 200
@@ -43,35 +43,13 @@ func nextPart(n int, id func(i int) int64, after int64) (from, to int) {
 	return from, min(from+listPart, n)
 }
 
-// partOf returns the next part of the rows nested under parent. Rows that
-// have others nested under them are followed by a row that loads those. rows
-// lists the whole tree depth-first; link returns the address of a part.
-func partOf(rows []Row, parent, after int64, link func(parent, after int64) string) []Row {
-	var group []int
-	nested := map[int64]int{}
-	for i := range rows {
-		nested[rows[i].ParentID]++
-		if rows[i].ParentID == parent {
-			group = append(group, i)
-		}
-	}
-	more := func(parent, after int64, shown int, next Row) Row {
-		m := &moreRow{Parent: parent, Shown: shown, Total: nested[parent], URL: link(parent, after)}
-		if n := len(next.Guides); n > 0 {
-			m.Guides = append(slices.Clone(next.Guides[:n-1]), "g-end")
-		}
-		return Row{ParentID: parent, More: m}
-	}
-	from, to := nextPart(len(group), func(i int) int64 { return rows[group[i]].ID }, after)
-	var out []Row
-	for _, i := range group[from:to] {
-		out = append(out, rows[i])
-		if rows[i].HasChildren {
-			out = append(out, more(rows[i].ID, 0, 0, rows[i+1]))
-		}
-	}
-	if to < len(group) {
-		out = append(out, more(parent, rows[group[to-1]].ID, to, rows[group[to]]))
+// partOf returns the next part of a list without nested rows; link returns
+// the address of a part.
+func partOf(rows []Row, after int64, link func(parent, after int64) string) []Row {
+	from, to := nextPart(len(rows), func(i int) int64 { return rows[i].ID }, after)
+	out := slices.Clone(rows[from:to])
+	if to < len(rows) {
+		out = append(out, Row{More: &moreRow{Shown: to, Total: len(rows), URL: link(0, rows[to-1].ID)}})
 	}
 	return out
 }

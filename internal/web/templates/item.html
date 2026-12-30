@@ -53,8 +53,9 @@
   </dl>
 </section>
 {{end}}
-{{if $d.IssuedRows}}{{template "usedtable" (dict "DB" $db "Heading" "ca.issued" "Rows" $d.IssuedRows "More" $d.IssuedMore "ID" "issued")}}{{end}}
 {{if $d.CRLRows}}{{template "usedtable" (dict "DB" $db "Heading" "ca.crls" "Rows" $d.CRLRows)}}{{end}}
+{{/* the last one: it grows while it is scrolled */}}
+{{if $d.IssuedRows}}{{template "usedtable" (dict "DB" $db "Heading" "ca.issued" "Rows" $d.IssuedRows "More" $d.IssuedMore "ID" "issued")}}{{end}}
 {{template "itemdialogs" .}}
 {{end}}
 

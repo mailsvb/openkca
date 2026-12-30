@@ -86,7 +86,7 @@ func TestListParts(t *testing.T) {
 		t.Errorf("tree: %d certificates in %d parts, want %d in 4", len(got), parts, len(tree))
 	}
 	// The last line of the tree ends, all others go on to the next part.
-	if n := len(guides); guides[n-1] != "g-end" || guides[n-2] != "g-tee" || guides[listPart] != "g-tee" {
+	if n := len(guides); n < listPart || guides[n-1] != "g-end" || guides[n-2] != "g-tee" || guides[listPart] != "g-tee" {
 		t.Errorf("guides %q … %q %q", guides[listPart], guides[n-2], guides[n-1])
 	}
 	if got, _, _ := follow("certs?f=1&view=plain"); !maps.Equal(got, flat) {
@@ -152,6 +152,10 @@ func TestListPartPages(t *testing.T) {
 	}
 	ca, last := itoa(int(ids[0])), itoa(int(ids[listPart]))
 	has("list", get("certs", false), `data-more="first" data-parent="`+ca+`" hidden`, `href="/db/big/certs?parent=`+ca+`"`, "0 of 550 shown")
+	has("bar for the open CA", get("certs", false), `data-open-issuer role="region"`, `data-open-issuer-close`)
+	if strings.Contains(get("keys", false), "data-open-issuer") {
+		t.Error("the keys have a bar for an open CA")
+	}
 	p := get("certs?parent="+ca, true)
 	has("part", p, `data-more="next"`, `after=`+last+`&amp;parent=`+ca, "200 of 550 shown")
 	if strings.Contains(p, "<html") || strings.Count(p, `name="id"`) != listPart {

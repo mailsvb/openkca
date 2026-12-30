@@ -368,50 +368,88 @@
   });
 })();
 
-// Certificate tree: issued certificates stay folded under their issuer until
-// its arrow is clicked. Open issuers are remembered per list for this
-// browser session only.
+// Certificate tree and long lists. Issued certificates stay folded under
+// their issuer until its arrow is clicked. One path of issuers is open at a
+// time, from the top level down: opening one closes the one beside it. The
+// path is remembered per list for this browser session only.
+//
+// A row with data-more stands for rows not sent yet, and there is at most
+// one per level. Only the one of the innermost open issuer that has any is
+// shown; the rows come in its place when it scrolls near, or its link is
+// clicked. So an open issuer goes on with what it issued, and once that is
+// complete or closed, the level above it does.
 (function () {
   "use strict";
+  var NEAR = 600; // pixels below the window at which rows are fetched
+  var active = null; // the row with data-more that is shown
+
   function storeKey() { return "openkca.expanded." + location.pathname; }
   function load() {
     try { return JSON.parse(sessionStorage.getItem(storeKey()) || "[]"); } catch (e) { return []; }
   }
-  function save(ids) {
-    try { sessionStorage.setItem(storeKey(), JSON.stringify(ids)); } catch (e) { /* storage unavailable */ }
+  function save(path) {
+    try { sessionStorage.setItem(storeKey(), JSON.stringify(path)); } catch (e) { /* storage unavailable */ }
   }
-  // Rows come parents first, so one pass settles every level.
+  function rowOf(id) { return document.querySelector('#rows tr[data-id="' + id + '"]'); }
+
+  // What is remembered may be out of date: an issuer counts as open only
+  // below the one before it. Rows come parents first, so one pass settles
+  // every level.
   function sync() {
-    var open = load();
-    var present = {};
-    var showsChildren = {};
-    var unloaded = [];
+    var path = load();
+    var present = {}, open = {}, more = {};
+    var depth = 0; // how much of the path is open
     document.querySelectorAll("#rows tr[data-id], #rows tr[data-more]").forEach(function (row) {
       var id = row.getAttribute("data-id");
       var parent = row.getAttribute("data-parent");
-      var visible = !parent || !present[parent] || showsChildren[parent] === true;
+      if (!parent || !present[parent]) { parent = ""; }
+      var visible = !parent || open[parent] === true;
       if (!id) {
-        row.hidden = !visible;
-        if (visible && row.getAttribute("data-more") === "first") { unloaded.push(row); }
+        if (visible) { more[parent] = row; }
+        row.hidden = true;
         return;
       }
-      var btn = row.querySelector("button[data-toggle-children]");
-      var expanded = !!btn && open.indexOf(id) >= 0;
       present[id] = true;
-      showsChildren[id] = visible && expanded;
-      row.hidden = !visible;
-      if (btn) { btn.setAttribute("aria-expanded", expanded ? "true" : "false"); }
-      if (!visible) {
-        var box = row.querySelector("input[name=id]");
-        if (box) { box.checked = false; }
+      if (visible && path[depth] === id && (path[depth - 1] || "") === parent && row.querySelector("button[data-toggle-children]")) {
+        open[id] = true;
+        depth++;
       }
+      if (row.hidden === visible) { row.hidden = !visible; }
     });
-    unloaded.forEach(function (row) { loadMore(row, false); });
+    document.querySelectorAll("#rows button[data-toggle-children]").forEach(function (btn) {
+      var is = open[btn.closest("tr").getAttribute("data-id")] ? "true" : "false";
+      if (btn.getAttribute("aria-expanded") !== is) { btn.setAttribute("aria-expanded", is); }
+    });
+    document.querySelectorAll("#rows tr[hidden] input[name=id]:checked").forEach(function (box) { box.checked = false; });
+
+    var last = path[depth - 1] || "";
+    var row = null;
+    for (var i = depth - 1; i >= -1 && !row; i--) { row = more[i < 0 ? "" : path[i]] || null; }
+    var fresh = !!row && row.getAttribute("data-more") === "first";
+    // The rest of the path is not in the list, unless it is still to come.
+    // The plain view and a search have no path.
+    if (depth < path.length && !fresh && document.querySelector("#rows .twisty")) { save(path.slice(0, depth)); }
+    if (!document.getElementById("rows")) { row = document.querySelector("tr[data-more]"); }
+    if (row) { row.hidden = false; }
+    watch(row);
+    if (fresh) { loadMore(row, false); }
+    bar(last, more[last]);
   }
 
-  // Long lists: a row with data-more stands for rows not sent yet. Its link
-  // puts them in its place, and opening an issuer does that for the first.
-  function loadMore(row, focus) {
+  var near = "IntersectionObserver" in window ? new IntersectionObserver(function (entries) {
+    entries.forEach(function (e) {
+      if (e.isIntersecting && e.target === active && !e.target.hasAttribute("data-failed")) { loadMore(e.target, false); }
+    });
+  }, { rootMargin: "0px 0px " + NEAR + "px 0px" }) : null;
+  function watch(row) {
+    if (row === active) { return; }
+    if (near && active) { near.unobserve(active); }
+    active = row;
+    if (near && row) { near.observe(row); }
+  }
+
+  // clicked: by its link. Otherwise a failure only leaves the link.
+  function loadMore(row, clicked) {
     var link = row.querySelector("a[data-load-more]");
     if (!link || row.hasAttribute("aria-busy")) { return; }
     row.setAttribute("aria-busy", "true");
@@ -419,7 +457,10 @@
     fetch(link.href, { credentials: "same-origin", headers: { "HX-Request": "true" } })
       .then(function (res) {
         // Not rows: the session ended, and the link leads to the login.
-        if (!res.ok || res.redirected) { window.location.assign(link.href); throw new Error("no rows"); }
+        if (!res.ok || res.redirected) {
+          if (clicked) { window.location.assign(link.href); }
+          throw new Error("no rows");
+        }
         return res.text();
       })
       .then(function (html) {
@@ -428,11 +469,15 @@
         var t = document.createElement("template");
         t.innerHTML = html;
         var first = t.content.querySelector("tr a[href]");
+        var focus = clicked || row.contains(document.activeElement);
         row.replaceWith(t.content);
         body.dispatchEvent(new CustomEvent("htmx:afterSwap", { bubbles: true, detail: { target: body, elt: body } }));
         if (focus && first) { first.focus({ preventScroll: true }); }
       })
-      .catch(function () { row.removeAttribute("aria-busy"); }); // the link can be tried again
+      .catch(function () { // the link can be tried again
+        row.setAttribute("data-failed", "");
+        row.removeAttribute("aria-busy");
+      });
   }
   document.addEventListener("click", function (ev) {
     var link = ev.target.closest ? ev.target.closest("a[data-load-more]") : null;
@@ -440,17 +485,62 @@
     ev.preventDefault();
     loadMore(link.closest("tr"), true);
   });
+
+  // toggle opens or closes an issuer. Its row keeps its place in the
+  // window, also when rows above it are folded.
+  function toggle(row) {
+    var btn = row.querySelector("button[data-toggle-children]");
+    var path = [], up = row;
+    while (up) {
+      path.unshift(up.getAttribute("data-id"));
+      up = up.hasAttribute("data-parent") ? rowOf(up.getAttribute("data-parent")) : null;
+    }
+    if (btn.getAttribute("aria-expanded") === "true") { path.pop(); }
+    var top = row.getBoundingClientRect().top;
+    save(path);
+    sync();
+    window.scrollBy({ top: row.getBoundingClientRect().top - top, behavior: "instant" });
+  }
   document.addEventListener("click", function (ev) {
     var btn = ev.target.closest ? ev.target.closest("button[data-toggle-children]") : null;
     var row = btn ? btn.closest("tr[data-id]") : null;
-    if (!row) { return; }
-    var id = row.getAttribute("data-id");
-    var open = load();
-    var now = open.filter(function (x) { return x !== id; });
-    if (now.length === open.length) { now.push(id); }
-    save(now);
-    sync();
+    if (row) { toggle(row); }
   });
+
+  // The bar below the list names the innermost open issuer while its row,
+  // and with it the arrow that closes it, is out of sight above.
+  var barFor = null; // that row
+  var sight = "IntersectionObserver" in window ? new IntersectionObserver(function (entries) {
+    var el = document.querySelector("[data-open-issuer]");
+    entries.forEach(function (e) {
+      if (el && e.target === barFor) { el.hidden = e.isIntersecting || e.boundingClientRect.top > 200; }
+    });
+  }, { rootMargin: "-60px 0px 0px 0px" }) : null; // under .appbar
+  function bar(id, more) {
+    var el = document.querySelector("[data-open-issuer]");
+    if (!el || !sight) { return; }
+    var row = id ? rowOf(id) : null;
+    if (row) {
+      el.querySelector("[data-open-issuer-show]").textContent = row.querySelector(".tree a").textContent;
+      var n = more ? more.querySelector("[data-more-count]") : null;
+      el.querySelector("[data-open-issuer-count]").textContent = n ? n.textContent : "";
+    } else {
+      el.hidden = true;
+    }
+    if (row === barFor) { return; }
+    if (barFor) { sight.unobserve(barFor); }
+    barFor = row;
+    if (row) { sight.observe(row); }
+  }
+  document.addEventListener("click", function (ev) {
+    var btn = ev.target.closest ? ev.target.closest("[data-open-issuer] button") : null;
+    var row = barFor;
+    if (!btn || !row) { return; }
+    if (btn.hasAttribute("data-open-issuer-close")) { toggle(row); }
+    row.scrollIntoView({ block: "center" });
+    row.querySelector("button[data-toggle-children]").focus({ preventScroll: true });
+  });
+
   document.addEventListener("DOMContentLoaded", sync);
   document.addEventListener("htmx:afterSwap", sync);
 })();

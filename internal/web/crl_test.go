@@ -149,6 +149,11 @@ func TestPublishedCDPAndAIA(t *testing.T) {
 	if len(snap.CRLs) != 1 {
 		t.Fatalf("%d CRLs", len(snap.CRLs))
 	}
+	// They come before what the CA issued, a list that grows as it scrolls.
+	b = get("/db/pki/item/" + rootID)
+	if crls, issued := strings.Index(b, "<h2>Revocation lists</h2>"), strings.Index(b, "<h2>Issued certificates</h2>"); crls < 0 || issued < crls {
+		t.Errorf("CA page: revocation lists at %d, issued certificates at %d", crls, issued)
+	}
 	// The CRL alerts are refreshed once, when the new CRL is published.
 	if n := published.Load(); n != 1 {
 		t.Fatalf("OnCRLPublished called %d times", n)
