@@ -80,7 +80,7 @@ func (h *Handle) keyDER(ctx context.Context, keyID int64, keyType string, kr *va
 // rawKey returns a stored private key itself, as the type pki.ParsePKCS8
 // gives it.
 func (h *Handle) rawKey(ctx context.Context, k *db.Key, kr *vault.Keyring, kp KeyPasswords) (crypto.Signer, error) {
-	if k == nil || !k.HasPrivate {
+	if !k.Exportable() {
 		return nil, ErrNoPrivateKey
 	}
 	der, err := h.keyDER(ctx, k.ID, k.KeyType, kr, kp)

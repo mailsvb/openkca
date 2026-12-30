@@ -112,7 +112,7 @@ func (s *Server) sshKeyForm(r *http.Request, snap *db.Snapshot) (*sshKeyForm, bo
 		}
 		return &sshKeyForm{Key: k, Algorithm: sp.Type() + ", " + strconv.Itoa(pki.DescribePublicKey(k.Public).Bits) + " bit",
 			Fingerprint: ssh.FingerprintSHA256(sp), Comment: codec.SSHComment(k.Comment), Line: strings.TrimSpace(string(line)),
-			Private: k.HasPrivate && !k.Token, OwnPass: k.Protection == db.ProtPassword,
+			Private: k.Exportable(), OwnPass: k.Protection == db.ProtPassword,
 			Flavors: sshFlavors, Flavor: sshFlavors[0]}, true
 	}
 	return nil, false

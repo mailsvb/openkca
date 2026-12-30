@@ -274,7 +274,7 @@ func (h *Handle) Issue(ctx context.Context, p IssueParams, kr *vault.Keyring) (i
 			}
 		}
 		k := findKey(snap, keyID)
-		if k == nil || !k.HasPrivate {
+		if !k.Usable() {
 			return 0, errors.New("the selected key has no private part")
 		}
 		if subjectKey, err = h.unlock(ctx, k.ID, k.KeyType, kr, p.KeyPass); err != nil {
@@ -350,7 +350,7 @@ func (h *Handle) signCert(ctx context.Context, snap *db.Snapshot, ca *db.Cert, c
 	kr *vault.Keyring, kp KeyPasswords) ([]byte, error) {
 	if ca != nil {
 		cak := findKey(snap, ca.KeyID)
-		if ca.KeyID == 0 || cak == nil || !cak.HasPrivate {
+		if !cak.Usable() {
 			return nil, errors.New("the private key of the CA is not in the database")
 		}
 		var err error
@@ -470,7 +470,7 @@ func (h *Handle) CertToRequest(ctx context.Context, id int64, kr *vault.Keyring,
 		return 0, errors.New("certificate not found")
 	}
 	k := findKey(snap, c.KeyID)
-	if k == nil || !k.HasPrivate {
+	if !k.Usable() {
 		return 0, errors.New("the private key of the certificate is not in the database")
 	}
 	key, err := h.unlock(ctx, k.ID, k.KeyType, kr, kp)
@@ -522,7 +522,7 @@ func (h *Handle) rekey(ctx context.Context, keyID int64, kr *vault.Keyring, kp K
 		return err
 	}
 	k := findKey(snap, keyID)
-	if k == nil || !k.HasPrivate {
+	if !k.Exportable() {
 		return errors.New("the key has no private part")
 	}
 	der, err := h.keyDER(ctx, k.ID, k.KeyType, kr, kp)

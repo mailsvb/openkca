@@ -327,14 +327,13 @@ func (s *Server) listData(w http.ResponseWriter, r *http.Request, tab, dialog st
 				continue
 			}
 			priv := "private.none"
-			if k.HasPrivate {
+			switch k.Protection {
+			case db.ProtDEK:
 				priv = "private.db"
-				switch k.Protection {
-				case db.ProtPassword:
-					priv = "private.own"
-				case db.ProtToken:
-					priv = "private.token"
-				}
+			case db.ProtPassword:
+				priv = "private.own"
+			case db.ProtToken:
+				priv = "private.token"
 			}
 			algo := pk.Algorithm
 			if pk.Curve != "" {
@@ -580,8 +579,10 @@ func (d *detail) hasDialog(name string) bool {
 	switch name {
 	case "export":
 		return d.Export != nil
-	case "password", "check":
-		return d.Key != nil && d.Key.HasPrivate
+	case "password":
+		return d.Key.Exportable()
+	case "check":
+		return d.Key.Usable()
 	case "torequest":
 		return d.KeyPrivate && d.KeyOwnPass
 	case "crlnow", "ocsp":
@@ -710,7 +711,7 @@ func (s *Server) itemDetail(w http.ResponseWriter, r *http.Request) (*detail, st
 			d.KeyInfo = pki.DescribePublicKey(k.Public)
 			if pub, err := codec.ParsePublic(k.Public); err == nil {
 				d.SSH = codec.SSHCompatible(pub)
-				d.PGP = k.HasPrivate && !k.Token && (codec.PGPCompatible(pub, 4, false) || codec.PGPCompatible(pub, 6, false))
+				d.PGP = k.Exportable() && (codec.PGPCompatible(pub, 4, false) || codec.PGPCompatible(pub, 6, false))
 			}
 			d.PGP = d.PGP || store.PGPOf(snap, id) != nil || store.PGPSubkeyOf(snap, id) != nil
 			// Every stored key can be the key of a certificate or request.
@@ -858,7 +859,7 @@ func (s *Server) itemDetail(w http.ResponseWriter, r *http.Request) (*detail, st
 	if d.Cert != nil && d.Cert.KeyID != 0 {
 		d.HasKey = true
 		if k := ix.keys[d.Cert.KeyID]; k != nil {
-			d.KeyPrivate = k.HasPrivate
+			d.KeyPrivate = k.Usable()
 			d.KeyOwnPass = k.Protection == db.ProtPassword
 		}
 	}
@@ -873,9 +874,7 @@ func (s *Server) itemDetail(w http.ResponseWriter, r *http.Request) (*detail, st
 		d.Self = d.Cert.IssuerID == d.Cert.ID
 		d.HasIssuer = d.Cert.IssuerID != 0 && !d.Self && signer != nil
 		if signer != nil {
-			if k := ix.keys[signer.KeyID]; k != nil && k.HasPrivate {
-				d.CanRenew = true
-			}
+			d.CanRenew = ix.keys[signer.KeyID].Usable()
 		}
 		for _, t := range snap.Templates {
 			d.Templates = append(d.Templates, link{t.ID, t.Name})
@@ -903,7 +902,7 @@ func (s *Server) checkKey(w http.ResponseWriter, r *http.Request) {
 	}
 	var key *db.Key
 	for _, k := range snap.Keys {
-		if k.ID == id && k.HasPrivate {
+		if k.ID == id && k.Protection != db.ProtNone {
 			key = k
 		}
 	}

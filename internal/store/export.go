@@ -130,7 +130,7 @@ func disabledFlags(snap *db.Snapshot, r *itemRef) codec.Flags {
 		if c.IssuerID == 0 || c.IssuerID == c.ID {
 			d |= codec.FChain
 		}
-		if k := keyOf(snap, c); k == nil || !k.HasPrivate || k.Token {
+		if k := keyOf(snap, c); !k.Exportable() {
 			d |= codec.FPrivate
 		} else if _, err := codec.ParsePublic(k.Public); err != nil {
 			d |= codec.FPrivate
@@ -162,7 +162,7 @@ func disabledFlags(snap *db.Snapshot, r *itemRef) codec.Flags {
 				d |= codec.FJWK
 			}
 		}
-		if !k.HasPrivate || k.Token {
+		if !k.Exportable() {
 			d |= codec.FPrivate
 		}
 		if PGPOf(snap, k.ID) == nil {
@@ -239,7 +239,7 @@ func contentType(f codec.Format) string {
 // privateDER decrypts a stored key to an unencrypted PKCS#8 structure,
 // also for algorithms Go cannot compute with.
 func (h *Handle) privateDER(ctx context.Context, k *db.Key, kr *vault.Keyring, kp KeyPasswords) ([]byte, error) {
-	if !k.HasPrivate {
+	if !k.Exportable() {
 		return nil, ErrNoPrivateKey
 	}
 	return h.keyDER(ctx, k.ID, k.KeyType, kr, kp)
@@ -463,7 +463,7 @@ func (e *exporter) certs() error {
 		}
 	case f&codec.FOVPN != 0:
 		var ca, extra, cert, key []byte
-		if k := keyOf(e.snap, first); k != nil && k.HasPrivate {
+		if k := keyOf(e.snap, first); k.Exportable() {
 			s, err := e.h.rawKey(e.ctx, k, e.req.Keyring, e.req.Keys)
 			if err != nil {
 				return err

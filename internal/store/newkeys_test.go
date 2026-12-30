@@ -15,9 +15,17 @@ import (
 // TestNewKeyTypes runs a CA on each new signing algorithm through the
 // store: self-signed root, certificates for keys that cannot sign (from
 // their SPKI), a request, a CRL, renewal and "to request", with xdb
-// linking issuers by signature.
+// linking issuers by signature. The keys are in the database or outside.
 func TestNewKeyTypes(t *testing.T) {
-	s := copyFixtures(t)
+	t.Run("database", func(t *testing.T) { testNewKeyTypes(t, copyFixtures(t)) })
+	t.Run("external", func(t *testing.T) {
+		s := copyFixtures(t)
+		useExternalKeys(s)
+		testNewKeyTypes(t, s)
+	})
+}
+
+func testNewKeyTypes(t *testing.T, s *Store) {
 	ctx := context.Background()
 	pw := testPassword
 	if err := s.Create(ctx, "newkeys", pw, vault.Default); err != nil {

@@ -309,7 +309,7 @@ func (h *Handle) pgpSecrets(ctx context.Context, snap *db.Snapshot, v *PGPView, 
 	keys := make([]crypto.Signer, len(v.KeyIDs))
 	for i, id := range v.KeyIDs {
 		k := findKey(snap, id)
-		if id == 0 || k == nil || !k.HasPrivate || k.Token {
+		if id == 0 || !k.Exportable() {
 			if i == 0 {
 				return nil, ErrNoPrivateKey
 			}

@@ -145,11 +145,25 @@ type Key struct {
 	KeyType    string // algorithm, e.g. RSA, EC, ED25519, ML-DSA
 	Len        int
 	Public     []byte // DER SubjectPublicKeyInfo
-	HasPrivate bool
+	HasPrivate bool   // the private key is in the database
 	Protection int
-	Token      bool // the private key is on a security token
 	Legacy     bool // a key with its own password still in its imported form
 }
+
+// Usable reports whether OpenKCA can reach the private key to sign with
+// it, possibly only with the key's own password. Whether the algorithm can
+// sign is another matter (pki.CanSign). A nil key is not usable.
+func (k *Key) Usable() bool { return k != nil && k.HasPrivate }
+
+// Exportable reports whether OpenKCA can take the private key itself out of
+// where it is stored: to export it, to give it a password of its own, or to
+// use it as an SSH or OpenPGP key.
+func (k *Key) Exportable() bool { return k != nil && k.HasPrivate }
+
+// Unattended reports whether the private key can be used with nobody
+// there, once the database is open: for automatic CRLs, OCSP responders and
+// connectors.
+func (k *Key) Unattended() bool { return k.Usable() && k.Protection == ProtDEK }
 
 // Revocation is a row of the revocations table.
 type Revocation struct {
@@ -419,7 +433,6 @@ func loadKeys(ctx context.Context, tx *sql.Tx, s *Snapshot) error {
 		}
 		finishItem(&k.Item, typ, source, created, trashed)
 		k.Protection = protOf(prot)
-		k.Token = k.Protection == ProtToken
 		k.Legacy = legacy.Bool
 		s.Keys = append(s.Keys, k)
 	}

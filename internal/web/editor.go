@@ -434,7 +434,7 @@ func choices(snap *db.Snapshot) editorChoices {
 	var usedKeys []choice
 	for _, k := range snap.Keys {
 		keyByID[k.ID] = k
-		if !k.HasPrivate || k.Protection == db.ProtToken {
+		if !k.Usable() {
 			continue
 		}
 		pk := pki.DescribePublicKey(k.Public)
@@ -452,7 +452,7 @@ func choices(snap *db.Snapshot) editorChoices {
 	now := time.Now()
 	for _, c := range snap.Certs {
 		k := keyByID[c.KeyID]
-		if !c.CA || k == nil || !k.HasPrivate {
+		if !c.CA || !k.Usable() {
 			continue
 		}
 		info := pki.DescribeCert(c.DER)

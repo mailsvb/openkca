@@ -33,9 +33,9 @@ const (
 func AutoCRLState(snap *db.Snapshot, ca *db.Cert) AutoCRL {
 	k := findKey(snap, ca.KeyID)
 	switch {
-	case k == nil || !k.HasPrivate || k.Token:
+	case !k.Usable():
 		return AutoCRLNoKey
-	case k.Protection != db.ProtDEK:
+	case !k.Unattended():
 		return AutoCRLOwnPass
 	}
 	return AutoCRLOn

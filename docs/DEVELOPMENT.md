@@ -91,6 +91,34 @@ deploy from GitHub Actions (Settings → Pages → Source).
   `go test -race` on every push to `main`, and builds the container image,
   runs its binary and waits for its health check.
 
+## Private keys
+
+Private keys are reached through key providers (`internal/keyprovider`). A
+provider holds keys and signs with them. The only one so far is the database
+itself (`internal/store/dbkeys.go`), whose keys are sealed with its data key
+or with a password of their own. The interface leaves room for others that
+keep keys outside of it, such as in an HSM.
+
+- A provider must implement `Provider` (sign). `Generator`, `Importer` and
+  `Exporter` are optional; keys of a provider that is no `Exporter` never
+  leave it.
+- Code that signs X.509 objects calls `Handle.unlock` and gets a
+  `crypto.Signer`. Its Go type says nothing about the key: `internal/pki`
+  picks the algorithm by the public key.
+- Exports, SSH and OpenPGP keys and passwords for single keys need the key
+  itself: `Handle.keyDER` and `Handle.rawKey`. They work only for keys of an
+  `Exporter`.
+- Ask a `db.Key` what can be done with it: `Usable`, `Exportable` and
+  `Unattended` (automatic CRLs, OCSP responders and connectors).
+- Providers are not called to generate or import a key inside a database
+  transaction, which must not wait for them.
+
+OCSP responder keys, ACME binding keys and the audit log's key are always
+sealed in the database and do not go through a provider.
+
+`TestExternalKeys` runs a CA hierarchy with a provider that keeps its keys to
+itself.
+
 ## Translations
 
 The UI is English, but no template contains literal text: every string comes
