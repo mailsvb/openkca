@@ -158,7 +158,7 @@ func pssScheme(p PSSParams) (sigScheme, error) {
 // signatureScheme picks the algorithm for a signer key and hash choice.
 // Ed25519, Ed448, ML-DSA, SLH-DSA and composite keys ignore the hash; an
 // RSASSA-PSS key always signs with PSS, with its own parameters if it has
-// them.
+// them. The public key decides, never the Go type of key.
 func signatureScheme(key crypto.Signer, hash string) (sigScheme, error) {
 	var h crypto.Hash
 	var pss bool
@@ -170,39 +170,39 @@ func signatureScheme(key crypto.Signer, hash string) (sigScheme, error) {
 			return sigScheme{}, err
 		}
 	}
-	switch k := key.(type) {
-	case *rsa.PrivateKey:
+	switch k := key.Public().(type) {
+	case *rsa.PublicKey:
 		if pss {
 			return pssScheme(PSSParams{h, h.Size()})
 		}
 		return sigScheme{id: pkix.AlgorithmIdentifier{Algorithm: oidSigRSAPKCS1[h], Parameters: asn1.NullRawValue}, hash: h}, nil
-	case RSAPSSKey:
+	case *RSAPSSPublicKey:
 		if k.Params != nil {
 			return pssScheme(*k.Params)
 		}
 		return pssScheme(PSSParams{h, h.Size()})
-	case *ecdsa.PrivateKey:
+	case *ecdsa.PublicKey:
 		if CurveOf(k.Curve) == nil {
 			return sigScheme{}, errors.New("unsupported elliptic curve")
 		}
 		return sigScheme{id: pkix.AlgorithmIdentifier{Algorithm: oidSigECDSA[h]}, hash: h}, nil
-	case ed25519.PrivateKey:
+	case ed25519.PublicKey:
 		return sigScheme{id: pkix.AlgorithmIdentifier{Algorithm: oidEd25519}}, nil
-	case ed448.PrivateKey:
+	case ed448.PublicKey:
 		return sigScheme{id: pkix.AlgorithmIdentifier{Algorithm: oidEd448}}, nil
-	case *mldsa.PrivateKey:
-		return sigScheme{id: pkix.AlgorithmIdentifier{Algorithm: mldsaOf(k.PublicKey().Parameters()).OID}}, nil
-	case slhdsa.PrivateKey:
+	case *mldsa.PublicKey:
+		return sigScheme{id: pkix.AlgorithmIdentifier{Algorithm: mldsaOf(k.Parameters()).OID}}, nil
+	case slhdsa.PublicKey:
 		return sigScheme{id: pkix.AlgorithmIdentifier{Algorithm: slhdsaByID(k.ID).OID}}, nil
-	case CompositeKey:
+	case *CompositePublicKey:
 		return sigScheme{id: pkix.AlgorithmIdentifier{Algorithm: k.Alg.OID}}, nil
-	case DSAKey:
+	case *dsa.PublicKey:
 		return sigScheme{}, errors.New("DSA keys cannot sign in OpenKCA")
 	}
 	if !CanSign(key) {
 		return sigScheme{}, fmt.Errorf("%s keys cannot sign", KeyAlgorithm(key))
 	}
-	return sigScheme{}, fmt.Errorf("unsupported signing key %T", key)
+	return sigScheme{}, fmt.Errorf("unsupported signing key %T", key.Public())
 }
 
 // sign signs msg (a DER TBS structure) with the scheme.

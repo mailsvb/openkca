@@ -87,10 +87,12 @@ func (k X25519Key) Sign(_ io.Reader, _ []byte, _ crypto.SignerOpts) ([]byte, err
 	return nil, errors.New("X25519 keys cannot sign")
 }
 
-// CanSign reports whether a key can make signatures in OpenKCA.
+// CanSign reports whether a key can make signatures in OpenKCA. Like all of
+// the package that signs, it looks only at the public key: a signer may be
+// of any Go type, as its private key can be outside of OpenKCA.
 func CanSign(k crypto.Signer) bool {
-	switch k.(type) {
-	case DSAKey, X25519Key, X448Key, MLKEMKey, CompositeKEMKey:
+	switch k.Public().(type) {
+	case *dsa.PublicKey, *ecdh.PublicKey, X448PublicKey, *MLKEMPublicKey, *CompositeKEMPublicKey:
 		return false
 	}
 	return true
@@ -107,7 +109,7 @@ type spki struct {
 
 // MatchesPublic reports whether priv belongs to the DER SubjectPublicKeyInfo.
 func MatchesPublic(priv crypto.Signer, spkiDER []byte) (bool, error) {
-	if k, ok := priv.(DSAKey); ok {
+	if k, ok := priv.Public().(*dsa.PublicKey); ok {
 		var s spki
 		if _, err := asn1.Unmarshal(spkiDER, &s); err != nil {
 			return false, err
@@ -137,34 +139,34 @@ func MatchesPublic(priv crypto.Signer, spkiDER []byte) (bool, error) {
 	return false, nil
 }
 
-// KeyAlgorithm names the algorithm of a private key for display.
+// KeyAlgorithm names the algorithm of a key for display.
 func KeyAlgorithm(k crypto.Signer) string {
-	switch k := k.(type) {
-	case *rsa.PrivateKey:
+	switch k := k.Public().(type) {
+	case *rsa.PublicKey:
 		return "RSA"
-	case *ecdsa.PrivateKey:
+	case *ecdsa.PublicKey:
 		return "EC"
-	case ed25519.PrivateKey:
+	case ed25519.PublicKey:
 		return "Ed25519"
-	case DSAKey:
+	case *dsa.PublicKey:
 		return "DSA"
-	case X25519Key:
+	case *ecdh.PublicKey:
 		return "X25519"
-	case RSAPSSKey:
+	case *RSAPSSPublicKey:
 		return "RSA-PSS"
-	case ed448.PrivateKey:
+	case ed448.PublicKey:
 		return "Ed448"
-	case X448Key:
+	case X448PublicKey:
 		return "X448"
-	case *mldsa.PrivateKey:
-		return mldsaOf(k.PublicKey().Parameters()).Name
-	case slhdsa.PrivateKey:
+	case *mldsa.PublicKey:
+		return mldsaOf(k.Parameters()).Name
+	case slhdsa.PublicKey:
 		return slhdsaByID(k.ID).Name
-	case MLKEMKey:
-		return k.pub.Params.Name
-	case CompositeKey:
+	case *MLKEMPublicKey:
+		return k.Params.Name
+	case *CompositePublicKey:
 		return k.Alg.Name
-	case CompositeKEMKey:
+	case *CompositeKEMPublicKey:
 		return k.Alg.Name
 	}
 	return fmt.Sprintf("%T", k)
