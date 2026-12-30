@@ -18,6 +18,7 @@ import (
 	"github.com/mailsvb/openkca/internal/i18n"
 	"github.com/mailsvb/openkca/internal/session"
 	"github.com/mailsvb/openkca/internal/store"
+	"github.com/mailsvb/openkca/internal/vault"
 )
 
 // page is the data every template receives.
@@ -74,6 +75,8 @@ type dbHeader struct {
 	Background bool   // OpenKCA keeps the database open on its own
 	Schema     int
 	NoBackup   bool // the database has no backup code yet
+	NoPassword bool // it opens only with security keys and passkeys
+	Restoring  bool // opened with the backup code: nothing but restoring the access is there
 	Alerts     []dbAlert
 
 	// The database menu's dialogs and the authentication dialog.
@@ -119,9 +122,8 @@ func (h *dbHeader) Level() string {
 // warnNotices are the notices shown as warnings (yellow) rather than
 // successes: they ask the user to do something.
 var warnNotices = map[string]bool{
-	"methods.notice.codeused": true,
-	"methods.notice.rekeyed":  true,
-	"converted.ownpass":       true,
+	"methods.notice.rekeyed": true,
+	"converted.ownpass":      true,
 }
 
 var tabs = []string{"certs", "keys", "requests", "templates", "connectors"}
@@ -262,7 +264,7 @@ func (s *Server) render(w http.ResponseWriter, r *http.Request, status int, name
 			p.Here = r.URL.EscapedPath()
 		}
 		name := ""
-		if ds := dbSession(r); ds != nil && ds.Ready() {
+		if ds := dbSession(r); ds != nil && ds.Ready() && !ds.Restoring() {
 			name = ds.DBName
 		}
 		p.Session = s.sessionState(ss, name)
@@ -314,17 +316,17 @@ func (s *Server) header(r *http.Request, ds *session.Session) *dbHeader {
 		h.Label, h.Background = c.Label, c.Background
 	}
 	if ds.Handle != nil && ds.Ready() {
+		if h.Restoring = ds.Restoring(); h.Restoring {
+			return h // the page has no menus or dialogs that need more
+		}
 		h.NoBackup = !ds.Handle.HasBackupCode(r.Context())
 		h.Alerts = s.dbAlerts(r.Context(), ds, h.NoBackup)
-		if s.recovering(r, ds) {
-			h.Alerts = append([]dbAlert{{ID: "recovery", Level: "error", Msg: "status.recovery",
-				Link: dbPath(ds.DBName) + "methods?dialog=newmethod-password", LinkT: "status.recovery.link"}}, h.Alerts...)
-		}
 		if snap, err := ds.Handle.Snapshot(r.Context()); err == nil {
 			h.Expert = store.Expert(snap)
 		}
-		if s.webauthn != nil {
-			if ms, err := ds.Handle.Methods(r.Context()); err == nil {
+		if ms, err := ds.Handle.Methods(r.Context()); err == nil {
+			h.NoPassword = !slices.ContainsFunc(ms, func(m db.UnlockMethod) bool { return m.Type == vault.SlotPassword })
+			if s.webauthn != nil {
 				h.Keys = slices.ContainsFunc(ms, func(m db.UnlockMethod) bool {
 					return m.WebAuthn() && (!m.ServerPasskey() || s.ownServerPasskey(r, m.CredentialID))
 				})

@@ -155,7 +155,8 @@ databases:
 
 Security keys and passkeys are bound to `rp_id`: one added under
 `ca.example.org` does not work when OpenKCA is opened by another name or
-an IP address, so every database keeps at least one password. Browsers
+an IP address. A database without a password then opens only with its
+backup code, so keep one of the two before changing `rp_id`. Browsers
 refuse WebAuthn on a certificate warning, so the browser must trust
 OpenKCA's TLS certificate (for example one issued by one of your CAs).
 

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -28,7 +29,8 @@ const (
 // Errors of the unlock method management. The web layer maps each to a
 // message.
 var (
-	ErrLastPassword     = errors.New("the last password of a database cannot be removed")
+	ErrLastMethod       = errors.New("the last password, security key or passkey of a database cannot be removed")
+	ErrBackupCodeGone   = errors.New("the backup code was replaced or removed")
 	ErrConfiguredMethod = errors.New("the configuration file opens the database with this unlock method")
 	ErrTooManyMethods   = errors.New("this database has the most unlock methods of this type it can have")
 	ErrBadLabel         = fmt.Errorf("a name needs 1 to %d characters", MaxLabelLength)
@@ -36,6 +38,17 @@ var (
 	ErrBackground       = errors.New("the database is kept open in the background")
 	ErrBadMethodType    = errors.New("unknown unlock method type")
 )
+
+// loginTypes are the unlock methods a database needs one of: they open it
+// for its user at any time. A server passkey does not count, as it can be
+// removed from the server login without the database knowing.
+var loginTypes = []string{vault.SlotPassword, vault.SlotSecurityKey, vault.SlotPasskey}
+
+// Logins counts the methods of ms of which a database keeps at least one.
+func Logins(ms []db.UnlockMethod) int { return countType(ms, loginTypes...) }
+
+// IsLogin reports whether m is one of the methods Logins counts.
+func IsLogin(m *db.UnlockMethod) bool { return slices.Contains(loginTypes, m.Type) }
 
 // DefaultPasswordLabel names the password a database is created with.
 const DefaultPasswordLabel = xcaimport.DefaultPasswordLabel
@@ -150,7 +163,7 @@ func (h *Handle) UnlockSecret(ctx context.Context, m *db.UnlockMethod, prf []byt
 }
 
 // UnlockBackupCode opens the DEK with the backup code and returns its
-// method. The code stays until RetireBackupCode deletes it: whoever needs it
+// method. The code stays until RestoreAccess deletes it: whoever needs it
 // has no other way in, so it may go only once there is one again. A wrong
 // code returns pki.ErrWrongPassword.
 func (h *Handle) UnlockBackupCode(ctx context.Context, code string) (*vault.Keyring, *db.UnlockMethod, error) {
@@ -177,31 +190,92 @@ func (h *Handle) UnlockBackupCode(ctx context.Context, code string) (*vault.Keyr
 	return kr, m, nil
 }
 
-// RetireBackupCode deletes the backup code with UUID id after a login with
-// it, once the user has another unlock method. A code that is gone already
-// (replaced or removed) is no error.
-func (h *Handle) RetireBackupCode(ctx context.Context, id string) error {
-	if m, err := h.Method(ctx, id); errors.Is(err, db.ErrNoMethod) {
-		return nil
-	} else if err != nil {
-		return err
-	} else if m.Type != vault.SlotBackupCode {
-		return ErrBadMethodType
+// Restored is what RestoreAccess did.
+type Restored struct {
+	Method  db.UnlockMethod   // the new unlock method
+	Removed []db.UnlockMethod // the methods removed, without the backup code
+	Kept    []db.UnlockMethod // those keep let stay
+	Code    string            // the new backup code, for display
+}
+
+// RestoreAccess gives a database opened with the backup code codeID a new
+// way in: m is a password (secret is the password), or a security key or
+// passkey with its verified credential (secret is its PRF output). In one
+// transaction it removes every other unlock method but those keep names and
+// the one the configuration file uses, deletes the used code, adds m and
+// makes a new code. So either the user has the new method, or everything is
+// as before and the code still works. The backups are deleted: they still
+// open with what was removed. ErrBackupCodeGone means that the code was
+// replaced or removed since.
+func (h *Handle) RestoreAccess(ctx context.Context, kr *vault.Keyring, codeID string, m db.UnlockMethod, secret []byte, keep func(*db.UnlockMethod) bool) (_ *Restored, err error) {
+	var p vault.Params
+	switch m.Type {
+	case vault.SlotPassword:
+		if len(secret) < MinPasswordLen {
+			return nil, ErrShortPassword
+		}
+		p = cost(ctx, h.DB)
+	case vault.SlotSecurityKey, vault.SlotPasskey:
+		if len(m.CredentialID) == 0 || len(m.PublicKey) == 0 || len(m.PRFSalt) == 0 {
+			return nil, errors.New("incomplete credential")
+		}
+	default:
+		return nil, ErrBadMethodType
 	}
-	err := h.DB.Write(ctx, func(tx *db.Tx) error {
-		if err := tx.DeleteUnlockMethod(ctx, id); err != nil {
+	if m.Label, err = cleanLabel(m.Label); err != nil {
+		return nil, err
+	}
+	defer h.failed(ctx, &err, "backupcode.restore", 0)
+	m.ID = 0
+	if m.UUID, err = db.NewUUID(); err != nil {
+		return nil, err
+	}
+	if m.KDF, m.Wrapped, err = kr.WrapSlot(m.UUID, m.Type, secret, p); err != nil {
+		return nil, err
+	}
+	code, display, err := newBackupCode(kr)
+	if err != nil {
+		return nil, err
+	}
+	res, configured := &Restored{Code: display}, h.ConfiguredMethod()
+	err = h.DB.Write(ctx, func(tx *db.Tx) error {
+		ms, err := tx.UnlockMethods(ctx)
+		if err != nil {
 			return err
 		}
-		return tx.Audit(ctx, "backupcode.used", 0, "used to log in and deleted")
+		if !slices.ContainsFunc(ms, func(o db.UnlockMethod) bool { return o.UUID == codeID && o.Type == vault.SlotBackupCode }) {
+			return ErrBackupCodeGone
+		}
+		res.Removed, res.Kept = nil, nil
+		for i := range ms {
+			o := ms[i]
+			if o.Type != vault.SlotBackupCode && (o.UUID == configured || keep != nil && keep(&o)) {
+				res.Kept = append(res.Kept, o)
+				continue
+			}
+			if err := tx.DeleteUnlockMethod(ctx, o.UUID); err != nil {
+				return err
+			}
+			if o.Type != vault.SlotBackupCode {
+				res.Removed = append(res.Removed, o)
+			}
+		}
+		if err := tx.InsertUnlockMethod(ctx, &m); err != nil {
+			return err
+		}
+		if err := tx.InsertUnlockMethod(ctx, code); err != nil {
+			return err
+		}
+		return tx.Audit(ctx, "backupcode.restore", 0, fmt.Sprintf("new %s; removed: %s; kept: %s; used backup code deleted, new one created",
+			methodText(&m), methodTexts(res.Removed), methodTexts(res.Kept)))
 	})
-	if errors.Is(err, db.ErrNoMethod) {
-		return nil
-	}
 	if err != nil {
-		return err
+		return nil, err
 	}
+	res.Method = m
 	h.methodsChanged(ctx)
-	return nil
+	h.renewBackups(ctx, "access restored with the backup code")
+	return res, nil
 }
 
 // touch records a method's use; failure only costs the record.
@@ -360,21 +434,32 @@ func (h *Handle) AddWebAuthn(ctx context.Context, kr *vault.Keyring, m db.Unlock
 	return &m, nil
 }
 
+// newBackupCode makes a backup code: its method, not stored yet, and the
+// code for display.
+func newBackupCode(kr *vault.Keyring) (*db.UnlockMethod, string, error) {
+	secret, display := vault.NewBackupCode()
+	defer clear(secret)
+	m := &db.UnlockMethod{Type: vault.SlotBackupCode, Label: "Backup code"}
+	var err error
+	if m.UUID, err = db.NewUUID(); err != nil {
+		return nil, "", err
+	}
+	if m.KDF, m.Wrapped, err = kr.WrapSlot(m.UUID, m.Type, secret, vault.Params{}); err != nil {
+		return nil, "", err
+	}
+	return m, display, nil
+}
+
 // GenerateBackupCode creates the database's backup code, replacing the
 // existing one. It returns the code for display; only its wrap is stored.
 // Replacing a code deletes the backups, which still open with the old one.
 func (h *Handle) GenerateBackupCode(ctx context.Context, kr *vault.Keyring) (string, error) {
-	secret, display := vault.NewBackupCode()
-	defer clear(secret)
 	ms, err := h.DB.UnlockMethodsOfType(ctx, vault.SlotBackupCode)
 	if err != nil {
 		return "", err
 	}
-	m := db.UnlockMethod{Type: vault.SlotBackupCode, Label: "Backup code"}
-	if m.UUID, err = db.NewUUID(); err != nil {
-		return "", err
-	}
-	if m.KDF, m.Wrapped, err = kr.WrapSlot(m.UUID, m.Type, secret, vault.Params{}); err != nil {
+	m, display, err := newBackupCode(kr)
+	if err != nil {
 		return "", err
 	}
 	replaced := len(ms) > 0
@@ -384,7 +469,7 @@ func (h *Handle) GenerateBackupCode(ctx context.Context, kr *vault.Keyring) (str
 				return err
 			}
 		}
-		if err := tx.InsertUnlockMethod(ctx, &m); err != nil {
+		if err := tx.InsertUnlockMethod(ctx, m); err != nil {
 			return err
 		}
 		detail := "created"
@@ -543,8 +628,8 @@ func (h *Handle) ChangePassword(ctx context.Context, kr *vault.Keyring, id strin
 	return nil
 }
 
-// RemoveMethod deletes an unlock method. The last password and the one
-// the configuration file uses stay. Backups are deleted because they still
+// RemoveMethod deletes an unlock method. The last one of those Logins
+// counts and the one the configuration file uses stay. Backups are deleted because they still
 // open with the removed method.
 func (h *Handle) RemoveMethod(ctx context.Context, id string) error {
 	m, err := h.Method(ctx, id)
@@ -555,13 +640,13 @@ func (h *Handle) RemoveMethod(ctx context.Context, id string) error {
 		return ErrConfiguredMethod
 	}
 	err = h.DB.Write(ctx, func(tx *db.Tx) error {
-		if m.Type == vault.SlotPassword {
+		if IsLogin(m) {
 			ms, err := tx.UnlockMethods(ctx)
 			if err != nil {
 				return err
 			}
-			if countType(ms, vault.SlotPassword) <= 1 {
-				return ErrLastPassword
+			if Logins(ms) <= 1 {
+				return ErrLastMethod
 			}
 		}
 		if err := tx.DeleteUnlockMethod(ctx, id); err != nil {
@@ -756,4 +841,15 @@ func (h *Handle) methodsChanged(ctx context.Context) {
 
 func methodText(m *db.UnlockMethod) string {
 	return fmt.Sprintf("%s %q", m.Type, m.Label)
+}
+
+func methodTexts(ms []db.UnlockMethod) string {
+	if len(ms) == 0 {
+		return "none"
+	}
+	out := make([]string, len(ms))
+	for i := range ms {
+		out[i] = methodText(&ms[i])
+	}
+	return strings.Join(out, ", ")
 }

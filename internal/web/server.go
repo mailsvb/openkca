@@ -303,6 +303,9 @@ func (s *Server) routes() {
 	m.HandleFunc("POST /db/{name}/login", s.requireServer(s.dbLogin))
 	m.HandleFunc("POST /db/{name}/logout", s.requireServer(s.requireDBSession(s.dbLogout)))
 	m.HandleFunc("GET /db/{name}/converting", s.requireServer(s.requireDBSession(s.convertingPage)))
+	m.HandleFunc("GET /db/{name}/restore", s.requireServer(s.requireRestore(s.restorePage)))
+	m.HandleFunc("POST /db/{name}/restore", s.requireServer(s.requireRestore(s.restoreWithPassword)))
+	m.HandleFunc("GET /db/{name}/restore/done", s.requireServer(s.requireDB(s.restoredPage)))
 	m.HandleFunc("GET /db/{name}/{$}", s.requireServer(s.requireDB(s.dbHome)))
 	m.HandleFunc("GET /db/{name}/options", s.requireServer(s.requireDB(s.options)))
 	m.HandleFunc("GET /db/{name}/trash", s.requireServer(s.requireDB(s.trashPage)))
@@ -365,9 +368,9 @@ func (s *Server) routes() {
 	m.HandleFunc("POST /db/{name}/webauthn/login/finish", s.requireServer(s.webauthnLoginFinish))
 	m.HandleFunc("POST /db/{name}/webauthn/confirm/begin", s.requireServer(s.requireDB(s.webauthnBegin("confirm"))))
 	m.HandleFunc("POST /db/{name}/webauthn/confirm/finish", s.requireServer(s.requireDB(s.webauthnConfirmFinish)))
-	m.HandleFunc("POST /db/{name}/webauthn/register/begin", s.requireServer(s.requireDB(s.registerBegin)))
-	m.HandleFunc("POST /db/{name}/webauthn/register/finish", s.requireServer(s.requireDB(s.registerFinish)))
-	m.HandleFunc("POST /db/{name}/webauthn/register/prf", s.requireServer(s.requireDB(s.registerPRF)))
+	m.HandleFunc("POST /db/{name}/webauthn/register/begin", s.requireServer(s.requireOpenDB(s.registerBegin)))
+	m.HandleFunc("POST /db/{name}/webauthn/register/finish", s.requireServer(s.requireOpenDB(s.registerFinish)))
+	m.HandleFunc("POST /db/{name}/webauthn/register/prf", s.requireServer(s.requireOpenDB(s.registerPRF)))
 	m.HandleFunc("POST /db/{name}/webauthn/server/begin", s.requireServer(s.requireDB(s.serverSlotBegin)))
 	m.HandleFunc("POST /db/{name}/webauthn/server/finish", s.requireServer(s.requireDB(s.serverSlotFinish)))
 	m.HandleFunc("GET /db/{name}/new/keytype", s.requireServer(s.requireDB(s.keyTypePage)))
@@ -697,6 +700,10 @@ func (s *Server) requireDBSession(next http.HandlerFunc) http.HandlerFunc {
 		name := r.PathValue("name")
 		ds := s.dbs.Get(serverSession(r).ID, name)
 		if ds == nil {
+			if strings.Contains(r.URL.Path, "/webauthn/") { // sent by a script
+				s.jsonError(w, r, http.StatusUnauthorized, "methods.error.closed")
+				return
+			}
 			target := "/?db=" + url.QueryEscape(name)
 			if isHTMX(r) {
 				w.Header().Set("HX-Redirect", target)
@@ -713,10 +720,37 @@ func (s *Server) requireDBSession(next http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
-// requireDB is requireDBSession for sessions that have their keyring: a
-// session whose database is still being converted is sent to the progress
-// page.
+// requireDB is what everything in a database goes through: a session opened
+// with the backup code is held at the page that restores the access until
+// it has done so.
 func (s *Server) requireDB(next http.HandlerFunc) http.HandlerFunc {
+	return s.requireOpenDB(func(w http.ResponseWriter, r *http.Request) {
+		if ds := dbSession(r); ds.Restoring() {
+			s.restoreFirst(w, r, ds)
+			return
+		}
+		next(w, r)
+	})
+}
+
+// requireRestore is for the page that restores the access, and only for
+// sessions opened with the backup code.
+func (s *Server) requireRestore(next http.HandlerFunc) http.HandlerFunc {
+	return s.requireOpenDB(func(w http.ResponseWriter, r *http.Request) {
+		if ds := dbSession(r); !ds.Restoring() {
+			// Restored just now (a form sent twice), or an old link.
+			http.Redirect(w, r, dbPath(ds.DBName)+"restore/done", http.StatusSeeOther)
+			return
+		}
+		next(w, r)
+	})
+}
+
+// requireOpenDB is requireDBSession for sessions that have their keyring: a
+// session whose database is still being converted is sent to the progress
+// page. It lets sessions pass that are restoring the access: use requireDB
+// unless the handler deals with those.
+func (s *Server) requireOpenDB(next http.HandlerFunc) http.HandlerFunc {
 	return s.requireDBSession(func(w http.ResponseWriter, r *http.Request) {
 		ds := dbSession(r)
 		if !ds.Ready() {
@@ -901,8 +935,15 @@ func (s *Server) visible(r *http.Request) func(name string) bool {
 	if s.currentUser(r).Admin() {
 		return func(string) bool { return true }
 	}
-	open := s.dbs.OpenDatabases(serverSession(r).ID)
-	return func(name string) bool { _, ok := open[name]; return ok }
+	id := serverSession(r).ID
+	open := s.dbs.OpenDatabases(id)
+	return func(name string) bool {
+		if !open[name] {
+			return false
+		}
+		ds := s.dbs.Look(id, name)
+		return ds != nil && !ds.Restoring()
+	}
 }
 
 func (s *Server) crlAlerts(see func(name string) bool) []crlAlert {
@@ -982,7 +1023,7 @@ func (s *Server) dbLogin(w http.ResponseWriter, r *http.Request) {
 			back("dblogin.error.audit")
 			return
 		}
-		opened(dbPath(name) + "methods?notice=codeused")
+		opened(dbPath(name) + "restore")
 		return
 	}
 	if store.IsXCAName(name) {

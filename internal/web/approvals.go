@@ -138,18 +138,9 @@ func (s *Server) approvedAt(w http.ResponseWriter, r *http.Request, action, page
 	return false
 }
 
-// approvedToAdd is approved for adding an unlock method or setting a new
-// password, which a session opened with the backup code may do without:
-// someone who lost every other method has nothing to prove, and would be
-// locked out for good.
-func (s *Server) approvedToAdd(w http.ResponseWriter, r *http.Request, action string) bool {
-	return s.recovering(r, dbSession(r)) || s.approved(w, r, action)
-}
-
-// mayAdd is approvedToAdd for a request from a script.
+// mayAdd is approved for a request from a script.
 func (s *Server) mayAdd(w http.ResponseWriter, r *http.Request, action string) bool {
-	ds := dbSession(r)
-	if s.recovering(r, ds) || ds.TakeApproval(r.PostFormValue("approval"), action) {
+	if dbSession(r).TakeApproval(r.PostFormValue("approval"), action) {
 		return true
 	}
 	s.jsonError(w, r, http.StatusForbidden, "methods.error.confirm")
@@ -171,7 +162,6 @@ func (s *Server) proved(r *http.Request, ds *session.Session, m *db.UnlockMethod
 		token = ds.Approve(action)
 	}
 	ds.Confirm()
-	s.recovered(r, ds)
 	return token, nil
 }
 

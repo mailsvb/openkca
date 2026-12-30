@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -97,7 +98,7 @@ func TestUnlockMethods(t *testing.T) {
 	pm, _ := h.Method(ctx, pk.UUID)
 	same(h.UnlockSecret(ctx, pm, prfOf(2), 0))
 
-	// The backup code opens the database once; generating again replaces it.
+	// Generating a backup code again replaces it.
 	code, err := h.GenerateBackupCode(ctx, kr)
 	if err != nil {
 		t.Fatal(err)
@@ -112,21 +113,9 @@ func TestUnlockMethods(t *testing.T) {
 	if _, _, err := h.UnlockBackupCode(ctx, code); !errors.Is(err, pki.ErrWrongPassword) {
 		t.Fatalf("replaced code: %v", err)
 	}
-	bkr, bm, err := h.UnlockBackupCode(ctx, strings.ToLower(code2))
-	same(bkr, err)
-	// It stays until it is retired, which deletes nothing else.
-	bkr, _, err = h.UnlockBackupCode(ctx, code2)
-	same(bkr, err)
-	if err := h.RetireBackupCode(ctx, yk.UUID); !errors.Is(err, ErrBadMethodType) {
-		t.Fatalf("a security key retired as a backup code: %v", err)
-	}
-	for range 2 { // the second time it is gone already
-		if err := h.RetireBackupCode(ctx, bm.UUID); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if _, _, err := h.UnlockBackupCode(ctx, code2); !errors.Is(err, pki.ErrWrongPassword) {
-		t.Fatalf("retired code: %v", err)
+	for range 2 { // opening the database does not use it up
+		bkr, _, err := h.UnlockBackupCode(ctx, strings.ToLower(code2))
+		same(bkr, err)
 	}
 
 	// Rename, change, remove.
@@ -152,11 +141,14 @@ func TestUnlockMethods(t *testing.T) {
 	if all, _ := s.Backups("methods"); len(all) != 1 {
 		t.Fatalf("backups after removal: %v", all)
 	}
-	if err := h.RemoveMethod(ctx, first); !errors.Is(err, ErrLastPassword) {
-		t.Fatalf("last password: %v", err)
-	}
 	if err := h.RemoveMethod(ctx, yk.UUID); err != nil {
 		t.Fatal(err)
+	}
+	if err := h.RemoveMethod(ctx, pk.UUID); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.RemoveMethod(ctx, first); !errors.Is(err, ErrLastMethod) {
+		t.Fatalf("last password: %v", err)
 	}
 	if err := h.RemoveMethod(ctx, yk.UUID); !errors.Is(err, db.ErrNoMethod) {
 		t.Fatalf("removed twice: %v", err)
@@ -180,7 +172,7 @@ func TestUnlockMethods(t *testing.T) {
 	for _, e := range log {
 		actions[e.Action] = true
 	}
-	for _, a := range []string{"method.add", "method.rename", "method.password", "method.remove", "backupcode.generate", "backupcode.used", "backup.purge"} {
+	for _, a := range []string{"method.add", "method.rename", "method.password", "method.remove", "backupcode.generate", "backup.purge"} {
 		if !actions[a] {
 			t.Errorf("no %s in the audit log", a)
 		}
@@ -289,5 +281,163 @@ func TestWebAuthnUserAndCost(t *testing.T) {
 	}
 	if err := h.SetKDFParams(ctx, vault.Params{}); err == nil {
 		t.Fatal("invalid cost accepted")
+	}
+}
+
+// TestLastLogin: the last password, security key or passkey stays, whatever
+// its type; a server passkey and a backup code do not count.
+func TestLastLogin(t *testing.T) {
+	ctx := context.Background()
+	s, h := newMethodsDB(t)
+	kr := krOf(t, h)
+	ms, _ := h.Methods(ctx)
+	pk, err := h.AddWebAuthn(ctx, kr, webauthnMethod(vault.SlotServerPasskey, "Server", 1), prfOf(1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.GenerateBackupCode(ctx, kr); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.RemoveMethod(ctx, ms[0].UUID); !errors.Is(err, ErrLastMethod) {
+		t.Fatalf("the last password beside a server passkey: %v", err)
+	}
+	if err := h.RemoveMethod(ctx, pk.UUID); err != nil {
+		t.Fatal(err)
+	}
+	key, err := h.AddWebAuthn(ctx, kr, webauthnMethod(vault.SlotPasskey, "Phone", 2), prfOf(2))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.RemoveMethod(ctx, ms[0].UUID); err != nil {
+		t.Fatalf("the last password beside a passkey: %v", err)
+	}
+	if err := h.RemoveMethod(ctx, key.UUID); !errors.Is(err, ErrLastMethod) {
+		t.Fatalf("the last passkey: %v", err)
+	}
+	// A database without a password is a database.
+	infos, err := s.Scan(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, i := range infos {
+		if i.Name == "methods" && (i.Status != Supported || i.HasPassword() || !i.HasWebAuthn()) {
+			t.Fatalf("without a password: %+v", i)
+		}
+	}
+	if _, err := h.ReplaceDataKey(ctx, testPassword); !errors.Is(err, pki.ErrWrongPassword) {
+		t.Fatalf("data key replaced without a password: %v", err)
+	}
+}
+
+func TestRestoreAccess(t *testing.T) {
+	ctx := context.Background()
+	s, h := newMethodsDB(t)
+	kr := krOf(t, h)
+	if _, err := h.AddWebAuthn(ctx, kr, webauthnMethod(vault.SlotPasskey, "Old phone", 1), prfOf(1)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.AddWebAuthn(ctx, kr, webauthnMethod(vault.SlotServerPasskey, "Server", 2), prfOf(2)); err != nil {
+		t.Fatal(err)
+	}
+	_, bg, err := h.AddBackground(ctx, kr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.SetConfiguredMethod(bg.UUID)
+	code, err := h.GenerateBackupCode(ctx, kr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rkr, bc, err := h.UnlockBackupCode(ctx, code)
+	if err != nil {
+		t.Fatal(err)
+	}
+	labels := func() string {
+		t.Helper()
+		ms, err := h.Methods(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, m := range ms {
+			out = append(out, m.Type+":"+m.Label)
+		}
+		slices.Sort(out)
+		return strings.Join(out, " ")
+	}
+	before := labels()
+
+	// What fails changes nothing, and the code still works.
+	pw := db.UnlockMethod{Type: vault.SlotPassword, Label: "New"}
+	for name, c := range map[string]struct {
+		code   string
+		m      db.UnlockMethod
+		secret []byte
+		want   error
+	}{
+		"short password": {bc.UUID, pw, []byte("short"), ErrShortPassword},
+		"no name":        {bc.UUID, db.UnlockMethod{Type: vault.SlotPassword}, []byte("new password"), ErrBadLabel},
+		"server passkey": {bc.UUID, webauthnMethod(vault.SlotServerPasskey, "x", 9), prfOf(9), ErrBadMethodType},
+		"another code":   {bg.UUID, pw, []byte("new password"), ErrBackupCodeGone},
+	} {
+		if _, err := h.RestoreAccess(ctx, rkr, c.code, c.m, c.secret, nil); !errors.Is(err, c.want) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	// So does a failure halfway: the credential of the kept method is taken.
+	taken := webauthnMethod(vault.SlotPasskey, "x", 1)
+	if _, err := h.RestoreAccess(ctx, rkr, bc.UUID, taken, prfOf(1), func(m *db.UnlockMethod) bool { return m.Label == "Old phone" }); err == nil {
+		t.Error("the same credential twice")
+	}
+	if got := labels(); got != before {
+		t.Fatalf("a failure changed the methods: %s, before %s", got, before)
+	}
+	if k, _, err := h.UnlockBackupCode(ctx, code); err != nil {
+		t.Fatal(err)
+	} else {
+		k.Wipe()
+	}
+
+	if _, err := h.Backup(ctx); err != nil {
+		t.Fatal(err)
+	}
+	res, err := h.RestoreAccess(ctx, rkr, bc.UUID, pw, []byte("new password"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := labels(), "background:Background backup_code:Backup code password:New"; got != want {
+		t.Fatalf("methods %q, want %q", got, want)
+	}
+	if len(res.Removed) != 3 || len(res.Kept) != 1 || res.Method.Label != "New" || res.Code == code {
+		t.Fatalf("%+v", res)
+	}
+	if _, _, err := h.UnlockBackupCode(ctx, code); !errors.Is(err, pki.ErrWrongPassword) {
+		t.Fatalf("the used code: %v", err)
+	}
+	if _, err := h.Unlock(ctx, testPassword); !errors.Is(err, pki.ErrWrongPassword) {
+		t.Fatalf("the old password: %v", err)
+	}
+	for name, open := range map[string]func() (*vault.Keyring, error){
+		"new password": func() (*vault.Keyring, error) { return h.Unlock(ctx, []byte("new password")) },
+		"new code":     func() (*vault.Keyring, error) { k, _, err := h.UnlockBackupCode(ctx, res.Code); return k, err },
+	} {
+		k, err := open()
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		k.Wipe()
+	}
+	if all, _ := s.Backups("methods"); len(all) != 1 {
+		t.Fatalf("old backups kept: %v", all)
+	}
+	// The used code is gone: a second time fails.
+	if _, err := h.RestoreAccess(ctx, rkr, bc.UUID, pw, []byte("new password"), nil); !errors.Is(err, ErrBackupCodeGone) {
+		t.Fatalf("restored twice: %v", err)
+	}
+	log, _ := h.AuditLog(ctx, 0, 0, 50)
+	if !slices.ContainsFunc(log, func(e db.AuditEntry) bool {
+		return e.Action == "backupcode.restore" && strings.Contains(e.Detail, `new password "New"`) && strings.Contains(e.Detail, `passkey "Old phone"`)
+	}) {
+		t.Error("the restore is not in the audit log")
 	}
 }

@@ -1,0 +1,73 @@
+{{/* restore: all that a session opened with the backup code can do: read
+     what restoring the access does, and set up the new unlock method, one
+     of three kinds (restore.go). */}}
+{{template "head" .}}
+{{$db := .DB.Name}}{{$csrf := .CSRF}}{{$min := .Data.MinLen}}{{$maxl := .Data.MaxLabel}}{{$err := .Data.Error}}{{$n := len .Data.Removed}}
+<div class="restore">
+<h1>{{T "restore.heading" .DB.Label}}</h1>
+<p class="warn" role="note">{{T "restore.intro"}}</p>
+
+<section class="card" aria-labelledby="restore-what-h">
+  <h2 id="restore-what-h">{{T "restore.what"}}</h2>
+  <ul class="restore-facts">
+    <li data-restore-removed>{{template "icon" "trash"}}
+      <div>{{if .Data.Removed}}<strong>{{T "restore.removed" $n}}</strong>
+        <ul class="restore-methods">{{range .Data.Removed}}
+          <li><span class="methodtype">{{template "icon" .Type}}{{T (print "methods.type." .Type)}}</span> <strong>{{.Label}}</strong></li>{{end}}
+        </ul>{{else}}<strong>{{T "restore.removed.none"}}</strong>{{end}}</div></li>
+    {{if .Data.Kept}}<li data-restore-kept>{{template "icon" "lock"}}
+      <div><strong>{{T "restore.kept"}}</strong>
+        <ul class="restore-methods">{{range .Data.Kept}}
+          <li><span class="methodtype">{{template "icon" .Type}}{{T (print "methods.type." .Type)}}</span> <strong>{{.Label}}</strong>
+            <span class="muted small">{{if eq .Type "password"}}{{T "restore.kept.password"}}{{else}}{{T "restore.kept.background"}}{{end}}</span></li>{{end}}
+        </ul></div></li>{{end}}
+    <li>{{template "icon" "backup_code"}}<div><strong>{{T "restore.code"}}</strong> <span class="muted">{{T "restore.code.help"}}</span></div></li>
+    <li>{{template "icon" "logout"}}<div><strong>{{T "restore.others"}}</strong> <span class="muted">{{T "restore.others.help"}}</span></div></li>
+  </ul>
+</section>
+
+<h2 id="restore-choose-h">{{T "restore.choose"}}</h2>
+{{range $kind := .Data.Kinds}}{{$pw := eq $kind "password"}}
+<details class="card restore-choice" name="restore"{{if $pw}} open{{end}} data-restore="{{$kind}}">
+  <summary><span class="methodicon">{{template "icon" (methodIcon $kind)}}</span><span><strong>{{T (print "restore.new." $kind)}}</strong><span class="muted small">{{T (print "restore.new." $kind ".help")}}</span></span></summary>
+  {{if $pw}}
+  {{if $err}}<p class="error" role="alert">{{T $err}}</p>{{end}}
+  <form method="post" action="/db/{{$db}}/restore" class="stack">
+    <input type="hidden" name="csrf" value="{{$csrf}}">
+    <label for="restore-pw">{{T "methods.change.new"}}</label>
+    <input type="password" id="restore-pw" name="password" autocomplete="new-password" required minlength="{{$min}}">
+    <label for="restore-pw2">{{T "methods.change.new2"}}</label>
+    <input type="password" id="restore-pw2" name="password2" autocomplete="new-password" required minlength="{{$min}}">
+    <p class="muted small">{{T "methods.addpw.help" $min}}</p>
+    <label for="restore-label-{{$kind}}">{{T "methods.add.label"}}</label>
+    <input type="text" id="restore-label-{{$kind}}" name="label" value="{{T "methods.type.password"}}" required maxlength="{{$maxl}}" autocomplete="off">
+    <button type="submit">{{T "restore.submit.password"}}</button>
+  </form>
+  {{else if not $.Data.WebAuthn}}
+  <p class="warn">{{T "methods.webauthn.off"}}</p>
+  {{else}}
+  <form data-webauthn="register" data-db="{{$db}}" data-csrf="{{$csrf}}" class="stack">
+    <input type="hidden" name="type" value="{{methodIcon $kind}}">
+    <label for="restore-label-{{$kind}}">{{T "methods.add.label"}}</label>
+    <input type="text" id="restore-label-{{$kind}}" name="label" value="{{T (print "methods.type." (methodIcon $kind))}}" required maxlength="{{$maxl}}" autocomplete="off">
+    <p class="muted small">{{T "methods.addkey.help"}}</p>
+    <p class="muted small" data-webauthn-status hidden>{{T "methods.addkey.touch"}}</p>
+    <p class="muted small" data-webauthn-unsupported hidden>{{T "methods.webauthn.browser"}}</p>
+    <button type="submit">{{T (print "restore.submit." $kind)}}</button>
+  </form>
+  <p class="error" role="alert" data-webauthn-error data-cancelled="{{T "restore.error.cancelled"}}" data-failed="{{T "methods.error.webauthn"}}" hidden></p>
+  {{end}}
+  <p class="muted small restore-reminder">{{if $n}}{{T "restore.reminder" $n}}{{else}}{{T "restore.reminder.none"}}{{end}}</p>
+</details>
+{{end}}
+
+<section class="card" aria-labelledby="restore-leave-h">
+  <h2 id="restore-leave-h">{{T "restore.leave"}}</h2>
+  <p>{{T "restore.leave.help"}}</p>
+  <form method="post" action="/db/{{$db}}/logout">
+    <input type="hidden" name="csrf" value="{{$csrf}}">
+    <button type="submit" class="secondary">{{template "icon" "lock"}}{{T "db.close"}}</button>
+  </form>
+</section>
+</div>
+{{template "foot" .}}

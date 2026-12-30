@@ -181,6 +181,7 @@
       show("login", text("h-login"), text("t-login"));
     }
     var field = part(step).querySelector("input[type=password]");
+    if (!field) { return; } // a database without a password
     field.value = "";
     field.focus();
   }
@@ -206,7 +207,8 @@
       if (step === "db" && err && err.status === 401) { ask().catch(function () {}); return; }
       if (err && (err.name === "NotAllowedError" || err.name === "AbortError")) { error(text("t-cancelled")); return; }
       error(err && err.name === "Error" && err.message ? err.message : text("t-failed"));
-      part(step).querySelector("input[type=password]").select();
+      var field = part(step).querySelector("input[type=password]");
+      if (field) { field.select(); }
     });
   }
   function form(step, url) {
@@ -214,6 +216,7 @@
     if (!f) { return; }
     f.addEventListener("submit", function (ev) {
       ev.preventDefault();
+      if (!f.elements.password) { return; }
       var body = new URLSearchParams({ password: f.elements.password.value });
       if (f.elements.username) { body.set("username", f.elements.username.value); }
       attempt(step, function () { return call(url, { method: "POST", headers: { "X-CSRF-Token": csrf }, body: body }); });

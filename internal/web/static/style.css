@@ -1372,6 +1372,29 @@ details.methodmenu > summary { cursor: pointer; }
 details.methodmenu form { margin: 8px 0; }
 .danger-zone h2 { color: var(--red); }
 .nobackup a { margin-left: 6px; }
+/* Restoring the access with the backup code (restore.html). */
+.restore { max-width: 760px; }
+.restore > h1 { margin-bottom: 1rem; }
+.restore > h2 { margin: 1.6rem 0 .8rem; }
+.restore ul { list-style: none; margin: 0; padding: 0; }
+.restore-facts { display: grid; gap: 1rem; }
+.restore-facts > li { display: grid; grid-template-columns: 22px minmax(0, 1fr); gap: .8rem; }
+.restore-facts > li > svg.icon { width: 20px; height: 20px; margin-top: .15rem; color: var(--accent); }
+.restore ul.restore-methods { display: grid; gap: .45rem; margin-top: .5rem; }
+.restore-methods > li { display: flex; flex-wrap: wrap; gap: .2rem .7rem; align-items: center; overflow-wrap: anywhere; }
+.restore-methods .methodtype { color: var(--muted); }
+.restore-methods .small { flex-basis: 100%; }
+.card.restore-choice { padding: 0; margin-bottom: .75rem; }
+.card.restore-choice > summary { display: flex; gap: 14px; align-items: center; margin: 0; padding: 1rem 1.35rem; color: var(--text); list-style: none; border-radius: var(--radius); }
+.restore-choice > summary::-webkit-details-marker { display: none; }
+.restore-choice > summary:hover { background: color-mix(in srgb, var(--soft) 55%, transparent); }
+.restore-choice > summary:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.restore-choice > summary > span:last-child { display: grid; gap: .15rem; }
+.restore-choice[open] { border-color: var(--accent); }
+.restore-choice > :not(summary) { margin-left: 1.35rem; margin-right: 1.35rem; }
+.restore-choice > .restore-reminder { margin-top: .8rem; margin-bottom: 1.1rem; }
+.restore-choice .stack p { margin: 0; }
+.restore .stack label:not(:first-of-type) { margin-top: .4rem; }
 @media print {
   .sidebar, .appbar, .card:not(.backupcode-card), h1, p.muted, .actions, .notice, .warn { display: none !important; }
   .backupcode-card { border: none; }

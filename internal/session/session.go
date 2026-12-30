@@ -32,7 +32,8 @@ type Session struct {
 	pending    Wipeable
 	method     string    // the unlock method the session was opened with
 	confirmed  time.Time // until when options may be changed
-	recovery   string    // see SetRecovery
+	recovery   string    // see CreateRestoring
+	once       any       // see SetOnce
 	credential string    // the WebAuthn credential ID it was opened with
 	actor      string    // who opened it, and from where
 	client     string
@@ -80,20 +81,42 @@ func (s *Session) Method() string {
 	return s.method
 }
 
-// SetRecovery marks a session opened with the backup code whose UUID is id:
-// its user has no other way to prove who they are, so the session may add
-// unlock methods without a confirmation until it has one. "" ends that.
-func (s *Session) SetRecovery(id string) {
-	s.mu.Lock()
-	s.recovery = id
-	s.mu.Unlock()
-}
-
-// Recovery returns the UUID passed to SetRecovery, "" for none.
+// Recovery returns the UUID of the backup code a session was opened with
+// (CreateRestoring) until Restored, "" for every other session.
 func (s *Session) Recovery() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.recovery
+}
+
+// Restoring reports whether the session may do nothing but restore the
+// access to its database: it was opened with the backup code, and its user
+// has not set up a new unlock method yet.
+func (s *Session) Restoring() bool { return s.Recovery() != "" }
+
+// Restored ends that: from now on it is a session opened with the new
+// unlock method method, whose WebAuthn credential ID is credential.
+func (s *Session) Restored(method string, credential []byte) {
+	s.mu.Lock()
+	s.recovery, s.method, s.credential = "", method, string(credential)
+	s.mu.Unlock()
+}
+
+// SetOnce keeps what the session's next page shows just once, such as a new
+// backup code.
+func (s *Session) SetOnce(v any) {
+	s.mu.Lock()
+	s.once = v
+	s.mu.Unlock()
+}
+
+// TakeOnce returns what SetOnce kept and forgets it, nil for nothing.
+func (s *Session) TakeOnce() any {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	v := s.once
+	s.once = nil
+	return v
 }
 
 // SetUser records who opened the session and from which address, for the
@@ -194,7 +217,9 @@ func (s *Session) wipe() {
 		s.pending.Wipe()
 		s.pending = nil
 	}
-	s.confirmed, s.recovery = time.Time{}, ""
+	// Not recovery: a request still running must not find the session
+	// without its restriction.
+	s.confirmed, s.once = time.Time{}, nil
 	s.mu.Unlock()
 }
 
@@ -221,7 +246,18 @@ func NewManager(idle time.Duration) *Manager {
 // that database already. It takes ownership of h (released on End) and
 // of kr, or, for a database being converted, waits for conv.
 func (m *Manager) Create(serverID, dbName string, h *store.Handle, kr *vault.Keyring, conv *store.Conversion) *Session {
-	s := &Session{ID: auth.NewID(), ServerID: serverID, DBName: dbName, Handle: h,
+	return m.create(serverID, dbName, h, kr, conv, "")
+}
+
+// CreateRestoring is Create for a database opened with the backup code
+// whose UUID is code: the session starts out restricted to restoring the
+// access (Restoring).
+func (m *Manager) CreateRestoring(serverID, dbName string, h *store.Handle, kr *vault.Keyring, code string) *Session {
+	return m.create(serverID, dbName, h, kr, nil, code)
+}
+
+func (m *Manager) create(serverID, dbName string, h *store.Handle, kr *vault.Keyring, conv *store.Conversion, recovery string) *Session {
+	s := &Session{recovery: recovery, ID: auth.NewID(), ServerID: serverID, DBName: dbName, Handle: h,
 		keyring: kr, conversion: conv, lastSeen: time.Now()}
 	k := key{serverID, dbName}
 	m.mu.Lock()

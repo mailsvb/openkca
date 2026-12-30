@@ -86,6 +86,10 @@ func (i Info) HasWebAuthn() bool {
 // HasServerPasskey reports whether a server passkey opens the database.
 func (i Info) HasServerPasskey() bool { return i.Methods["server_passkey"] > 0 }
 
+// HasPassword reports whether a password opens the database; one that has
+// only security keys and passkeys has none.
+func (i Info) HasPassword() bool { return i.XCA || i.Methods["password"] > 0 }
+
 // HasBackupCode reports whether the database has a backup code.
 func (i Info) HasBackupCode() bool { return i.Methods["backup_code"] > 0 }
 
@@ -174,7 +178,7 @@ func classifyOKCA(ctx context.Context, path string, check xcaimport.Check) (st S
 	// methods.
 	types, err := db.MethodTypes(ctx, sqldb)
 	v.Methods = types
-	if err != nil || types["password"] == 0 {
+	if err != nil || len(types) == 0 {
 		return Invalid, v, "no unlock methods (a database from a development version before 0.12.0)", true
 	}
 	return Supported, v, "", true

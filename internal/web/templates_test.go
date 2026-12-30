@@ -177,7 +177,7 @@ func TestMessageKeys(t *testing.T) {
 		"ca.properties", "crl.generate", "item.rename", "item.trash", "item.restore", "item.purge", "items.import",
 		"pgp.generate", "pgp.create", "pgp.subkey", "pgp.remove", "template.save",
 		"method.add", "method.remove", "method.rename", "method.password", "method.clone_warning",
-		"backupcode.generate", "backupcode.used", "database.rekey", "database.kdf",
+		"backupcode.generate", "backupcode.used", "backupcode.restore", "database.rekey", "database.kdf",
 		"connector.create", "connector.update", "connector.delete", "connector.enable", "connector.disable",
 		"connector.password", "est.enroll", "est.reenroll", "est.rejected",
 		"acme.account_create", "acme.account_bind", "acme.account_key", "acme.account_disable", "acme.account_enable",

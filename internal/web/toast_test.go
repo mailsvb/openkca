@@ -56,7 +56,7 @@ func TestToasts(t *testing.T) {
 
 	// Warnings are yellow, errors red.
 	post("/db/tt/login", url.Values{"password": {"password1"}})
-	if b := get("/db/tt/methods?notice=codeused"); !strings.Contains(b, `class="toast toast-warning"`) {
+	if b := get("/db/tt/methods?notice=rekeyed"); !strings.Contains(b, `class="toast toast-warning"`) {
 		t.Fatal("no warning popup")
 	}
 	if b := get("/dh?error=dh.error.bits"); !strings.Contains(b, `class="toast toast-error" role="alert"`) {
