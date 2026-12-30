@@ -199,7 +199,7 @@ func runSetup(path string) (bool, error) {
 	if next.CRLListen, err = askPort(in, "CRL port (plain HTTP, 0 = off)", old.CRLListen, next.Listen); err != nil {
 		return false, err
 	}
-	who, err := askAdmin(in, cur.admin)
+	who, err := askAdmin(in, cur.admin, cur.accounts.Exists())
 	if err != nil {
 		return false, err
 	}
@@ -222,7 +222,7 @@ func firstSetup(path string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	who, err := askAdmin(bufio.NewReader(os.Stdin), cur.admin)
+	who, err := askAdmin(bufio.NewReader(os.Stdin), cur.admin, cur.accounts.Exists())
 	if err != nil {
 		return false, err
 	}
@@ -236,8 +236,9 @@ func firstSetup(path string) (bool, error) {
 var errUsername = fmt.Errorf("the username must have 1 to %d letters, digits or . _ - @ +", auth.MaxUsername)
 
 // askAdmin asks for the administrator's username and password until both
-// are valid; Enter keeps the username, and the password if there is one.
-func askAdmin(in *bufio.Reader, cur admin) (admin, error) {
+// are valid; Enter keeps the username, and the password, or that an existing
+// account has none.
+func askAdmin(in *bufio.Reader, cur admin, exists bool) (admin, error) {
 	who := cur
 	for {
 		fmt.Fprintf(os.Stderr, "Administrator's username [%s]: ", cur.username)
@@ -255,11 +256,14 @@ func askAdmin(in *bufio.Reader, cur admin) (admin, error) {
 		fmt.Fprintln(os.Stderr, errUsername)
 	}
 	prompt := "Password for " + who.username + ": "
-	if cur.hash != "" {
+	switch {
+	case cur.hash != "":
 		prompt = "Password for " + who.username + " (Enter keeps the current one): "
+	case exists:
+		prompt = "Password for " + who.username + " (Enter leaves the account without one, as it is): "
 	}
 	for {
-		pw, err := newPassword(prompt, cur.hash != "")
+		pw, err := newPassword(prompt, cur.hash != "" || exists)
 		if err == nil {
 			if pw != nil {
 				who.hash = auth.HashPassword(pw)
@@ -361,7 +365,7 @@ func setupUnattended(path string, f setupFlags) (bool, error) {
 		if !auth.CheckPassword(who.hash, pw) {
 			who.hash = auth.HashPassword(pw)
 		}
-	case who.hash == "":
+	case who.hash == "" && !cur.accounts.Exists():
 		return false, errors.New("the administrator has no password yet: give one with -password-stdin or -password")
 	}
 	return writeSettings(cur, next, who)

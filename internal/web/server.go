@@ -106,7 +106,7 @@ type Server struct {
 	dh         dhJobs
 	inspect    inspectBoards
 	webauthn   *webauthn.WebAuthn // nil: security keys and passkeys are off
-	passkeys   *auth.PasskeyStore // passkeys of the server login
+	passkeys   *auth.PasskeyStore // passkeys and security keys of the server login
 	ceremonies ceremonies
 	templates  map[string]*template.Template // by language tag
 	log        *slog.Logger
@@ -161,20 +161,11 @@ func New(cfg Config) (*Server, error) {
 		}
 		s.webauthn = wa
 	}
-	if cfg.Store != nil {
-		pk, err := auth.OpenPasskeys(cfg.Store.Dir)
-		if err != nil {
-			return nil, fmt.Errorf("server passkeys: %w", err)
-		}
-		s.passkeys = pk
-	}
+	s.passkeys = cfg.Users.Passkeys()
 	if s.webauthn != nil {
-		n := 0
-		if s.passkeys != nil {
-			n = s.passkeys.Total()
-		}
+		passkeys, keys := s.passkeys.Total()
 		s.log.Info("webauthn enabled", "rp_id", cfg.WebAuthn.RPID, "origins", strings.Join(cfg.WebAuthn.Origins, " "),
-			"server_passkeys", n)
+			"server_passkeys", passkeys, "server_security_keys", keys)
 	} else {
 		s.log.Info("webauthn off: general.webauthn.rp_id is not set; security keys and passkeys are not offered")
 	}
@@ -236,17 +227,31 @@ func (s *Server) routes() {
 	m.HandleFunc("POST /login/passkey/begin", s.passkeyLoginBegin)
 	m.HandleFunc("POST /login/passkey/finish", s.passkeyLoginFinish)
 	m.HandleFunc("POST /login/passkey/abort", s.passkeyLoginAbort)
-	m.HandleFunc("POST /logout", s.requireServer(s.logout))
+	m.HandleFunc("POST /login/key/begin", s.keyLoginBegin)
+	m.HandleFunc("POST /login/key/finish", s.keyLoginFinish)
+	m.HandleFunc("POST /logout", s.requireLogin(s.logout))
 	m.HandleFunc("GET /session", s.sessionStatus) // answers without a session too
 	m.HandleFunc("POST "+bindPath, s.deviceBind)
 	m.HandleFunc("POST "+refreshPath, s.deviceRefresh)
-	m.HandleFunc("POST /session/extend", s.requireServer(s.sessionExtend))
-	m.HandleFunc("POST /session/lock", s.requireServer(s.sessionLock))
+	m.HandleFunc("POST /session/extend", s.requireLogin(s.sessionExtend))
+	m.HandleFunc("POST /session/lock", s.requireLogin(s.sessionLock))
 	m.HandleFunc("GET /profile", s.requireServer(s.profile))
 	m.HandleFunc("POST /profile/username", admin(s.changeUsername))
-	m.HandleFunc("POST /profile/password", s.requireServer(s.changePassword))
-	m.HandleFunc("POST /profile/confirm/begin", s.requireServer(s.profileConfirmBegin))
-	m.HandleFunc("POST /profile/confirm/finish", s.requireServer(s.profileConfirmFinish))
+	m.HandleFunc("POST /profile/methods/password", s.requireServer(s.setPassword))
+	m.HandleFunc("POST /profile/methods/backup-code", s.requireServer(s.accountBackupCode))
+	m.HandleFunc("POST /profile/methods/{id}/password", s.requireServer(s.setPassword))
+	m.HandleFunc("POST /profile/methods/{id}/rename", s.requireServer(s.accountRename))
+	m.HandleFunc("POST /profile/methods/{id}/remove", s.requireServer(s.accountRemove))
+	m.HandleFunc("GET /profile/auth", s.requireServer(s.profileAuthStatus))
+	m.HandleFunc("POST /profile/auth", s.requireServer(s.profileAuth))
+	m.HandleFunc("POST /profile/webauthn/confirm/begin", s.requireServer(s.profileConfirmBegin))
+	m.HandleFunc("POST /profile/webauthn/confirm/finish", s.requireServer(s.profileConfirmFinish))
+	m.HandleFunc("POST /profile/webauthn/register/begin", s.requireLogin(s.passkeyRegisterBegin))
+	m.HandleFunc("POST /profile/webauthn/register/finish", s.requireLogin(s.passkeyRegisterFinish))
+	m.HandleFunc("POST /profile/webauthn/register/abort", s.requireLogin(s.passkeyRegisterAbort))
+	m.HandleFunc("GET /profile/restore", s.requireAccountRestore(s.accountRestorePage))
+	m.HandleFunc("POST /profile/restore", s.requireAccountRestore(s.accountRestoreWithPassword))
+	m.HandleFunc("GET /profile/restore/done", s.requireServer(s.accountRestoredPage))
 	m.HandleFunc("GET /users", admin(s.usersPage))
 	m.HandleFunc("POST /users", admin(s.userCreate))
 	m.HandleFunc("GET /users/{id}", admin(s.userPage))
@@ -261,15 +266,11 @@ func (s *Server) routes() {
 	m.HandleFunc("POST /welcome", s.welcome)
 	// Pages of their own until 0.25, now sections of the profile.
 	m.Handle("GET /sessions", http.RedirectHandler("/profile#sessions", http.StatusSeeOther))
-	m.Handle("GET /passkeys", http.RedirectHandler("/profile#passkeys", http.StatusSeeOther))
+	m.Handle("GET /passkeys", http.RedirectHandler("/profile#methods", http.StatusSeeOther))
 	m.HandleFunc("POST /sessions/{id}/end", s.requireServer(s.sessionsEnd))
 	m.HandleFunc("POST /sessions/end-others", s.requireServer(s.sessionsEnd))
-	m.HandleFunc("POST /passkeys/register/begin", s.requireServer(s.passkeyRegisterBegin))
-	m.HandleFunc("POST /passkeys/register/finish", s.requireServer(s.passkeyRegisterFinish))
-	m.HandleFunc("POST /passkeys/register/abort", s.requireServer(s.passkeyRegisterAbort))
 	m.HandleFunc("POST /passkeys/upgrade/begin", s.requireServer(s.passkeyUpgradeBegin))
 	m.HandleFunc("POST /passkeys/upgrade/finish", s.requireServer(s.passkeyUpgradeFinish))
-	m.HandleFunc("POST /passkeys/{id}/delete", s.requireServer(s.passkeyDelete))
 	m.HandleFunc("GET /{$}", s.requireServer(s.databases))
 	m.HandleFunc("POST /stats/refresh", s.requireServer(s.statsRefresh))
 	m.HandleFunc("GET /new", admin(s.newDBPage))
@@ -549,6 +550,11 @@ func serverSession(r *http.Request) *auth.ServerSession {
 	return ss
 }
 
+// withoutSession is a context of a request whose session has just ended.
+func withoutSession(ctx context.Context) context.Context {
+	return context.WithValue(ctx, ctxServer, (*auth.ServerSession)(nil))
+}
+
 func dbSession(r *http.Request) *session.Session {
 	ds, _ := r.Context().Value(ctxDB).(*session.Session)
 	return ds
@@ -628,9 +634,10 @@ func (s *Server) trusted(ip string) bool {
 
 func isHTMX(r *http.Request) bool { return r.Header.Get("HX-Request") == "true" }
 
-// requireServer enforces the server login and, for state-changing requests,
-// the CSRF token.
-func (s *Server) requireServer(next http.HandlerFunc) http.HandlerFunc {
+// requireLogin enforces the server login and, for state-changing requests,
+// the CSRF token. It lets sessions pass that have to restore their account
+// first: use requireServer unless the handler deals with those.
+func (s *Server) requireLogin(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		ss := s.session(r, true)
 		if ss == nil {
@@ -726,7 +733,7 @@ func (s *Server) requireDBSession(next http.HandlerFunc) http.HandlerFunc {
 func (s *Server) requireDB(next http.HandlerFunc) http.HandlerFunc {
 	return s.requireOpenDB(func(w http.ResponseWriter, r *http.Request) {
 		if ds := dbSession(r); ds.Restoring() {
-			s.restoreFirst(w, r, ds)
+			s.restoreAt(w, r, dbPath(ds.DBName)+"restore", "restore.first")
 			return
 		}
 		next(w, r)
@@ -794,7 +801,7 @@ func (s *Server) setCookie(w http.ResponseWriter, r *http.Request, name, value, 
 // page.
 func (s *Server) loginForm(r *http.Request, next string) *page {
 	return &page{Title: "login.title", Data: map[string]any{"Insecure": !isSecure(r), "Passkeys": s.passkeyLogin(),
-		"Next": next}}
+		"SecurityKeys": s.keyLogin(), "BackupCodes": s.codeLogin(), "Next": next}}
 }
 
 func dbPath(name string) string { return "/db/" + name + "/" }
@@ -810,7 +817,7 @@ func (s *Server) loginPage(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	// The dialog over a page whose session ended asks for JSON.
-	username := ""
+	username, withCode := "", false
 	refuse := func(status int, key, next string) {
 		if wantsJSON(r) {
 			s.jsonError(w, r, status, key)
@@ -818,6 +825,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		}
 		p := s.loginForm(r, next)
 		p.Error, p.Data["Username"] = key, username
+		p.Data["CodeOpen"] = withCode
 		s.render(w, r, status, "login", p)
 	}
 	// Nobody is signed in yet: refuse before reading the form, and read no
@@ -834,6 +842,19 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	username = strings.TrimSpace(r.PostFormValue("username"))
 	if len(username) > 4*auth.MaxUsername {
 		username = ""
+	}
+	if withCode = r.PostFormValue("method") == "backup_code"; withCode {
+		l, key, status := s.loginWithCode(r, username)
+		if key != "" {
+			refuse(status, key, next)
+			return
+		}
+		if s.startSession(w, r, l, l.Method) == nil {
+			refuse(http.StatusInternalServerError, "login.error.audit", next)
+			return
+		}
+		http.Redirect(w, r, profileBase+"/restore", http.StatusSeeOther)
+		return
 	}
 	u, key, status := s.checkLogin(r, username, pw)
 	if key != "" {
@@ -856,16 +877,22 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, next, http.StatusSeeOther)
 }
 
-// startServerSession logs the user u in after a password or passkey (k). It
-// returns nil when the login cannot be recorded in the audit log: then
-// there is none.
+// startServerSession logs the user u in after a password, passkey or
+// security key (k). It returns nil when the login cannot be recorded in the
+// audit log: then there is none.
 func (s *Server) startServerSession(w http.ResponseWriter, r *http.Request, u auth.User, method string, k *auth.Passkey) *auth.ServerSession {
-	how, passkey := method, ""
+	l := auth.Login{User: u.ID, Name: u.Username, Method: method}
 	if k != nil {
-		how, passkey = fmt.Sprintf("%s %q", method, k.Label), k.ID
+		l.Method, l.Passkey = keyText(k), k.ID
 	}
-	l := auth.Login{User: u.ID, Name: u.Username, Method: how, Passkey: passkey, Client: clientIP(r), Agent: userAgent(r)}
-	if err := s.auditServerAs(r, l, "server.login", how); err != nil {
+	return s.startSession(w, r, l, method)
+}
+
+// startSession is startServerSession for the login l; method is its kind,
+// for the log.
+func (s *Server) startSession(w http.ResponseWriter, r *http.Request, l auth.Login, method string) *auth.ServerSession {
+	l.Client, l.Agent = clientIP(r), userAgent(r)
+	if err := s.auditServerAs(r, l, "server.login", l.Method); err != nil {
 		return nil
 	}
 	// A fresh ID on every login (session fixation).
@@ -875,13 +902,11 @@ func (s *Server) startServerSession(w http.ResponseWriter, r *http.Request, u au
 	ss, token := s.auth.Create(l)
 	s.setCookie(w, r, sessionCookie(r), token, "/", 0)
 	s.offerDevice(w, r, ss)
-	attrs := []any{"ip", clientIP(r), "username", u.Username, "method", method}
-	if k != nil {
-		attrs = append(attrs, "passkey", k.Label)
-	}
-	s.log.Info("server login", attrs...)
-	if err := s.users.SignedIn(u.ID); err != nil {
-		s.log.Error("saving the users", "err", err)
+	s.log.Info("server login", "ip", l.Client, "username", l.Name, "method", method, "with", l.Method)
+	if !l.Restoring() {
+		if err := s.users.SignedIn(l.User, method == "password"); err != nil {
+			s.log.Error("saving the users", "err", err)
+		}
 	}
 	return ss
 }

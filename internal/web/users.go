@@ -1,10 +1,10 @@
 package web
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -15,8 +15,8 @@ import (
 // administrator's own account is not managed here but on the profile page:
 // these handlers refuse it, so it can be neither deactivated nor deleted.
 //
-// Nobody but the user ever knows their password: a new user, and one whose
-// password is reset, sets it with a one-time link, which the administrator
+// Nobody but the user ever knows how they sign in: a new user, and one who
+// is reset, sets that up with a one-time link, which the administrator
 // passes on. Nothing here opens a database.
 
 // The changes a passkey can approve; the ID of the user follows, except for
@@ -31,25 +31,26 @@ const (
 )
 
 // describeUserChange is describeChange for user management.
-func (s *Server) describeUserChange(action string) string {
+func (s *Server) describeUserChange(r *http.Request, action string) string {
+	p := s.printer(r)
 	if action == actUserCreate {
-		return "create a user"
+		return p.T("approve.user.create")
 	}
 	kind, id, _ := strings.Cut(action, ":")
-	what := map[string]string{actUserRename: "rename the user", actUserReset: "reset the password of", actUserPasskeys: "remove passkeys of",
-		actUserActivate: "activate the user", actUserDelete: "delete the user"}[kind+":"]
+	what := map[string]string{actUserRename: "approve.user.rename", actUserReset: "approve.user.reset", actUserPasskeys: "approve.user.keys",
+		actUserActivate: "approve.user.activate", actUserDelete: "approve.user.delete"}[kind+":"]
 	u, ok := s.users.ByID(id)
 	if what == "" || !ok || u.Admin() {
 		return ""
 	}
-	return what + " " + u.Username
+	return p.T(what, u.Username)
 }
 
 // userRow is a user as the pages show them.
 type userRow struct {
 	auth.User
 	Status             string // active, disabled, invited or expired
-	Passkeys, Sessions int
+	Passkeys, Sessions int    // Passkeys counts the security keys too
 }
 
 func (s *Server) userRow(u auth.User) userRow {
@@ -59,12 +60,10 @@ func (s *Server) userRow(u auth.User) userRow {
 		row.Status = "disabled"
 	case u.Invited():
 		row.Status = "invited"
-	case u.PasswordHash == "":
+	case u.Logins() == 0:
 		row.Status = "expired"
 	}
-	if s.passkeys != nil {
-		row.Passkeys = s.passkeys.Count(u.ID)
-	}
+	row.Passkeys = len(u.Keys)
 	for _, i := range s.auth.List() {
 		if i.User == u.ID {
 			row.Sessions++
@@ -109,7 +108,8 @@ func (s *Server) renderUsers(w http.ResponseWriter, r *http.Request, status int,
 	for _, u := range s.users.List() {
 		rows = append(rows, s.userRow(u))
 	}
-	data["Users"], data["MaxUsername"], data["Confirm"] = rows, auth.MaxUsername, s.hasPasskey(r)
+	data["Users"], data["MaxUsername"], data["Confirm"] = rows, auth.MaxUsername, s.confirmDialog(r)
+	data["Approval"] = r.URL.Query().Get("approval")
 	s.render(w, r, status, "users", &page{Title: "users.title", Notice: notice, Data: data})
 }
 
@@ -131,8 +131,7 @@ func (s *Server) userCreate(w http.ResponseWriter, r *http.Request) {
 		refuse(http.StatusConflict, "users.error.toomany")
 		return
 	}
-	if key, status := s.accountConfirmed(r, actUserCreate); key != "" {
-		refuse(status, key)
+	if !s.accountApproved(w, r, actUserCreate, "/users") {
 		return
 	}
 	if err := s.auditServer(r.Context(), "server.user_create", name); err != nil {
@@ -200,11 +199,10 @@ func (s *Server) renderUser(w http.ResponseWriter, r *http.Request, status int, 
 	if data["Username"] == nil {
 		data["Username"] = u.Username
 	}
-	if s.passkeys != nil {
-		data["Passkeys"] = s.passkeys.List(u.ID)
-	}
+	data["Methods"] = s.accountRows(r, u)
 	data["Sessions"] = s.sessionRows(r, u.ID)
-	data["MaxUsername"], data["Confirm"] = auth.MaxUsername, s.hasPasskey(r)
+	data["MaxUsername"], data["Confirm"] = auth.MaxUsername, s.confirmDialog(r)
+	data["Approval"] = r.URL.Query().Get("approval")
 	s.render(w, r, status, "user", &page{Title: "users.detail.title", Notice: notice, Data: data})
 }
 
@@ -224,11 +222,8 @@ func userDone(w http.ResponseWriter, r *http.Request, u auth.User, notice string
 // run changes anything, and a failure after it. It returns false when it
 // answered the request.
 func (s *Server) userChange(w http.ResponseWriter, r *http.Request, u auth.User, action, dialog, event, detail string, run func() error) bool {
-	if action != "" {
-		if key, status := s.accountConfirmed(r, action+u.ID); key != "" {
-			s.userRefused(w, r, status, u, dialog, key)
-			return false
-		}
+	if action != "" && !s.accountApproved(w, r, action+u.ID, "/users/"+u.ID) {
+		return false
 	}
 	if err := s.auditServer(r.Context(), event, detail); err != nil {
 		s.fail(w, r, err)
@@ -236,6 +231,10 @@ func (s *Server) userChange(w http.ResponseWriter, r *http.Request, u auth.User,
 	}
 	if err := run(); err != nil {
 		s.auditServerFailure(r, event, detail)
+		if errors.Is(err, auth.ErrLastLogin) {
+			s.userRefused(w, r, http.StatusConflict, u, dialog, "users.error.lastlogin")
+			return false
+		}
 		s.fail(w, r, err)
 		return false
 	}
@@ -275,8 +274,8 @@ func (s *Server) userRename(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// userReset takes the password away, signs the user out everywhere and
-// shows a new one-time link. Their passkeys stay.
+// userReset takes everything away that the user signs in with, signs them
+// out everywhere and shows a new one-time link.
 func (s *Server) userReset(w http.ResponseWriter, r *http.Request) {
 	u, ok := s.managedUser(w, r)
 	if !ok {
@@ -288,46 +287,40 @@ func (s *Server) userReset(w http.ResponseWriter, r *http.Request) {
 	}
 	var link *userLink
 	if s.userChange(w, r, u, actUserReset, "reset", "server.user_reset", u.Username, func() error {
-		token, until, err := s.users.Invite(u.ID)
+		token, until, err := s.users.Reset(u.ID)
 		link = newUserLink(r, token, until)
 		return err
 	}) {
-		s.endUser(u.ID, "password reset")
+		s.endUser(u.ID, "sign-in reset")
 		s.renderUser(w, r, http.StatusOK, u.ID, map[string]any{"Link": link}, "")
 	}
 }
 
-// userPasskeysRemove removes the passkeys picked in the form (field key)
-// and signs out who used them.
+// userPasskeysRemove removes the passkeys and security keys picked in the
+// form (field key) and signs out who used them. For the last one the user
+// can sign in with there is the reset.
 func (s *Server) userPasskeysRemove(w http.ResponseWriter, r *http.Request) {
 	u, ok := s.managedUser(w, r)
-	if !ok || s.passkeys == nil {
+	if !ok {
 		return
 	}
 	r.ParseForm()
-	picked := map[string]bool{}
-	for _, id := range r.PostForm["key"] {
-		picked[id] = true
-	}
-	var labels []string
-	var keys []auth.Passkey
-	for _, k := range s.passkeys.List(u.ID) {
-		if picked[k.ID] {
-			keys, labels = append(keys, k), append(labels, fmt.Sprintf("%q", k.Label))
+	var labels, ids []string
+	for _, k := range u.Keys {
+		if slices.Contains(r.PostForm["key"], k.ID) {
+			ids, labels = append(ids, k.ID), append(labels, fmt.Sprintf("%q", k.Label))
 		}
 	}
-	if len(keys) == 0 {
+	if len(ids) == 0 {
 		s.userRefused(w, r, http.StatusUnprocessableEntity, u, "passkeys", "users.error.nokey")
 		return
 	}
 	if s.userChange(w, r, u, actUserPasskeys, "passkeys", "server.user_passkeys_remove", u.Username+": "+strings.Join(labels, ", "), func() error {
-		for _, k := range keys {
-			if _, _, err := s.passkeys.Remove(u.ID, k.ID); err != nil {
-				return err
-			}
+		removed, err := s.passkeys.Remove(u.ID, ids...)
+		for _, k := range removed {
 			s.endPasskey(k, "")
 		}
-		return nil
+		return err
 	}) {
 		userDone(w, r, u, "passkeys")
 	}
@@ -387,13 +380,6 @@ func (s *Server) userDelete(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		s.endUser(u.ID, "user deleted")
-		if s.passkeys != nil {
-			// Without their user they sign nobody in, so this is not worth
-			// failing for.
-			if err := s.passkeys.RemoveUser(u.ID); err != nil {
-				s.log.Error("saving the server passkeys", "err", err)
-			}
-		}
 		return nil
 	}) {
 		return
@@ -409,13 +395,14 @@ func (s *Server) welcomePage(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) renderWelcome(w http.ResponseWriter, r *http.Request, status int, data map[string]any) {
-	data["MinPassword"], data["Insecure"] = auth.MinPassword, !isSecure(r)
+	data["Insecure"] = !isSecure(r)
 	s.render(w, r, status, "welcome", &page{Title: "welcome.title", Data: data})
 }
 
-// welcome shows the form for the password to who has a valid token, and
-// sets the password when it comes with the form. The link is then used up
-// and the user signed in.
+// welcome leads who has a valid token to the page that sets up how they
+// sign in, in a session that reaches nothing else (accountrestore.go). The
+// link is used up only once that is done. In a browser where somebody is
+// signed in it asks first, since that login ends.
 func (s *Server) welcome(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, maxLoginForm)
 	token := strings.TrimSpace(r.PostFormValue("token"))
@@ -428,47 +415,19 @@ func (s *Server) welcome(w http.ResponseWriter, r *http.Request) {
 		s.renderWelcome(w, r, http.StatusForbidden, map[string]any{"Error": "welcome.error.link"})
 		return
 	}
-	pw, again := []byte(r.PostFormValue("password")), []byte(r.PostFormValue("password2"))
-	defer clear(pw)
-	defer clear(again)
-	ask := func(status int, key string) {
-		s.renderWelcome(w, r, status, map[string]any{"Token": token, "Username": u.Username, "Error": key})
-	}
-	switch {
-	case !r.PostForm.Has("password"):
-		ask(http.StatusOK, "")
-		return
-	case len(pw) < auth.MinPassword:
-		ask(http.StatusUnprocessableEntity, "account.error.short")
-		return
-	case !bytes.Equal(pw, again):
-		ask(http.StatusUnprocessableEntity, "account.error.mismatch")
+	if ss := s.session(r, true); ss != nil && !(ss.Invite == u.InviteHash) && !r.PostForm.Has("go") {
+		s.renderWelcome(w, r, http.StatusOK, map[string]any{"Token": token, "Username": u.Username, "Current": s.nameOf(ss)})
 		return
 	}
-	select {
-	case s.loginSlots <- struct{}{}:
-		defer func() { <-s.loginSlots }()
-	case <-r.Context().Done():
+	l := auth.Login{User: u.ID, Name: u.Username, Method: "one-time link", Invite: u.InviteHash}
+	if s.startSession(w, r, l, l.Method) == nil {
+		s.renderWelcome(w, r, http.StatusInternalServerError, map[string]any{"Error": "login.error.audit"})
 		return
 	}
-	hash := auth.HashPassword(pw)
-	if err := s.auditServerAs(r, auth.Login{User: u.ID, Name: u.Username, Method: "one-time link"}, "server.user_password_set", u.Username); err != nil {
-		ask(http.StatusInternalServerError, "error.internal")
-		return
-	}
-	u, err := s.users.Redeem(token, hash)
-	if err != nil {
-		s.log.Warn("one-time link refused", "err", err, "ip", clientIP(r))
-		s.auditServerFailure(r, "server.user_password_set", "one-time link")
-		s.renderWelcome(w, r, http.StatusForbidden, map[string]any{"Error": "welcome.error.link"})
-		return
-	}
-	s.log.Info("password set with a one-time link", "username", u.Username, "ip", clientIP(r))
-	ss := s.startServerSession(w, r, u, "one-time link", nil)
-	if ss == nil {
-		http.Redirect(w, r, "/login", http.StatusSeeOther)
-		return
-	}
-	ss.OfferUpgrade(upgradeWindow)
-	http.Redirect(w, r, "/", http.StatusSeeOther)
+	http.Redirect(w, r, profileBase+"/restore", http.StatusSeeOther)
+}
+
+func (s *Server) nameOf(ss *auth.ServerSession) string {
+	u, _ := s.users.ByID(ss.User)
+	return u.Username
 }

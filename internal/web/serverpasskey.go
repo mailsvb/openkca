@@ -23,14 +23,15 @@ import (
 	"github.com/mailsvb/openkca/internal/store"
 )
 
-// preCookie names the browser during a passkey login, before it has a
-// server session; it only finds the started ceremony again.
+// preCookie names the browser during a login with a passkey or security
+// key, before it has a server session; it only finds the started ceremony
+// again.
 const preCookie = "okca_pre"
 
-const preCookiePath = "/login/passkey/"
+const preCookiePath = "/login/"
 
 // serverUser presents a user to the WebAuthn library, with every passkey
-// they registered.
+// and security key they registered.
 type serverUser struct {
 	id    []byte
 	name  string
@@ -58,9 +59,9 @@ func passkeyCredential(k *auth.Passkey) webauthn.Credential {
 }
 
 func (s *Server) serverUser(owner auth.User) *serverUser {
-	u := &serverUser{id: s.passkeys.Handle(owner.ID), name: owner.Username}
-	for _, k := range s.passkeys.List(owner.ID) {
-		u.creds = append(u.creds, passkeyCredential(&k))
+	u := &serverUser{id: owner.Handle, name: owner.Username}
+	for i := range owner.Keys {
+		u.creds = append(u.creds, passkeyCredential(&owner.Keys[i]))
 	}
 	return u
 }
@@ -68,12 +69,24 @@ func (s *Server) serverUser(owner auth.User) *serverUser {
 // passkeyLogin reports whether the login page offers passkeys: somebody
 // has one.
 func (s *Server) passkeyLogin() bool {
-	return s.webauthn != nil && s.passkeys != nil && s.passkeys.Total() > 0
+	n, _ := s.passkeys.Total()
+	return s.webauthn != nil && n > 0
 }
 
-// hasPasskey reports whether who is signed in has a passkey.
+// keyLogin reports the same for security keys, codeLogin for backup codes.
+func (s *Server) keyLogin() bool {
+	_, n := s.passkeys.Total()
+	return s.webauthn != nil && n > 0
+}
+
+func (s *Server) codeLogin() bool {
+	return slices.ContainsFunc(s.users.List(), func(u auth.User) bool { return u.BackupCode != nil })
+}
+
+// hasPasskey reports whether who is signed in has a passkey or security
+// key.
 func (s *Server) hasPasskey(r *http.Request) bool {
-	return s.webauthn != nil && s.passkeys != nil && s.passkeys.Count(serverSession(r).User) > 0
+	return s.webauthn != nil && s.passkeys.Count(serverSession(r).User) > 0
 }
 
 // passkeyLoginBegin starts a passkey login: a discoverable assertion, so
@@ -119,7 +132,7 @@ func (s *Server) passkeyLoginBegin(w http.ResponseWriter, r *http.Request) {
 	s.ceremonies.putAnonymous(ceremonyKey(pre, "server-login", ""), &ceremony{data: *data}, ttl, clientKey(r))
 	s.setCookie(w, r, preCookie, pre, preCookiePath, int(ttl.Seconds()))
 	attrs := []any{"ip", ip, "origin", r.Header.Get("Origin"), "rp_id", s.cfg.WebAuthn.RPID,
-		"passkeys", s.passkeys.Total(), "autofill", conditional}
+		"autofill", conditional}
 	if conditional {
 		// Every view of the login page starts one.
 		s.log.Debug("server passkey login started", attrs...)
@@ -161,26 +174,36 @@ func (s *Server) passkeyLoginFinish(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		s.log.Warn("server login with a passkey failed", logAttrs([]any{"ip", ip}, webauthnErrAttrs(err))...)
 		s.auditServerFailure(r, "server.login_failed", "passkey")
-		s.passkeyRefused(w, r, parsed)
+		s.passkeyRefused(w, r, parsed, "passkeys.error.assertion")
 		return
 	}
 	k, ok := s.passkeys.ByCredential(cred.ID)
 	if !ok {
 		// Removed between the check and now.
 		s.log.Info("server passkey login refused: the passkey was removed meanwhile", "ip", ip)
-		s.passkeyRefused(w, r, parsed)
+		s.passkeyRefused(w, r, parsed, "passkeys.error.assertion")
 		return
+	}
+	s.signInWithKey(w, r, k, cred, parsed)
+}
+
+// signInWithKey starts a server session for whose passkey or security key k
+// is, whose assertion is verified, and opens the databases that open with it.
+func (s *Server) signInWithKey(w http.ResponseWriter, r *http.Request, k auth.Passkey, cred *webauthn.Credential, parsed *protocol.ParsedCredentialAssertionData) {
+	ip, method := clientIP(r), "passkey"
+	if k.SecurityKey() {
+		method = "security key"
 	}
 	s.passkeyUsed(r, &k, cred)
 	s.srvLimit.Forgive(clientKey(r)) // it was no guess
 	u, ok := s.users.ByID(k.User)
 	if !ok || u.Disabled {
-		s.log.Warn("server login with a passkey failed", "reason", "the user is deactivated", "username", u.Username, "ip", ip)
-		s.auditServerFailure(r, "server.login_failed", "passkey: "+u.Username+" is deactivated")
+		s.log.Warn("server login with a "+method+" failed", "reason", "the user is deactivated", "username", u.Username, "ip", ip)
+		s.auditServerFailure(r, "server.login_failed", method+": "+u.Username+" is deactivated")
 		s.jsonError(w, r, http.StatusForbidden, "login.error.disabled")
 		return
 	}
-	ss := s.startServerSession(w, r, u, "passkey", &k)
+	ss := s.startServerSession(w, r, u, method, &k)
 	if ss == nil {
 		s.jsonError(w, r, http.StatusInternalServerError, "login.error.audit")
 		return
@@ -213,9 +236,108 @@ func (s *Server) passkeyUsed(r *http.Request, k *auth.Passkey, cred *webauthn.Cr
 		s.log.Warn("passkey signature counter went backwards: it may be cloned", "label", k.Label, "ip", clientIP(r))
 		s.auditServerFailure(r, "server.passkey_clone_warning", k.Label)
 	}
-	if err := s.passkeys.Used(cred.ID, cred.Authenticator.SignCount); err != nil {
+	if err := s.passkeys.Used(*k, cred.Authenticator.SignCount); err != nil {
 		s.log.Error("saving the server passkeys", "err", err)
 	}
+}
+
+// keyLoginBegin starts a login with a security key, which needs the
+// username: unlike a passkey it does not say whose it is. The browser gets
+// the IDs of the user's security keys, or made-up ones that look alike when
+// there is no such user or they have none (auth.PasskeyStore.LoginKeys).
+func (s *Server) keyLoginBegin(w http.ResponseWriter, r *http.Request) {
+	ip := clientIP(r)
+	if !s.keyLogin() {
+		s.jsonError(w, r, http.StatusNotFound, "logins.error.nokey")
+		return
+	}
+	if s.srvLimit.Blocked(clientKey(r)) {
+		s.log.Info("server login with a security key refused: rate limit", "ip", ip)
+		s.jsonError(w, r, http.StatusTooManyRequests, "login.error.ratelimit")
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, maxLoginForm)
+	name := r.PostFormValue("username")
+	if strings.TrimSpace(name) == "" || len(name) > 4*auth.MaxUsername {
+		s.jsonError(w, r, http.StatusBadRequest, "logins.error.username")
+		return
+	}
+	s.checkOrigin(r, "login")
+	ids, owner, _ := s.passkeys.LoginKeys(name)
+	// Nothing in the answer may differ between the two: no transports, and
+	// the user handle is not in it.
+	u := &serverUser{id: owner.Handle, name: name}
+	if u.id == nil {
+		u.id = make([]byte, 16)
+	}
+	for _, id := range ids {
+		u.creds = append(u.creds, webauthn.Credential{ID: id})
+	}
+	lopts := []webauthn.LoginOption{webauthn.WithUserVerification(protocol.VerificationRequired)}
+	if !s.cfg.WebAuthn.KeepLocked {
+		lopts = append(lopts, webauthn.WithAssertionExtensions(webauthn.WithExtensionPRF(protocol.PRFValues{First: s.passkeys.PRFSalt()})))
+	}
+	opts, data, err := s.webauthn.BeginLogin(u, lopts...)
+	if err != nil {
+		s.log.Error("server login with a security key: begin", logAttrs([]any{"ip", ip}, webauthnErrAttrs(err))...)
+		s.jsonError(w, r, http.StatusInternalServerError, "methods.error.webauthn")
+		return
+	}
+	pre := auth.NewID()
+	s.ceremonies.putAnonymous(ceremonyKey(pre, "server-key", ""), &ceremony{data: *data, user: owner.ID}, ceremonyTTL, clientKey(r))
+	s.setCookie(w, r, preCookie, pre, preCookiePath, int(ceremonyTTL.Seconds()))
+	s.log.Info("server login with a security key started", "ip", ip, "origin", r.Header.Get("Origin"))
+	s.writeJSON(w, http.StatusOK, opts)
+}
+
+// keyLoginFinish checks the assertion of a security key and starts a
+// server session.
+func (s *Server) keyLoginFinish(w http.ResponseWriter, r *http.Request) {
+	ip := clientIP(r)
+	var ce *ceremony
+	if c, err := r.Cookie(preCookie); err == nil {
+		ce = s.ceremonies.take(ceremonyKey(c.Value, "server-key", ""))
+	}
+	s.setCookie(w, r, preCookie, "", preCookiePath, -1)
+	if ce == nil || !s.keyLogin() || !strings.HasPrefix(r.Header.Get("Content-Type"), "application/json") {
+		s.jsonError(w, r, http.StatusBadRequest, "methods.error.expired")
+		return
+	}
+	if !s.srvLimit.Take(clientKey(r)) {
+		s.jsonError(w, r, http.StatusTooManyRequests, "login.error.ratelimit")
+		return
+	}
+	k, cred, parsed, err := s.verifySecurityKey(r, ce)
+	if err != nil {
+		s.log.Warn("server login with a security key failed", logAttrs([]any{"ip", ip}, webauthnErrAttrs(err))...)
+		s.auditServerFailure(r, "server.login_failed", "security key")
+		s.jsonError(w, r, http.StatusUnauthorized, "methods.error.assertion")
+		return
+	}
+	s.signInWithKey(w, r, k, cred, parsed)
+}
+
+// verifySecurityKey checks an assertion with one of the security keys of the
+// user whose name began the ceremony.
+func (s *Server) verifySecurityKey(r *http.Request, ce *ceremony) (k auth.Passkey, cred *webauthn.Credential, parsed *protocol.ParsedCredentialAssertionData, err error) {
+	body, err := readBody(r)
+	if err != nil {
+		return k, nil, nil, err
+	}
+	if parsed, err = protocol.ParseCredentialRequestResponseBytes(body); err != nil {
+		return k, nil, nil, err
+	}
+	owner, ok := s.users.ByID(ce.user)
+	if !ok {
+		return k, nil, nil, errors.New("there is no such user, or they have no security key")
+	}
+	if cred, err = s.webauthn.ValidateLogin(s.serverUser(owner), ce.data, parsed); err != nil {
+		return k, nil, nil, err
+	}
+	if k, ok = s.passkeys.ByCredential(cred.ID); !ok || k.User != owner.ID || !k.SecurityKey() {
+		return k, nil, nil, errors.New("not a security key of this user")
+	}
+	return k, cred, parsed, nil
 }
 
 // openWithServerPasskey opens, for the server session ss, every
@@ -252,7 +374,7 @@ func (s *Server) openWithServerPasskey(r *http.Request, ss *auth.ServerSession, 
 			continue
 		}
 		if !bytes.Equal(m.PRFSalt, salt) {
-			s.log.Warn("server passkey login: database not opened: its server passkey method was made for another salt in server-passkeys.json",
+			s.log.Warn("server passkey login: database not opened: its server passkey method was made for another salt in server-users.json",
 				"db", name, "passkey", k.Label, "ip", ip)
 			h.Release()
 			continue
@@ -298,8 +420,8 @@ func (s *Server) unknownSignal(parsed *protocol.ParsedCredentialAssertionData) *
 
 // passkeyRefused answers a failed passkey login, telling the browser when
 // the passkey it used is no longer registered.
-func (s *Server) passkeyRefused(w http.ResponseWriter, r *http.Request, parsed *protocol.ParsedCredentialAssertionData) {
-	out := map[string]any{"error": s.printer(r).T("passkeys.error.assertion")}
+func (s *Server) passkeyRefused(w http.ResponseWriter, r *http.Request, parsed *protocol.ParsedCredentialAssertionData, key string) {
+	out := map[string]any{"error": s.printer(r).T(key)}
 	if u := s.unknownSignal(parsed); u != nil {
 		out["unknown"] = u
 		s.log.Info("server passkey login: the passkey is not registered (any more); the browser is told to forget it",
@@ -419,55 +541,69 @@ func (s *Server) limitedCheck(r *http.Request, wrong string, check func() bool) 
 	return "", http.StatusOK
 }
 
-// passkeyRegisterBegin starts adding a passkey to the server login. It
-// needs a confirmation every time, however the session was opened.
+// passkeyRegisterBegin starts adding a passkey or security key to the
+// account of who is signed in. It needs an approval every time, however the
+// session was opened. A session that restores its account needs none: its
+// user has nothing left to prove. The key then replaces the others, so their
+// number and names do not matter, and the authenticator of one of them may
+// be used again.
 func (s *Server) passkeyRegisterBegin(w http.ResponseWriter, r *http.Request) {
-	ip := clientIP(r)
-	if s.webauthn == nil || s.passkeys == nil {
-		s.log.Info("adding a server passkey refused: webauthn is off (general.webauthn.rp_id not set)", "ip", ip)
-		s.jsonError(w, r, http.StatusNotFound, "methods.error.webauthn_off")
+	ip, ss := clientIP(r), serverSession(r)
+	refuse := func(status int, key, why string) {
+		s.log.Info("adding a sign-in method refused: "+why, "ip", ip)
+		s.jsonError(w, r, status, key)
+	}
+	if s.webauthn == nil {
+		refuse(http.StatusNotFound, "methods.error.webauthn_off", "webauthn is off (general.webauthn.rp_id not set)")
+		return
+	}
+	typ := r.PostFormValue("type")
+	if typ != auth.TypePasskey && typ != auth.TypeSecurityKey {
+		refuse(http.StatusBadRequest, "methods.error.type", "neither a passkey nor a security key")
 		return
 	}
 	label, ok := auth.ValidPasskeyLabel(r.PostFormValue("label"))
 	if !ok {
-		s.log.Info("adding a server passkey refused: name missing or too long", "ip", ip)
-		s.jsonError(w, r, http.StatusBadRequest, "methods.error.label")
+		refuse(http.StatusBadRequest, "methods.error.label", "name missing or too long")
 		return
 	}
-	if s.passkeys.HasLabel(serverSession(r).User, label) {
-		s.log.Info("adding a server passkey refused: name already used", "label", label, "ip", ip)
-		s.jsonError(w, r, http.StatusConflict, "passkeys.error.duplicate")
-		return
-	}
-	if n := s.passkeys.Count(serverSession(r).User); n >= auth.MaxPasskeys {
-		s.log.Info("adding a server passkey refused: too many passkeys", "label", label, "passkeys", n, "ip", ip)
-		s.jsonError(w, r, http.StatusConflict, "passkeys.error.toomany")
-		return
-	}
-	if key, status := s.accountConfirmed(r, actPasskeyAdd); key != "" {
-		s.log.Info("adding a server passkey refused", "reason", key, "label", label, "ip", ip)
-		s.jsonError(w, r, status, key)
-		return
+	owner := s.currentUser(r)
+	u := s.serverUser(owner)
+	if ss.Restoring() {
+		u.creds = nil
+	} else {
+		if owner.HasLabel(label) {
+			refuse(http.StatusConflict, "methods.error.duplicate", "name already used")
+			return
+		}
+		if len(owner.Keys) >= auth.MaxPasskeys {
+			refuse(http.StatusConflict, "passkeys.error.toomany", "too many passkeys")
+			return
+		}
+		if !ss.TakeApproval(r.PostFormValue("approval"), actAddKey) {
+			refuse(http.StatusForbidden, "methods.error.confirm", "not approved")
+			return
+		}
 	}
 	s.checkOrigin(r, "register")
-	u := s.serverUser(s.currentUser(r))
-	creation, data, err := s.webauthn.BeginRegistration(u, serverRegistrationOptions(u, protocol.VerificationRequired)...)
+	creation, data, err := s.webauthn.BeginRegistration(u, serverRegistrationOptions(u, typ, protocol.VerificationRequired)...)
 	if err != nil {
 		s.log.Error("server passkey registration begin", logAttrs([]any{"label", label, "ip", ip}, webauthnErrAttrs(err))...)
-		s.jsonError(w, r, http.StatusInternalServerError, "passkeys.error.webauthn")
+		s.jsonError(w, r, http.StatusInternalServerError, "methods.error.webauthn")
 		return
 	}
-	s.ceremonies.put(ceremonyKey(serverSession(r).ID, "server-register", ""), &ceremony{data: *data, label: label})
-	s.log.Info("server passkey registration started", "label", label, "ip", ip, "origin", r.Header.Get("Origin"),
-		"host", r.Host, "rp_id", s.cfg.WebAuthn.RPID, "passkeys", len(u.creds))
+	s.ceremonies.put(ceremonyKey(ss.ID, "server-register", ""), &ceremony{data: *data, typ: typ, label: label})
+	s.log.Info("server passkey registration started", "type", typ, "label", label, "ip", ip, "origin", r.Header.Get("Origin"),
+		"host", r.Host, "rp_id", s.cfg.WebAuthn.RPID, "passkeys", len(owner.Keys))
 	s.writeJSON(w, http.StatusOK, creation)
 }
 
-// passkeyRegisterFinish verifies the new passkey and stores it.
+// passkeyRegisterFinish verifies the new passkey or security key and stores
+// it, or restores the account with it.
 func (s *Server) passkeyRegisterFinish(w http.ResponseWriter, r *http.Request) {
 	ip := clientIP(r)
 	ce := s.ceremonies.take(ceremonyKey(serverSession(r).ID, "server-register", ""))
-	if ce == nil || s.webauthn == nil || s.passkeys == nil {
+	if ce == nil || s.webauthn == nil {
 		s.log.Info("adding a server passkey refused: no pending registration (expired or already used)", "ip", ip)
 		s.jsonError(w, r, http.StatusBadRequest, "methods.error.expired")
 		return
@@ -492,28 +628,37 @@ func (s *Server) passkeyRegisterFinish(w http.ResponseWriter, r *http.Request) {
 		s.jsonError(w, r, http.StatusBadRequest, "passkeys.error.webauthn")
 		return
 	}
-	if _, ok := s.storeServerPasskey(w, r, parsed, cred, ce.label, "added"); ok {
-		s.writeJSON(w, http.StatusOK, map[string]string{"redirect": "/profile?notice=passkey-added"})
+	k := newServerPasskey(cred, ce.typ, ce.label)
+	if serverSession(r).Restoring() {
+		s.accountRestoreWithKey(w, r, k)
+		return
+	}
+	if _, ok := s.storeServerPasskey(w, r, parsed, cred, k, "added"); ok {
+		s.writeJSON(w, http.StatusOK, map[string]string{"redirect": profileBase + "?notice=added"})
 	}
 }
 
-// serverRegistrationOptions are the options of a new server passkey: a
-// discoverable credential that is not registered yet, with uv as its user
-// verification requirement.
-func serverRegistrationOptions(u *serverUser, uv protocol.UserVerificationRequirement) []webauthn.RegistrationOption {
+// serverRegistrationOptions are the options of a new passkey, a discoverable
+// credential, or of a security key, of which none is stored on the key; both
+// not registered yet, with uv as the user verification requirement.
+func serverRegistrationOptions(u *serverUser, typ string, uv protocol.UserVerificationRequirement) []webauthn.RegistrationOption {
 	exclude := make([]protocol.CredentialDescriptor, 0, len(u.creds))
 	for i := range u.creds {
 		exclude = append(exclude, u.creds[i].Descriptor())
+	}
+	sel := protocol.AuthenticatorSelection{ResidentKey: protocol.ResidentKeyRequirementRequired,
+		RequireResidentKey: protocol.ResidentKeyRequired(), UserVerification: uv}
+	hints := []protocol.PublicKeyCredentialHints{protocol.PublicKeyCredentialHintClientDevice, protocol.PublicKeyCredentialHintHybrid}
+	if typ == auth.TypeSecurityKey {
+		sel.ResidentKey, sel.RequireResidentKey = protocol.ResidentKeyRequirementDiscouraged, protocol.ResidentKeyNotRequired()
+		hints = []protocol.PublicKeyCredentialHints{protocol.PublicKeyCredentialHintSecurityKey}
 	}
 	return []webauthn.RegistrationOption{
 		webauthn.WithExclusions(exclude),
 		webauthn.WithConveyancePreference(protocol.PreferNoAttestation),
 		webauthn.WithCredentialParameters(credentialAlgorithms()),
-		webauthn.WithAuthenticatorSelection(protocol.AuthenticatorSelection{
-			ResidentKey: protocol.ResidentKeyRequirementRequired, RequireResidentKey: protocol.ResidentKeyRequired(),
-			UserVerification: uv}),
-		webauthn.WithPublicKeyCredentialHints([]protocol.PublicKeyCredentialHints{
-			protocol.PublicKeyCredentialHintClientDevice, protocol.PublicKeyCredentialHintHybrid}),
+		webauthn.WithAuthenticatorSelection(sel),
+		webauthn.WithPublicKeyCredentialHints(hints),
 		// A security key turns its PRF (hmac-secret) on only when asked at
 		// creation; it opens databases at the login.
 		webauthn.WithExtensions(webauthn.WithExtensionPRFSupport()),
@@ -526,23 +671,30 @@ func prfEnabled(parsed *protocol.ParsedCredentialCreationData) bool {
 	return out != nil && out.Enabled != nil && *out.Enabled
 }
 
-// storeServerPasskey saves a verified new passkey under label. On failure
-// it answers the request itself and returns false. how says how it was
-// added, for the log ("added", "added at sign-in").
-func (s *Server) storeServerPasskey(w http.ResponseWriter, r *http.Request, parsed *protocol.ParsedCredentialCreationData, cred *webauthn.Credential, label, how string) (auth.Passkey, bool) {
-	ip := clientIP(r)
+// newServerPasskey turns a verified credential into a passkey or security
+// key of an account, called label.
+func newServerPasskey(cred *webauthn.Credential, typ, label string) auth.Passkey {
 	var tr []string
 	for _, t := range cred.Transport {
 		tr = append(tr, string(t))
 	}
-	k, err := s.passkeys.Add(auth.Passkey{User: serverSession(r).User, Label: label, CredentialID: cred.ID, PublicKey: cred.PublicKey,
+	return auth.Passkey{Type: typ, Label: label, CredentialID: cred.ID, PublicKey: cred.PublicKey,
 		AAGUID: cred.Authenticator.AAGUID, SignCount: cred.Authenticator.SignCount, Transports: tr,
-		Flags: byte(cred.Flags.ProtocolValue())})
+		Flags: byte(cred.Flags.ProtocolValue())}
+}
+
+// storeServerPasskey adds k, made of the verified credential cred, to who
+// is signed in. On failure it answers the request itself and returns false.
+// how says how it was added, for the log ("added", "added at sign-in").
+func (s *Server) storeServerPasskey(w http.ResponseWriter, r *http.Request, parsed *protocol.ParsedCredentialCreationData, cred *webauthn.Credential, k auth.Passkey, how string) (auth.Passkey, bool) {
+	ip, label := clientIP(r), k.Label
+	k.User = serverSession(r).User
+	k, err := s.passkeys.Add(k)
 	if err != nil {
 		key := "passkeys.error.webauthn"
 		switch {
 		case errors.Is(err, auth.ErrPasskeyDuplicate):
-			key = "passkeys.error.duplicate"
+			key = "methods.error.duplicate"
 		case errors.Is(err, auth.ErrPasskeyKnown):
 			key = "passkeys.error.known"
 		case errors.Is(err, auth.ErrPasskeyTooMany):
@@ -558,57 +710,18 @@ func (s *Server) storeServerPasskey(w http.ResponseWriter, r *http.Request, pars
 		s.jsonError(w, r, http.StatusUnprocessableEntity, key)
 		return k, false
 	}
-	if err := s.auditServer(r.Context(), "server.passkey_add", k.Label+", "+how); err != nil {
-		if _, _, err := s.passkeys.Remove(k.User, k.ID); err != nil {
+	if err := s.auditServer(r.Context(), "server.passkey_add", keyText(&k)+", "+how); err != nil {
+		if _, err := s.passkeys.Remove(k.User, k.ID); err != nil {
 			s.log.Error("saving the server passkeys", "err", err)
 		}
 		s.jsonError(w, r, http.StatusInternalServerError, "error.internal")
 		return k, false
 	}
-	s.log.Info("server passkey "+how, "label", k.Label, "ip", ip, "aaguid", hex.EncodeToString(k.AAGUID),
-		"algorithm", credentialAlgorithm(cred), "transports", strings.Join(tr, ","),
+	s.log.Info("server passkey "+how, "type", k.Type, "label", k.Label, "ip", ip, "aaguid", hex.EncodeToString(k.AAGUID),
+		"algorithm", credentialAlgorithm(cred), "transports", strings.Join(k.Transports, ","),
 		"backup_eligible", cred.Flags.BackupEligible, "backed_up", cred.Flags.BackupState, "prf_enabled", prfEnabled(parsed),
 		"passkeys", s.passkeys.Count(k.User))
 	return k, true
-}
-
-// passkeyDelete removes a passkey from the server login and signs out who
-// used it to sign in, in other browsers: it may be on a lost device. Like
-// adding one it needs a confirmation: browsers forget a removed passkey.
-func (s *Server) passkeyDelete(w http.ResponseWriter, r *http.Request) {
-	if s.passkeys == nil {
-		http.NotFound(w, r)
-		return
-	}
-	if key, status := s.accountConfirmed(r, actPasskeyRemove+r.PathValue("id")); key != "" {
-		s.profileRefused(w, r, status, r.PathValue("id"), key, nil)
-		return
-	}
-	label := r.PathValue("id")
-	user := serverSession(r).User
-	for _, k := range s.passkeys.List(user) {
-		if k.ID == label {
-			label = k.Label
-			if err := s.auditServer(r.Context(), "server.passkey_remove", label); err != nil {
-				s.fail(w, r, err)
-				return
-			}
-		}
-	}
-	k, ok, err := s.passkeys.Remove(user, r.PathValue("id"))
-	if err != nil {
-		s.auditServerFailure(r, "server.passkey_remove", label)
-		s.fail(w, r, err)
-		return
-	}
-	if !ok {
-		s.log.Info("removing a server passkey: not found", "id", r.PathValue("id"), "ip", clientIP(r))
-		http.NotFound(w, r)
-		return
-	}
-	n := s.endPasskey(k, serverSession(r).ID)
-	s.log.Info("server passkey removed", "label", k.Label, "ip", clientIP(r), "sessions_ended", n)
-	http.Redirect(w, r, "/profile?notice=passkey-removed", http.StatusSeeOther)
 }
 
 // endPasskey signs out who used the removed passkey k to sign in, and
@@ -717,7 +830,7 @@ func (s *Server) passkeyRegisterAbort(w http.ResponseWriter, r *http.Request) {
 // user just typed stands in for the one passkeyRegisterBegin asks for.
 func (s *Server) passkeyUpgradeBegin(w http.ResponseWriter, r *http.Request) {
 	ip := clientIP(r)
-	if s.webauthn == nil || s.passkeys == nil {
+	if s.webauthn == nil {
 		s.jsonError(w, r, http.StatusNotFound, "methods.error.webauthn_off")
 		return
 	}
@@ -737,7 +850,7 @@ func (s *Server) passkeyUpgradeBegin(w http.ResponseWriter, r *http.Request) {
 	// creates the passkey without asking. Signing in with it still needs
 	// user verification.
 	creation, data, err := s.webauthn.BeginMediatedRegistration(u, protocol.MediationConditional,
-		serverRegistrationOptions(u, protocol.VerificationPreferred)...)
+		serverRegistrationOptions(u, auth.TypePasskey, protocol.VerificationPreferred)...)
 	if err != nil {
 		s.log.Error("automatic server passkey begin", logAttrs([]any{"ip", ip}, webauthnErrAttrs(err))...)
 		s.jsonError(w, r, http.StatusInternalServerError, "passkeys.error.webauthn")
@@ -754,7 +867,7 @@ func (s *Server) passkeyUpgradeBegin(w http.ResponseWriter, r *http.Request) {
 func (s *Server) passkeyUpgradeFinish(w http.ResponseWriter, r *http.Request) {
 	ip := clientIP(r)
 	ce := s.ceremonies.take(ceremonyKey(serverSession(r).ID, "server-upgrade", ""))
-	if ce == nil || s.webauthn == nil || s.passkeys == nil {
+	if ce == nil || s.webauthn == nil {
 		s.log.Info("automatic server passkey refused: no pending registration (expired or already used)", "ip", ip)
 		s.jsonError(w, r, http.StatusBadRequest, "methods.error.expired")
 		return
@@ -776,7 +889,7 @@ func (s *Server) passkeyUpgradeFinish(w http.ResponseWriter, r *http.Request) {
 		s.jsonError(w, r, http.StatusBadRequest, "passkeys.error.webauthn")
 		return
 	}
-	if _, ok := s.storeServerPasskey(w, r, parsed, cred, s.autoPasskeyLabel(r), "added at sign-in"); ok {
+	if _, ok := s.storeServerPasskey(w, r, parsed, cred, newServerPasskey(cred, auth.TypePasskey, s.autoPasskeyLabel(r)), "added at sign-in"); ok {
 		s.writeJSON(w, http.StatusOK, map[string]bool{"added": true})
 	}
 }

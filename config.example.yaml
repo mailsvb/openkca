@@ -36,7 +36,7 @@ general:
   # Largest upload accepted (database file or items to import), in MB.
   max_upload_mb: 256
   # Security keys (YubiKey, Nitrokey, ...) and passkeys as unlock methods
-  # of databases, and passkeys for the server login (Profile page).
+  # of databases, and for the server login (Profile page).
   # They are bound to rp_id, the host name you open OpenKCA
   # with (a domain name, not an IP address), and the browser must trust
   # OpenKCA's TLS certificate. Without rp_id they are not offered.

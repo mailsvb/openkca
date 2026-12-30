@@ -54,6 +54,11 @@ type page struct {
 	Here         string
 	User         string // the username of who is signed in
 	Admin        bool   // it is the administrator
+	// Restoring means that the user has to restore the account first:
+	// nothing else is there. KeyLogin is whether they can sign in again with
+	// a security key, HasPassword with a password, and NoCode that their
+	// account has no backup code (set by render).
+	Restoring, KeyLogin, HasPassword, NoCode bool
 }
 
 // sideNav is what the sidebar lists while no database is shown: every
@@ -257,8 +262,10 @@ func (s *Server) render(w http.ResponseWriter, r *http.Request, status int, name
 	if ss := serverSession(r); ss != nil {
 		u := s.currentUser(r)
 		p.CSRF, p.User, p.Admin = ss.CSRF, u.Username, u.Admin()
-		p.PasskeyUpgrade = s.webauthn != nil && s.passkeys != nil &&
-			s.passkeys.Count(ss.User) < auth.MaxPasskeys && ss.UpgradeDue()
+		p.PasskeyUpgrade = s.webauthn != nil && len(u.Keys) < auth.MaxPasskeys && ss.UpgradeDue()
+		p.Restoring, p.HasPassword = ss.Restoring(), u.PasswordHash != "" || u.Logins() == 0
+		p.KeyLogin = s.webauthn != nil && slices.ContainsFunc(u.Keys, func(k auth.Passkey) bool { return k.SecurityKey() })
+		p.NoCode = !p.Restoring && u.BackupCode == nil
 		p.PasskeyLogin, p.Here = s.passkeyLogin(), "/"
 		if r.Method == http.MethodGet {
 			p.Here = r.URL.EscapedPath()
@@ -276,7 +283,7 @@ func (s *Server) render(w http.ResponseWriter, r *http.Request, status int, name
 	if frag, ok := p.Data["fragment"].(string); ok && isHTMX(r) {
 		exec = frag
 	}
-	if exec == name && p.CSRF != "" && p.DB == nil && p.Side == nil {
+	if exec == name && p.CSRF != "" && p.DB == nil && p.Side == nil && !p.Restoring {
 		p.Side = s.sideNav(r)
 	}
 	var buf bytes.Buffer

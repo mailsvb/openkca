@@ -79,11 +79,19 @@ The administrator adds other users on the **Users** page of the web UI; they
 are managers (see [Security](SECURITY.md)). Nothing about them is in the
 configuration file.
 
-All usernames and password hashes are in `data/.openkca/server-users.json`.
+All usernames, password hashes, public keys of passkeys and security keys and
+hashes of backup codes are in `data/.openkca/server-users.json`.
 The administrator changes their own on the **Profile** page of the web UI,
 or, without access to it, with `openkca setup` (or `openkca set-password`);
 a change made on the command line takes effect after a restart. A username has 1 to 64 letters, digits or `. _ - @ +`; upper and
 lower case make no difference at the login.
+
+**Update from 0.26 or earlier:** the passkeys, until then in
+`server-passkeys.json`, move into `server-users.json` at the first start; the
+old file is renamed to `server-passkeys.json.old` and no longer read. Copy
+both files first if you may go back to the older version: it does not know
+security keys, backup codes and accounts without a password, and would not
+find the passkeys.
 
 **Update from 0.25 or earlier:** the server password becomes the password of
 the administrator `admin` at the first start. Sign in with that username
@@ -144,7 +152,7 @@ databases:
 | `max_session`    | `12h`    | how long a login lasts at most, also while it is used            |
 | `device_bound_sessions` | `true` | ties a login to its device in browsers that can (Device Bound Session Credentials); `false` turns it off for all |
 | `max_upload_mb`  | `256`    | largest upload (database file or items to import), in MB         |
-| `webauthn`       |          | security keys and passkeys as unlock methods, and passkeys for the server login (below) |
+| `webauthn`       |          | security keys and passkeys as unlock methods, and for the server login (below) |
 
 | `webauthn` key | Default | Meaning |
 | -------------- | ------- | ------- |
@@ -161,9 +169,10 @@ refuse WebAuthn on a certificate warning, so the browser must trust
 OpenKCA's TLS certificate (for example one issued by one of your CAs).
 
 With `rp_id` set, the **Profile** page (account menu) also adds passkeys
-for the server login, one per device, each confirmed with the password or
-a passkey you already have. The login page then offers "Sign in with a
-passkey"; the password keeps working. They are kept in `data/.openkca/server-passkeys.json`.
+and security keys for the server login. The login page then offers "Sign in
+with a passkey" and "Sign in with a security key". They are bound to `rp_id`
+too: an account without a password needs its backup code, or for the
+administrator `openkca set-password`, when `rp_id` changes.
 
 Relative paths (`tls_cert`, `tls_key`) are relative to the configuration
 file's folder; unknown keys are an error. The data folder `data` next to

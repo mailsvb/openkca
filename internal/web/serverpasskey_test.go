@@ -31,12 +31,22 @@ func browser(ts *httptest.Server) *http.Client {
 // addServerPasskey registers k under label with the server password pw.
 func addServerPasskey(t *testing.T, ts string, c *http.Client, csrf string, k *softKey, label, pw string) (int, map[string]any) {
 	t.Helper()
-	form := url.Values{"label": {label}, "password": {pw}}.Encode()
-	st, out, raw := postJSON(t, c, ts+"/passkeys/register/begin", csrf, "application/x-www-form-urlencoded", []byte(form))
+	return addAccountKey(t, ts, c, csrf, k, "passkey", label, pw)
+}
+
+// addAccountKey is addServerPasskey for either type.
+func addAccountKey(t *testing.T, ts string, c *http.Client, csrf string, k *softKey, typ, label, pw string) (int, map[string]any) {
+	t.Helper()
+	tok, st, out := approveAccount(t, ts, c, csrf, "methods/key", pw)
+	if tok == "" {
+		return st, out
+	}
+	form := url.Values{"type": {typ}, "label": {label}, "approval": {tok}}.Encode()
+	st, out, raw := postJSON(t, c, ts+"/profile/webauthn/register/begin", csrf, "application/x-www-form-urlencoded", []byte(form))
 	if st != http.StatusOK {
 		return st, out
 	}
-	st, out, _ = postJSON(t, c, ts+"/passkeys/register/finish", csrf, "application/json", k.create(t, raw))
+	st, out, _ = postJSON(t, c, ts+"/profile/webauthn/register/finish", csrf, "application/json", k.create(t, raw))
 	return st, out
 }
 
@@ -82,7 +92,7 @@ func TestServerPasskeys(t *testing.T) {
 	if st, _ := addServerPasskey(t, ts.URL, c, csrf, mac, "Mac", "wrong"); st != http.StatusUnauthorized {
 		t.Fatalf("register with a wrong password: %d", st)
 	}
-	if st, out := addServerPasskey(t, ts.URL, c, csrf, mac, "Mac", serverPassword); st != http.StatusOK || out["redirect"] != "/profile?notice=passkey-added" {
+	if st, out := addServerPasskey(t, ts.URL, c, csrf, mac, "Mac", serverPassword); st != http.StatusOK || out["redirect"] != "/profile?notice=added" {
 		t.Fatalf("register Mac: %d %v", st, out)
 	}
 	if st, _ := addServerPasskey(t, ts.URL, c, csrf, phone, "mac", serverPassword); st != http.StatusConflict {
@@ -97,7 +107,7 @@ func TestServerPasskeys(t *testing.T) {
 	if st, _ := addServerPasskey(t, ts.URL, browser(ts), "", newSoftKey(true, false), "X", serverPassword); st != http.StatusUnauthorized {
 		t.Fatalf("register without a session: %d", st)
 	}
-	if n := srv.passkeys.Total(); n != 2 {
+	if n, _ := srv.passkeys.Total(); n != 2 {
 		t.Fatalf("%d passkeys", n)
 	}
 
@@ -150,13 +160,9 @@ func TestServerPasskeys(t *testing.T) {
 			macID = k.ID
 		}
 	}
-	resp, err := c.PostForm(ts.URL+"/passkeys/"+macID+"/delete", url.Values{"csrf": {csrf}, "password": {serverPassword}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	body(t, resp)
-	if resp.StatusCode != http.StatusSeeOther {
-		t.Fatalf("delete: %d", resp.StatusCode)
+	resp := removeKey(t, ts.URL, c, csrf, macID, serverPassword)
+	if !strings.Contains(loc(resp), "notice=removed") {
+		t.Fatalf("delete: %s", loc(resp))
 	}
 	if st, _ := passkeySignIn(t, ts.URL, browser(ts), mac); st != http.StatusUnauthorized {
 		t.Fatalf("removed passkey: %d", st)
@@ -229,8 +235,9 @@ func TestServerPasskeyLogging(t *testing.T) {
 	}
 
 	// A browser on a host outside rp_id: the begin step warns about it.
-	form := url.Values{"label": {"Phone"}, "password": {serverPassword}}.Encode()
-	req, _ := http.NewRequest(http.MethodPost, ts.URL+"/passkeys/register/begin", strings.NewReader(form))
+	tok, _, _ := approveAccount(t, ts.URL, c, csrf, "methods/key", serverPassword)
+	form := url.Values{"type": {"passkey"}, "label": {"Phone"}, "approval": {tok}}.Encode()
+	req, _ := http.NewRequest(http.MethodPost, ts.URL+"/profile/webauthn/register/begin", strings.NewReader(form))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("X-CSRF-Token", csrf)
 	req.Header.Set("Origin", "https://elsewhere.example")
@@ -246,13 +253,13 @@ func TestServerPasskeyLogging(t *testing.T) {
 
 	// The browser failed: registration abort needs the session and CSRF.
 	failure := []byte(`{"name":"NotAllowedError","message":"timed out\nor cancelled"}`)
-	if st, _, _ := postJSON(t, browser(ts), ts.URL+"/passkeys/register/abort", "", "application/json", failure); st != http.StatusUnauthorized {
+	if st, _, _ := postJSON(t, browser(ts), ts.URL+"/profile/webauthn/register/abort", "", "application/json", failure); st != http.StatusUnauthorized {
 		t.Fatalf("register abort without a session: %d", st)
 	}
-	if st, _, _ := postJSON(t, c, ts.URL+"/passkeys/register/abort", "wrong", "application/json", failure); st != http.StatusForbidden {
+	if st, _, _ := postJSON(t, c, ts.URL+"/profile/webauthn/register/abort", "wrong", "application/json", failure); st != http.StatusForbidden {
 		t.Fatalf("register abort without CSRF: %d", st)
 	}
-	if st, _, _ := postJSON(t, c, ts.URL+"/passkeys/register/abort", csrf, "application/json", failure); st != http.StatusNoContent {
+	if st, _, _ := postJSON(t, c, ts.URL+"/profile/webauthn/register/abort", csrf, "application/json", failure); st != http.StatusNoContent {
 		t.Fatalf("register abort: %d", st)
 	}
 	out := logs.String()

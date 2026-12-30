@@ -28,13 +28,13 @@
   </a>
   <button type="button" class="icon-button sidebar-close" data-sidebar-close aria-label="{{T "nav.close"}}" title="{{T "nav.close"}}">{{template "icon" "close"}}</button>
   </div>
-  {{if .DB}}{{template "nav_db" .}}{{else}}{{template "nav_databases" .}}{{end}}
-  <nav class="nav-tools" aria-label="{{T "nav.tools"}}">
+  {{if .DB}}{{template "nav_db" .}}{{else if .Restoring}}{{template "nav_restore" .}}{{else}}{{template "nav_databases" .}}{{end}}
+  {{if not .Restoring}}<nav class="nav-tools" aria-label="{{T "nav.tools"}}">
     {{$tb := "/"}}{{if .DB}}{{if not .DB.Restoring}}{{$tb = print "/db/" .DB.Name "/"}}{{end}}{{end}}
     <a href="{{$tb}}oid"{{if eq .Title "oid.title"}} aria-current="page"{{end}} title="{{T "oid.title"}}">{{template "icon" "search"}}<span class="nav-label">{{T "oid.title"}}</span></a>
     <a href="{{$tb}}dh"{{if eq .Title "dh.heading"}} aria-current="page"{{end}} title="{{T "dh.title"}}">{{template "icon" "dh"}}<span class="nav-label">{{T "dh.title"}}</span></a>
     <a href="{{$tb}}inspect"{{if eq .Title "inspect.title"}} aria-current="page"{{end}} title="{{T "inspect.title"}}">{{template "icon" "inspect"}}<span class="nav-label">{{T "inspect.title"}}</span></a>
-  </nav>
+  </nav>{{end}}
   <div class="sidebar-foot">
     <button type="button" class="sidebar-collapse" data-sidebar-collapse aria-controls="sidebar" aria-expanded="true" aria-label="{{T "nav.collapse"}}" data-label-collapse="{{T "nav.collapse"}}" data-label-expand="{{T "nav.expand"}}">{{template "icon" "sidebar"}}</button>
   </div>
@@ -46,7 +46,7 @@
     <span class="appbar-section">{{T .Title}}</span>
     {{if .DB}}{{if not .DB.Restoring}}{{template "dbstatus_menu" .DB}}{{template "expert_switch" .}}{{end}}{{end}}
     <details class="menu user-menu">
-      <summary class="user-chip" aria-label="{{T "user.menu"}}">
+      <summary class="user-chip{{if .NoCode}} user-chip-warn{{end}}" aria-label="{{T "user.menu"}}{{if .NoCode}}: {{T "status.warn"}}{{end}}">
         <span class="avatar" aria-hidden="true">{{template "icon" "account"}}</span>
         <span class="user-name">{{.User}}</span>
         {{template "icon" "chevron"}}
@@ -58,10 +58,14 @@
           {{template "menuclose"}}
         </div>
         <div class="menu-body">
+        {{if not .Restoring}}
+        {{if .NoCode}}<div class="status-alert status-warn" data-alert="account-nobackup">{{template "icon" "alert-circle"}}
+          <span>{{T "logins.nobackup"}} <a href="/profile?dialog=newmethod-backup-code">{{T "methods.nobackup.link"}}</a></span></div>{{end}}
         <a class="menu-item" href="/profile"{{if eq .Title "account.title"}} aria-current="page"{{end}}>{{template "icon" "account"}}{{T "user.profile"}}</a>
         {{if .Admin}}
         <a class="menu-item" href="/users"{{if or (eq .Title "users.title") (eq .Title "users.detail.title")}} aria-current="page"{{end}}>{{template "icon" "users"}}{{T "user.users"}}</a>
         <a class="menu-item" href="/events"{{if eq .Title "audit.server.title"}} aria-current="page"{{end}}>{{template "icon" "audit"}}{{T "user.events"}}</a>
+        {{end}}
         {{end}}
         <div class="menu-label">{{T "theme.label"}}</div>
         {{template "theme_switch" false}}
@@ -124,11 +128,12 @@
       <form data-session-step="login" hidden>
         <label for="session-user">{{T "login.username"}}</label>
         <input type="text" id="session-user" name="username" value="{{.User}}" autocomplete="username" spellcheck="false" autocapitalize="off" required>
-        <label for="session-pw">{{T "login.password"}}</label>
-        <input type="password" id="session-pw" name="password" autocomplete="current-password" required>
+        {{if .HasPassword}}<label for="session-pw">{{T "login.password"}}</label>
+        <input type="password" id="session-pw" name="password" autocomplete="current-password" required>{{end}}
         <div class="dialog-actions">
           {{if .PasskeyLogin}}<button type="button" class="secondary" data-session-passkey hidden>{{template "icon" "passkey"}}{{T "login.passkey"}}</button>{{end}}
-          <button type="submit">{{T "login.submit"}}</button>
+          {{if .KeyLogin}}<button type="button" class="secondary" data-session-key hidden>{{template "icon" "security_key"}}{{T "login.key"}}</button>{{end}}
+          {{if .HasPassword}}<button type="submit">{{T "login.submit"}}</button>{{end}}
         </div>
       </form>
       {{if $s.DBOpen}}
@@ -259,6 +264,14 @@
 </nav>
 {{end}}
 
+{{/* nav_restore: the sidebar's upper section while the user has to restore
+     their account, or to set up how they sign in: there is nothing else. */}}
+{{define "nav_restore"}}
+<nav class="nav-main" aria-label="{{T .Title}}">
+  <a href="/profile/restore" aria-current="page" title="{{T .Title}}">{{template "icon" "unlock"}}<span class="nav-label">{{T .Title}}</span></a>
+</nav>
+{{end}}
+
 {{/* nav_db: the sidebar's upper section inside a database. While the
      access is being restored there is nothing to go to. */}}
 {{define "nav_db"}}{{$cur := .Tab}}{{$db := .DB.Name}}
@@ -309,27 +322,41 @@
 {{/* dlgclosebutton: the close button in a dialog's top right corner. */}}
 {{define "dlgclosebutton"}}<form method="dialog" class="dialog-close"><button type="submit" class="icon-button" aria-label="{{T "dialog.close"}}" title="{{T "dialog.close"}}">{{template "icon" "close"}}</button></form>{{end}}
 
-{{/* dbdialogs: the database menu's dialogs and the authentication
-     dialog that changes to the options and unlock methods ask for. */}}
-{{define "dbdialogs"}}{{$h := .DB}}{{$db := $h.Name}}{{$csrf := .CSRF}}
-{{template "dlg" (dict "ID" "reauth" "Open" $h.Reauth "Error" $h.ReauthError "Icon" "lock" "Title" "reauth.title" "Sub" (T "reauth.help"))}}
-      <p class="approve-what" data-reauth-what{{if not $h.Approve}} hidden{{end}}>{{$h.ApproveText}}</p>
-      <p class="muted small" data-reauth-once{{if not $h.Approve}} hidden{{end}}>{{T "reauth.once"}}</p>
-      <p class="muted small" data-reauth-window{{if $h.Approve}} hidden{{end}}>{{T "reauth.window"}}</p>
+{{/* reauthdialog: asks who changes something to prove it is them, with a
+     password (Password) or a security key or passkey (Keys), below Base: the
+     database, or the user's account. Approve is the action that needs an
+     approval of its own, Text what it does; without one it confirms for a
+     while. */}}
+{{define "reauthdialog"}}
+{{template "dlg" (dict "ID" "reauth" "Open" .Open "Error" .Error "Icon" "lock" "Title" "reauth.title" "Sub" (T .Help))}}
+      <p class="approve-what" data-reauth-what{{if not .Approve}} hidden{{end}}>{{.Text}}</p>
+      <p class="muted small" data-reauth-once{{if not .Approve}} hidden{{end}}>{{T "reauth.once"}}</p>
+      <p class="muted small" data-reauth-window{{if .Approve}} hidden{{end}}>{{T "reauth.window"}}</p>
       <p class="error" role="alert" data-reauth-error hidden></p>
-      <form method="post" action="/db/{{$db}}/auth" data-reauth data-db="{{$db}}">
-        <input type="hidden" name="csrf" value="{{$csrf}}">
-        <input type="hidden" name="back" value="{{if $h.Reauth}}{{$h.HereURI}}{{else}}{{$h.Here}}{{end}}">
-        <input type="hidden" name="approve" value="{{$h.Approve}}">
-        {{if not $h.NoPassword}}<label for="reauth-pw">{{T "methods.confirm.password"}}</label>
+      <form method="post" action="{{.Base}}/auth" data-reauth data-base="{{.Base}}">
+        <input type="hidden" name="csrf" value="{{.CSRF}}">
+        <input type="hidden" name="back" value="{{if .Open}}{{.HereURI}}{{else}}{{.Here}}{{end}}">
+        <input type="hidden" name="approve" value="{{.Approve}}">
+        {{if .Password}}<label for="reauth-pw">{{T .Label}}</label>
         <input type="password" id="reauth-pw" name="password" autocomplete="current-password" required>{{end}}
         <div class="dialog-actions">
-          {{if $h.Keys}}<button type="button"{{if not $h.NoPassword}} class="secondary"{{end}} data-webauthn="confirm" data-reauth-key data-approve="{{$h.Approve}}" data-db="{{$db}}" data-csrf="{{$csrf}}" hidden>{{T "reauth.key"}}</button>{{end}}
-          {{if not $h.NoPassword}}<button type="submit">{{T "methods.confirm.submit"}}</button>{{end}}
+          {{if .Keys}}<button type="button"{{if .Password}} class="secondary"{{end}} data-webauthn="confirm" data-reauth-key data-approve="{{.Approve}}" data-base="{{.Base}}" data-csrf="{{.CSRF}}" hidden>{{T "reauth.key"}}</button>{{end}}
+          {{if .Password}}<button type="submit">{{T "methods.confirm.submit"}}</button>{{end}}
         </div>
       </form>
       <p class="error small" role="alert" data-webauthn-error data-cancelled="{{T "methods.error.cancelled"}}" data-failed="{{T "methods.error.webauthn"}}" hidden></p>
 {{template "dialogfoot"}}
+{{end}}
+
+{{/* accountreauth: the same for the pages that change accounts. */}}
+{{define "accountreauth"}}{{with .Data.Confirm}}{{template "reauthdialog" (dict "CSRF" $.CSRF "Base" .Base "Help" "account.confirm.help" "Label" "account.confirm.password"
+  "Open" .Open "Error" .Error "Approve" .Approve "Text" .Text "Password" .Password "Keys" .Keys "Here" .Here "HereURI" .HereURI)}}{{end}}{{end}}
+
+{{/* dbdialogs: the database menu's dialogs and the authentication
+     dialog that changes to the options and unlock methods ask for. */}}
+{{define "dbdialogs"}}{{$h := .DB}}{{$db := $h.Name}}{{$csrf := .CSRF}}
+{{template "reauthdialog" (dict "CSRF" $csrf "Base" (print "/db/" $db) "Help" "reauth.help" "Label" "methods.confirm.password"
+  "Open" $h.Reauth "Error" $h.ReauthError "Approve" $h.Approve "Text" $h.ApproveText "Password" (not $h.NoPassword) "Keys" $h.Keys "Here" $h.Here "HereURI" $h.HereURI)}}
 {{template "dlg" (dict "ID" "dbdlg-dump" "Open" (eq $h.Dialog "dump") "Error" $h.DialogError "Icon" "download" "Title" "dump.heading" "Sub" $h.Label)}}
       <p class="muted small">{{T "dump.help"}}</p>
       <form method="post" action="/db/{{$db}}/dump" data-dump-form data-approve="dump">
