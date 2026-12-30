@@ -73,6 +73,7 @@ type ceremony struct {
 	data    webauthn.SessionData
 	expires time.Time
 	client  string // who started it before signing in, "" afterwards
+	user    string // whose security key is asked for at the login, "" for nobody's
 
 	approve string // the action a confirmation approves
 

@@ -162,7 +162,7 @@ func TestPasskeyUpgrade(t *testing.T) {
 	if st, _ := upgrade(t, ts.URL, c3, csrf3, newSoftKey(true, false)); st != http.StatusForbidden {
 		t.Fatalf("lapsed upgrade: %d", st)
 	}
-	if n := srv.passkeys.Total(); n != 2 {
+	if n, _ := srv.passkeys.Total(); n != 2 {
 		t.Fatalf("%d passkeys", n)
 	}
 }
@@ -218,11 +218,7 @@ func TestPasskeyAutofillAndSignals(t *testing.T) {
 			macID = k.ID
 		}
 	}
-	resp, err = c.PostForm(ts.URL+"/passkeys/"+macID+"/delete", url.Values{"csrf": {csrf}, "password": {serverPassword}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	body(t, resp)
+	removeKey(t, ts.URL, c, csrf, macID, serverPassword)
 	r, _ = c.Get(ts.URL + "/profile")
 	if ids := acceptedIDs(t, pageSignal(t, body(t, r))); !slices.Equal(ids, sortedIDs(phone)) {
 		t.Fatalf("signal after removal: %v", ids)
@@ -244,8 +240,9 @@ func TestMLDSAServerPasskey(t *testing.T) {
 	ts, srv := newWebAuthnServer(t)
 	c := browser(ts)
 	csrf := login(t, ts, c)
-	_, _, raw := postJSON(t, c, ts.URL+"/passkeys/register/begin", csrf, "application/x-www-form-urlencoded",
-		[]byte(url.Values{"label": {"PQ"}, "password": {serverPassword}}.Encode()))
+	tok, _, _ := approveAccount(t, ts.URL, c, csrf, "methods/key", serverPassword)
+	_, _, raw := postJSON(t, c, ts.URL+"/profile/webauthn/register/begin", csrf, "application/x-www-form-urlencoded",
+		[]byte(url.Values{"type": {"passkey"}, "label": {"PQ"}, "approval": {tok}}.Encode()))
 	var opts struct {
 		PublicKey struct {
 			Params []struct {
@@ -262,7 +259,7 @@ func TestMLDSAServerPasskey(t *testing.T) {
 		t.Fatalf("hints: %v", opts.PublicKey.Hints)
 	}
 	pq := newMLDSAKey(t, false)
-	if st, out, _ := postJSON(t, c, ts.URL+"/passkeys/register/finish", csrf, "application/json", pq.create(t, raw)); st != http.StatusOK {
+	if st, out, _ := postJSON(t, c, ts.URL+"/profile/webauthn/register/finish", csrf, "application/json", pq.create(t, raw)); st != http.StatusOK {
 		t.Fatalf("register: %d %v", st, out)
 	}
 	if k, _ := srv.passkeys.ByCredential(pq.id); len(k.PublicKey) < 1312 {

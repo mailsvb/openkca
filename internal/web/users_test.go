@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"reflect"
 	"regexp"
 	"strings"
 	"testing"
@@ -27,10 +28,36 @@ type as struct {
 	csrf string
 }
 
+// userAction is the change to a user a form sent to path makes, "" for none
+// that needs an approval.
+func userAction(path string) string {
+	if path == "/users" {
+		return actUserCreate
+	}
+	rest, ok := strings.CutPrefix(path, "/users/")
+	id, what, _ := strings.Cut(rest, "/")
+	kind := map[string]string{"rename": actUserRename, "reset": actUserReset, "passkeys/remove": actUserPasskeys, "activate": actUserActivate, "delete": actUserDelete}[what]
+	if !ok || kind == "" {
+		return ""
+	}
+	return kind + id
+}
+
+// post sends a form. In user management, the field password is the
+// administrator's, who approves the change with it first.
 func (a as) post(path string, v url.Values) (*http.Response, string) {
 	a.t.Helper()
 	if v == nil {
 		v = url.Values{}
+	}
+	if action := userAction(path); action != "" && v.Has("password") {
+		tok, st, out := approveAccount(a.t, a.ts.URL, a.c, a.csrf, action, v.Get("password"))
+		if tok == "" && st != http.StatusNotFound {
+			msg, _ := out["error"].(string)
+			return &http.Response{StatusCode: st, Header: http.Header{}}, msg
+		}
+		v.Del("password")
+		v.Set("approval", tok)
 	}
 	v.Set("csrf", a.csrf)
 	r, err := a.c.PostForm(a.ts.URL+path, v)
@@ -94,12 +121,21 @@ func newManager(t *testing.T, srv *Server, admin as, name string) (auth.User, as
 func redeem(t *testing.T, ts *httptest.Server, token, pw string) as {
 	t.Helper()
 	c := browser(ts)
-	r, err := c.PostForm(ts.URL+"/welcome", url.Values{"token": {token}, "password": {pw}, "password2": {pw}})
+	r, err := c.PostForm(ts.URL+"/welcome", url.Values{"token": {token}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if body(t, r); r.StatusCode != http.StatusSeeOther || loc(r) != "/" {
+	if body(t, r); loc(r) != "/profile/restore" {
 		t.Fatalf("one-time link: %d %s", r.StatusCode, loc(r))
+	}
+	r, _ = c.Get(ts.URL + "/profile/restore")
+	m := csrfRE.FindStringSubmatch(body(t, r))
+	if m == nil {
+		t.Fatal("no page to set up the sign-in")
+	}
+	r, _ = c.PostForm(ts.URL+"/profile/restore", url.Values{"csrf": {m[1]}, "password": {pw}, "password2": {pw}})
+	if body(t, r); r.StatusCode != http.StatusSeeOther || loc(r) != "/" {
+		t.Fatalf("setting a password: %d %s", r.StatusCode, loc(r))
 	}
 	a := as{t: t, ts: ts, c: c}
 	a.csrf = a.csrfNow()
@@ -195,7 +231,7 @@ func TestAdministratorStays(t *testing.T) {
 			t.Errorf("%s: %d", what, r.StatusCode)
 		}
 	}
-	if after := srv.users.Admin(); after != before || !signedIn(t, ts.URL, admin.c) {
+	if after := srv.users.Admin(); !reflect.DeepEqual(after, before) || !signedIn(t, ts.URL, admin.c) {
 		t.Errorf("the administrator changed: %+v", after)
 	}
 	if r, _ := admin.get("/users/administrator"); loc(r) != "/profile" {
@@ -222,7 +258,7 @@ func TestUserLife(t *testing.T) {
 
 	// Every change needs a confirmation, and names are unique.
 	for want, v := range map[string]url.Values{
-		"Wrong password.":                        {"username": {"anna"}},
+		"Wrong password.":                        {"username": {"anna"}, "password": {"wrong"}},
 		"without spaces":                         {"username": {"a b"}, "password": {serverPassword}},
 		"There is a user with this name already": {"username": {"ADMIN"}, "password": {serverPassword}},
 	} {
@@ -250,19 +286,31 @@ func TestUserLife(t *testing.T) {
 		t.Error("no form for the link")
 	}
 	for range 2 {
-		if r, page := guest.post("/welcome", url.Values{"token": {m[2]}}); r.StatusCode != 200 || !strings.Contains(page, `value="anna"`) {
-			t.Fatalf("link: %d", r.StatusCode)
+		if r, _ := guest.post("/welcome", url.Values{"token": {m[2]}}); loc(r) != "/profile/restore" {
+			t.Fatalf("link: %d %s", r.StatusCode, loc(r))
 		}
+		_, page := guest.get("/profile/restore")
+		if !strings.Contains(page, "Welcome, anna") || strings.Contains(page, "data-restore-removed") {
+			t.Fatal("the page for a new user")
+		}
+		guest.csrf = csrfRE.FindStringSubmatch(page)[1]
 	}
-	if r, _ := guest.post("/welcome", url.Values{"token": {m[2]}, "password": {"short"}, "password2": {"short"}}); r.StatusCode != 422 {
-		t.Errorf("short password: %d", r.StatusCode)
+	// The administrator is asked before the link ends their session.
+	if r, page := admin.post("/welcome", url.Values{"token": {m[2]}}); r.StatusCode != 200 || !strings.Contains(page, "In this browser admin is signed in") {
+		t.Errorf("the link in the administrator's browser: %d", r.StatusCode)
 	}
-	if r, _ := guest.post("/welcome", url.Values{"token": {m[2]}, "password": {"password-1"}, "password2": {"password-2"}}); r.StatusCode != 422 {
-		t.Errorf("different passwords: %d", r.StatusCode)
+	if r, _ := guest.post("/profile/restore", url.Values{"password": {"short"}, "password2": {"short"}}); loc(r) != "/profile/restore?error=short" {
+		t.Errorf("short password: %s", loc(r))
+	}
+	if r, _ := guest.post("/profile/restore", url.Values{"password": {"password-1"}, "password2": {"password-2"}}); loc(r) != "/profile/restore?error=mismatch" {
+		t.Errorf("different passwords: %s", loc(r))
 	}
 	anna := redeem(t, ts, m[2], managerPassword)
-	if r, _ := guest.post("/welcome", url.Values{"token": {m[2]}, "password": {"password-1"}, "password2": {"password-1"}}); r.StatusCode != 403 {
+	if r, _ := guest.post("/welcome", url.Values{"token": {m[2]}}); r.StatusCode != 403 {
 		t.Errorf("the link worked twice: %d", r.StatusCode)
+	}
+	if signedIn(t, ts.URL, guest.c) {
+		t.Error("the other browser with the link is still signed in")
 	}
 
 	open := func(a as) {
@@ -311,7 +359,7 @@ func TestUserLife(t *testing.T) {
 	if _, page := tryLogin(t, ts, "anna.b", "wrong"); strings.Contains(page, "deactivated") {
 		t.Error("told somebody without the password that the user is deactivated")
 	}
-	if r, _ := admin.post("/users/"+u.ID+"/activate", nil); r.StatusCode != 401 {
+	if r, _ := admin.post("/users/"+u.ID+"/activate", nil); !strings.Contains(loc(r), "reauth=1") {
 		t.Errorf("activated without a confirmation: %d", r.StatusCode)
 	}
 	admin.post("/users/"+u.ID+"/activate", url.Values{"password": {serverPassword}})
@@ -351,7 +399,7 @@ func TestUserLife(t *testing.T) {
 			t.Error("a link is in the audit log")
 		}
 	}
-	for _, want := range []string{"server.user_create|admin (password)|anna", "server.user_password_set|anna (one-time link)|anna",
+	for _, want := range []string{"server.user_create|admin (password)|anna", "server.user_setup|anna (one-time link)|anna: password",
 		"server.user_rename|admin (password)|anna → anna.b", "server.user_sessions_end|admin (password)|anna.b: all",
 		"server.user_deactivate|admin (password)|anna.b", "server.user_activate|admin (password)|anna.b", "server.user_reset|admin (password)|anna.b",
 		"server.user_delete|admin (password)|anna.b", "server.login_failed|unknown|password: anna.b is deactivated"} {
@@ -398,7 +446,8 @@ func TestUsersApart(t *testing.T) {
 		t.Errorf("wrong user handle: %d", st)
 	}
 	ka, _ := srv.passkeys.ByCredential(mac.id)
-	if r, _ := anna.post("/passkeys/"+ka.ID+"/delete", url.Values{"password": {managerPassword}}); r.StatusCode != 404 || srv.passkeys.Total() != 2 {
+	r := removeKey(t, ts.URL, anna.c, anna.csrf, ka.ID, managerPassword)
+	if n, _ := srv.passkeys.Total(); r.StatusCode != 404 || n != 2 {
 		t.Errorf("anna removed the administrator's passkey: %d", r.StatusCode)
 	}
 
@@ -418,8 +467,9 @@ func TestUsersApart(t *testing.T) {
 		t.Error("bert signed somebody else out")
 	}
 	// Nor does a new password of one sign another out, or change theirs.
-	if r, _ := bert.post("/profile/password", url.Values{"new_password": {"password-bert"}, "new_password2": {"password-bert"}, "password": {managerPassword}}); r.StatusCode != 303 {
-		t.Fatalf("bert's password: %d", r.StatusCode)
+	tok, _, _ := approveAccount(t, ts.URL, bert.c, bert.csrf, "methods/password/password", managerPassword)
+	if r, _ := bert.post("/profile/methods/password/password", url.Values{"password": {"password-bert"}, "password2": {"password-bert"}, "approval": {tok}}); !strings.Contains(loc(r), "notice=password") {
+		t.Fatalf("bert's password: %s", loc(r))
 	}
 	if !signedIn(t, ts.URL, admin.c) || !signedIn(t, ts.URL, anna.c) {
 		t.Error("bert's new password signed somebody else out")

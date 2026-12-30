@@ -1,29 +1,29 @@
 {{/* restored: the access is restored; the new backup code, shown once. */}}
 {{template "head" .}}
-{{$db := .DB.Name}}{{$res := .Data.Restored}}
+{{$t := .Data.Texts}}{{$res := .Data.Restored}}
 <div class="restore"{{with .Data.Signal}} data-passkey-signal="{{.}}"{{end}}>
 <h1>{{T "restore.done.heading"}}</h1>
-<p class="notice" role="status">{{T "restore.done.text" $res.Method.Label}}</p>
+<p class="notice" role="status">{{T (print $t ".text") $res.Method.Label}}</p>
 {{template "newbackupcode" .}}
 <section class="card" aria-labelledby="restored-h">
   <h2 id="restored-h">{{T "restore.done.what"}}</h2>
   <ul class="restore-facts">
     <li data-restored-new>{{template "icon" "check-circle"}}
-      <div><strong>{{T "restore.done.new"}}</strong>
+      <div><strong>{{T (print $t ".new")}}</strong>
         <ul class="restore-methods"><li><span class="methodtype">{{template "icon" $res.Method.Type}}{{T (print "methods.type." $res.Method.Type)}}</span> <strong>{{$res.Method.Label}}</strong></li></ul></div></li>
     {{if $res.Removed}}<li data-restored-removed>{{template "icon" "trash"}}
-      <div><strong>{{T "restore.done.removed"}}</strong>
+      <div><strong>{{T (print $t ".removed")}}</strong>
         <ul class="restore-methods">{{range $res.Removed}}
           <li><span class="methodtype">{{template "icon" .Type}}{{T (print "methods.type." .Type)}}</span> <strong>{{.Label}}</strong></li>{{end}}
         </ul></div></li>{{end}}
-    {{if $res.Kept}}<li data-restored-kept>{{template "icon" "lock"}}
+    {{if eq $t "restore.done"}}{{if $res.Kept}}<li data-restored-kept>{{template "icon" "lock"}}
       <div><strong>{{T "restore.done.kept"}}</strong>
         <ul class="restore-methods">{{range $res.Kept}}
           <li><span class="methodtype">{{template "icon" .Type}}{{T (print "methods.type." .Type)}}</span> <strong>{{.Label}}</strong></li>{{end}}
-        </ul></div></li>{{end}}
+        </ul></div></li>{{end}}{{end}}
   </ul>
-  <p class="muted small">{{T "restore.done.rekey"}}</p>
+  <p class="muted small">{{T (print $t ".rekey")}}</p>
 </section>
-<div class="actions"><a class="button" href="/db/{{$db}}/">{{T "restore.done.open"}}</a><a class="button secondary" href="/db/{{$db}}/methods">{{T "methods.title"}}</a></div>
+<div class="actions"><a class="button" href="{{.Data.Next}}">{{T (print $t ".open")}}</a><a class="button secondary" href="{{.Data.MethodsPage}}">{{T (print $t ".methods")}}</a></div>
 </div>
 {{template "foot" .}}

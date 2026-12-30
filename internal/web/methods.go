@@ -24,6 +24,12 @@ type methodRow struct {
 	// Last means that it cannot be removed: nothing else would open the
 	// database any more (lastLogin).
 	Last bool
+	// Unknown means that nobody recorded whether it was ever used (a user's
+	// password from before that was kept).
+	Unknown bool
+	// Fixed means that it has no name of its own (a user's password and
+	// backup code).
+	Fixed bool
 	// Unused is a background method the configuration file no longer
 	// opens the database with.
 	Unused bool
@@ -81,11 +87,12 @@ func (s *Server) methodsData(r *http.Request) (map[string]any, error) {
 		return nil, err
 	}
 	data := map[string]any{
+		"Base": "/db/" + ds.DBName, "Texts": "methods", "Approval": q.Get("approval"), "CodeFile": ds.DBName + "-backup-code.txt",
 		"Methods": rows, "Backup": backup, "Passwords": passwords, "Keys": keys,
 		"MaxPasswords": store.MaxPasswords, "MaxKeys": store.MaxWebAuthn, "MaxLabel": store.MaxLabelLength,
 		"WebAuthn": s.webauthn != nil, "MinLen": store.MinPasswordLen,
-		"Dialog": q.Get("dialog"), "DialogError": methodErrorKey(q.Get("error")),
-		"NewCards": cards, "NewOff": off, "NewKinds": newMethodKinds, "NewStep": newMethodStep(q.Get("dialog")),
+		"MethodDialog": q.Get("dialog"), "MethodError": methodErrorKey(q.Get("error")),
+		"NewCards": cards, "NewOff": off, "KindHelp": map[string]string{}, "NewKinds": newMethodKinds, "NewStep": newMethodStep(q.Get("dialog")),
 		"Signal": signal, "Background": cfg != "", "ConfigFile": s.cfg.ConfigFile, "LastPassword": passwords == 1,
 	}
 	if f, ok := s.cfg.Background.Failure(ds.DBName); ok {
@@ -126,9 +133,6 @@ func (s *Server) methodsSignal(r *http.Request, h *store.Handle, ms []db.UnlockM
 // serverPasskeyOwner returns the username of whose server passkey credID
 // is; gone means that it was removed.
 func (s *Server) serverPasskeyOwner(credID []byte) (username string, gone bool) {
-	if s.passkeys == nil {
-		return "", true
-	}
 	k, ok := s.passkeys.ByCredential(credID)
 	if !ok {
 		return "", true
@@ -140,9 +144,6 @@ func (s *Server) serverPasskeyOwner(credID []byte) (username string, gone bool) 
 // ownServerPasskey reports whether credID is a server passkey of who is
 // signed in.
 func (s *Server) ownServerPasskey(r *http.Request, credID []byte) bool {
-	if s.passkeys == nil {
-		return false
-	}
 	k, ok := s.passkeys.ByCredential(credID)
 	return ok && k.User == serverSession(r).User
 }
@@ -150,7 +151,7 @@ func (s *Server) ownServerPasskey(r *http.Request, credID []byte) bool {
 // serverPasskeysFree counts the user's server passkeys that do not open
 // the database yet (ms are its unlock methods).
 func (s *Server) serverPasskeysFree(r *http.Request, ms []db.UnlockMethod) int {
-	if s.webauthn == nil || s.passkeys == nil {
+	if s.webauthn == nil {
 		return 0
 	}
 	return len(s.serverSlotsFree(s.currentUser(r), ms).creds)
@@ -204,7 +205,7 @@ func (s *Server) newMethodCards(r *http.Request, passwords, keys int, backup boo
 		}
 	}
 	if _, ok := off["server-passkey"]; !ok && serverFree == 0 {
-		if s.passkeys == nil || s.passkeys.Count(serverSession(r).User) == 0 {
+		if s.passkeys.Count(serverSession(r).User) == 0 {
 			off["server-passkey"] = pr.T("methods.new.server-passkey.none")
 		} else {
 			off["server-passkey"] = pr.T("methods.error.serverpasskey_all")
@@ -270,7 +271,7 @@ func (s *Server) newMethodPage(w http.ResponseWriter, r *http.Request) {
 
 // methodErrors are the unlock method errors a page may show.
 var methodErrors = map[string]bool{"confirm": true, "confirm_password": true, "mismatch": true, "short": true,
-	"label": true, "toomany": true, "last": true, "configured": true, "notpassword": true,
+	"label": true, "toomany": true, "last": true, "last_login": true, "duplicate": true, "haspassword": true, "configured": true, "notpassword": true,
 	"background": true, "rekey_password": true, "approve": true, "ratelimit": true,
 	"background_on": true, "background_off": true, "background_unavailable": true, "config": true, "password_file": true}
 

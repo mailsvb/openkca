@@ -67,7 +67,7 @@ func TestMessageKeys(t *testing.T) {
 			keys = append(keys, m[1])
 		}
 	}
-	goKeyRE := regexp.MustCompile(`"((?:approve|login|dblogin|error|keycheck|status|session|sessions|private|options|databases|tab|editor|newkey|newsshkey|sshkey|newpgpkey|pgpkey|dbpw|item|keypw|create|import|ca|rev|crlgen|renew|oid|trash|audit|converted|converting|methods|connector|passkeys|account|users|welcome|home|stats|newdb|inspect|setup|acme)\.[a-z_.]*[a-z])"`)
+	goKeyRE := regexp.MustCompile(`"((?:approve|login|dblogin|logins|restore|error|keycheck|status|session|sessions|private|options|databases|tab|editor|newkey|newsshkey|sshkey|newpgpkey|pgpkey|dbpw|item|keypw|create|import|ca|rev|crlgen|renew|oid|trash|audit|converted|converting|methods|connector|passkeys|account|users|welcome|home|stats|newdb|inspect|setup|acme)\.[a-z_.]*[a-z])"`)
 	gofiles, _ := filepath.Glob("*.go")
 	for _, f := range gofiles {
 		if strings.HasSuffix(f, "_test.go") {
@@ -75,7 +75,11 @@ func TestMessageKeys(t *testing.T) {
 		}
 		src, _ := os.ReadFile(f)
 		for _, m := range goKeyRE.FindAllStringSubmatch(string(src), -1) {
-			keys = append(keys, m[1])
+			switch m[1] {
+			case "restore.done", "restore.account", "restore.account.done", "restore.invite": // begin keys (.Data.Texts)
+			default:
+				keys = append(keys, m[1])
+			}
 		}
 	}
 	for _, tab := range append(tabs, "options") {
@@ -185,7 +189,8 @@ func TestMessageKeys(t *testing.T) {
 		"acme.order_accept", "acme.order_reject", "acme.order_delete", "acme.authorization_deactivate",
 		"audit.key", "audit.verify", "audit.export", "crl.auto_failed", "key.unlock_failed", "database.background_on",
 		"database.background_off", "database.approve", "server.start", "server.stop", "server.login", "server.login_failed", "server.logout",
-		"server.passkey_add", "server.passkey_remove", "server.passkey_clone_warning", "server.session_refused", "server.database_create",
+		"server.passkey_add", "server.passkey_remove", "server.passkey_clone_warning", "server.passkey_rename", "server.password_change", "server.password_remove",
+		"server.backup_code", "server.backup_code_remove", "server.restore", "server.user_setup", "server.user_reset", "server.session_refused", "server.database_create",
 		"server.database_upload", "server.database_import", "ocsp.responder", "ocsp.mode"} {
 		if audit.Category(a) == "" {
 			t.Errorf("the audit action %s has no category", a)
@@ -222,6 +227,33 @@ func TestMessageKeys(t *testing.T) {
 	}
 	for e := range methodErrors {
 		keys = append(keys, "methods.error."+e)
+	}
+	// What differs between a database and an account (.Data.Texts).
+	for _, t := range []string{"methods", "logins"} {
+		for _, k := range []string{"new.title", "new.intro", "addkey.help", "backup.help", "remove.text", "remove.help", "remove.lastpassword", "error.last"} {
+			keys = append(keys, t+"."+k)
+		}
+	}
+	for _, k := range accountMethodKinds {
+		keys = append(keys, "methods.new."+k, "logins.new."+k+".help")
+	}
+	for _, t := range []string{"restore", "restore.account", "restore.invite"} {
+		for _, k := range []string{"heading", "intro", "choose", "new.password.help", "leave", "leave.help"} {
+			keys = append(keys, t+"."+k)
+		}
+		if t != "restore.invite" {
+			for _, k := range []string{"removed", "removed.none", "others", "others.help", "reminder", "done.text", "done.new", "done.removed",
+				"done.rekey", "done.open", "done.methods"} {
+				keys = append(keys, t+"."+k)
+			}
+		}
+	}
+	for _, k := range restoreKinds {
+		keys = append(keys, "restore.new."+k, "restore.submit."+k, "restore.invite.submit."+k)
+	}
+	keys = append(keys, "restore.error.cancelled", "restore.invite.error.cancelled")
+	for _, n := range profileNotices {
+		keys = append(keys, n)
 	}
 	for _, ps := range []pickerSpec{certKeys, sshKeys, pgpKeys} {
 		for _, f := range ps.Families {

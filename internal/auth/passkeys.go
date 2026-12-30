@@ -2,44 +2,50 @@ package auth
 
 import (
 	"bytes"
-	"crypto/rand"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
+	"slices"
 	"strings"
-	"sync"
 	"time"
 )
 
-// PasskeysFile is the file in the state folder that holds the users'
-// passkeys for the server login.
-const PasskeysFile = "server-passkeys.json"
-
-// MaxPasskeys is the most passkeys a user can have.
+// MaxPasskeys is the most passkeys and security keys a user can have
+// together.
 const MaxPasskeys = 32
 
-// MaxPasskeyLabel is the longest passkey name, in characters.
+// MaxPasskeyLabel is the longest name of a passkey or security key, in
+// characters.
 const MaxPasskeyLabel = 64
 
-// PRFSaltLen is the length of the salt every server passkey login asks the
-// passkey's PRF for.
-const PRFSaltLen = 32
+// The types of a Passkey. They are the names of the same unlock methods of
+// a database.
+const (
+	TypePasskey     = "passkey"
+	TypeSecurityKey = "security_key"
+)
 
-// Errors of PasskeyStore.Add.
+// Errors of adding a passkey or security key.
 var (
 	ErrPasskeyLabel     = errors.New("passkey name missing or too long")
 	ErrPasskeyDuplicate = errors.New("a passkey with this name already exists")
 	ErrPasskeyKnown     = errors.New("this passkey is already registered")
 	ErrPasskeyTooMany   = errors.New("too many passkeys")
+	ErrNoPasskey        = errors.New("there is no such passkey")
 )
 
-// Passkey is a WebAuthn credential that logs in to the server. It holds
-// only public data: the credential's ID and public key.
+// Passkey is a WebAuthn credential that signs a user in to the server: a
+// passkey, which says itself whose it is, or a security key, which is used
+// with the username. It holds only public data: the credential's ID and
+// public key.
 type Passkey struct {
 	ID           string    `json:"id"`             // random, names it in URLs
-	User         string    `json:"user,omitempty"` // the ID of the user it signs in
+	Type         string    `json:"type,omitempty"` // TypeSecurityKey, else a passkey
+	User         string    `json:"-"`              // the ID of the user it signs in
 	Label        string    `json:"label"`
 	CredentialID []byte    `json:"credential_id"`
 	PublicKey    []byte    `json:"public_key"`
@@ -51,27 +57,8 @@ type Passkey struct {
 	LastUsed     time.Time `json:"last_used,omitzero"`
 }
 
-type passkeyFile struct {
-	// UserID is the administrator's user handle in a file from before
-	// there were several users; it moves to Handles.
-	UserID []byte `json:"user_id,omitempty"`
-	// Handles are the users' WebAuthn user handles, by user ID: every
-	// passkey is registered for its user's.
-	Handles map[string][]byte `json:"user_handles"`
-	// PRFSalt is what every server passkey login evaluates the passkey's
-	// PRF over (a discoverable login cannot ask for one per passkey). A
-	// database that opens with a server passkey stores it in its unlock
-	// method, so it never changes. It is not secret.
-	PRFSalt  []byte    `json:"prf_salt,omitempty"`
-	Passkeys []Passkey `json:"passkeys"`
-}
-
-// PasskeyStore keeps the users' passkeys in a JSON file.
-type PasskeyStore struct {
-	path string
-	mu   sync.Mutex
-	f    passkeyFile
-}
+// SecurityKey reports whether it is a security key.
+func (k *Passkey) SecurityKey() bool { return k.Type == TypeSecurityKey }
 
 // ValidPasskeyLabel trims a passkey name and reports whether it can be used.
 func ValidPasskeyLabel(label string) (string, bool) {
@@ -80,258 +67,286 @@ func ValidPasskeyLabel(label string) (string, bool) {
 	return label, n > 0 && n <= MaxPasskeyLabel
 }
 
-// OpenPasskeys loads the passkeys from data/.openkca/server-passkeys.json.
-// A missing file means none; a file that cannot be read is an error.
-func OpenPasskeys(dataDir string) (*PasskeyStore, error) {
-	p := &PasskeyStore{path: filepath.Join(dataDir, StateDir, PasskeysFile)}
-	b, err := os.ReadFile(p.path)
-	exists := err == nil
-	switch {
-	case errors.Is(err, os.ErrNotExist):
-	case err != nil:
-		return nil, err
-	default:
-		if err := json.Unmarshal(b, &p.f); err != nil {
-			return nil, fmt.Errorf("%s: %w", p.path, err)
-		}
-		if p.f.UserID != nil && p.f.Handles == nil {
-			p.f.Handles, p.f.UserID = map[string][]byte{AdministratorID: p.f.UserID}, nil
-			for i := range p.f.Passkeys {
-				p.f.Passkeys[i].User = AdministratorID
-			}
-		}
-		for _, h := range p.f.Handles {
-			if len(h) != handleLen {
-				return nil, fmt.Errorf("%s: invalid user handle", p.path)
-			}
-		}
-		if p.f.PRFSalt != nil && len(p.f.PRFSalt) != PRFSaltLen {
-			return nil, fmt.Errorf("%s: invalid prf_salt", p.path)
-		}
-		for i := range p.f.Passkeys {
-			k := &p.f.Passkeys[i]
-			if k.ID == "" || len(k.CredentialID) == 0 || len(k.PublicKey) == 0 || p.f.Handles[k.User] == nil {
-				return nil, fmt.Errorf("%s: passkey %d is incomplete", p.path, i+1)
-			}
-		}
-	}
-	if p.f.Handles == nil {
-		p.f.Handles = map[string][]byte{}
-	}
-	if p.f.PRFSalt == nil {
-		p.f.PRFSalt = make([]byte, PRFSaltLen)
-		if _, err := rand.Read(p.f.PRFSalt); err != nil {
-			return nil, err
-		}
-		// A file from before the salt gets it now: the logins from here
-		// on ask for it. Without a file it is saved with the first passkey.
-		if exists {
-			if err := p.save(); err != nil {
-				return nil, err
-			}
-		}
-	}
-	return p, nil
-}
-
 // handleLen is the length of a user handle.
 const handleLen = 16
 
-// Handle returns a user's WebAuthn user handle, a new random one at first:
-// it is saved with their first passkey.
-func (p *PasskeyStore) Handle(user string) []byte {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	h := p.f.Handles[user]
-	if h == nil {
-		h = make([]byte, handleLen)
-		if _, err := rand.Read(h); err != nil {
-			panic(err)
-		}
-		p.f.Handles[user] = h
-	}
-	return bytes.Clone(h)
-}
-
-// KnownHandle reports whether handle belongs to a user.
-func (p *PasskeyStore) KnownHandle(handle []byte) bool {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	for _, h := range p.f.Handles {
-		if bytes.Equal(h, handle) {
-			return true
-		}
-	}
-	return false
-}
-
-// PRFSalt returns the salt every server passkey login asks the passkey's
-// PRF for.
-func (p *PasskeyStore) PRFSalt() []byte {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return bytes.Clone(p.f.PRFSalt)
-}
-
-// List returns a copy of a user's passkeys, oldest first.
-func (p *PasskeyStore) List(user string) []Passkey {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return p.of(user)
-}
-
-func (p *PasskeyStore) of(user string) []Passkey {
-	var out []Passkey
-	for _, k := range p.f.Passkeys {
-		if k.User == user {
-			out = append(out, k)
-		}
-	}
-	return out
-}
-
-// Total returns the number of passkeys of all users.
-func (p *PasskeyStore) Total() int {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return len(p.f.Passkeys)
-}
-
-// Count returns the number of a user's passkeys.
-func (p *PasskeyStore) Count(user string) int { return len(p.List(user)) }
-
-// HasLabel reports whether a passkey of the user has this name
-// (case-insensitive).
-func (p *PasskeyStore) HasLabel(user, label string) bool {
-	return hasLabel(p.List(user), label)
-}
-
-func hasLabel(list []Passkey, label string) bool {
-	for i := range list {
-		if strings.EqualFold(list[i].Label, label) {
-			return true
-		}
-	}
-	return false
-}
-
-// Add stores a new passkey of k.User and returns it with its ID.
-func (p *PasskeyStore) Add(k Passkey) (Passkey, error) {
-	label, ok := ValidPasskeyLabel(k.Label)
-	if !ok {
+// newKey checks a new key and gives it its ID.
+func newKey(k Passkey) (Passkey, error) {
+	var ok bool
+	if k.Label, ok = ValidPasskeyLabel(k.Label); !ok {
 		return k, ErrPasskeyLabel
 	}
-	k.Label = label
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if p.f.Handles[k.User] == nil {
-		return k, errors.New("the passkey has no user")
-	}
-	own := p.of(k.User)
-	if len(own) >= MaxPasskeys {
-		return k, ErrPasskeyTooMany
-	}
-	if hasLabel(own, label) {
-		return k, ErrPasskeyDuplicate
-	}
-	for i := range p.f.Passkeys {
-		if bytes.Equal(p.f.Passkeys[i].CredentialID, k.CredentialID) {
-			return k, ErrPasskeyKnown
-		}
+	if k.Type != TypeSecurityKey {
+		k.Type = TypePasskey
 	}
 	k.ID = NewID()[:22]
 	if k.Created.IsZero() {
 		k.Created = time.Now().UTC()
 	}
-	old := p.f.Passkeys
-	p.f.Passkeys = append(append([]Passkey(nil), old...), k)
-	if err := p.save(); err != nil {
-		p.f.Passkeys = old
-		return k, err
-	}
 	return k, nil
 }
 
-// Remove deletes the user's passkey with this ID and returns it.
-func (p *PasskeyStore) Remove(user, id string) (Passkey, bool, error) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	for i := range p.f.Passkeys {
-		k := p.f.Passkeys[i]
-		if k.ID != id || k.User != user {
-			continue
-		}
-		old := p.f.Passkeys
-		p.f.Passkeys = append(append([]Passkey(nil), old[:i]...), old[i+1:]...)
-		if err := p.save(); err != nil {
-			p.f.Passkeys = old
-			return k, false, err
-		}
-		return k, true, nil
-	}
-	return Passkey{}, false, nil
+// PasskeyStore is the passkeys and security keys of a UserStore's users.
+type PasskeyStore struct{ s *UserStore }
+
+// Passkeys returns the users' passkeys and security keys.
+func (s *UserStore) Passkeys() *PasskeyStore { return &PasskeyStore{s} }
+
+// KnownHandle reports whether handle belongs to a user.
+func (p *PasskeyStore) KnownHandle(handle []byte) bool {
+	p.s.mu.Lock()
+	defer p.s.mu.Unlock()
+	return slices.ContainsFunc(p.s.f.Users, func(u User) bool { return len(handle) > 0 && bytes.Equal(u.Handle, handle) })
 }
 
-// RemoveUser deletes everything of a user who was removed.
-func (p *PasskeyStore) RemoveUser(user string) error {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	h, ok := p.f.Handles[user]
-	if !ok {
+// PRFSalt returns the salt every login with a passkey or security key asks
+// its PRF for.
+func (p *PasskeyStore) PRFSalt() []byte {
+	p.s.mu.Lock()
+	defer p.s.mu.Unlock()
+	return bytes.Clone(p.s.f.PRFSalt)
+}
+
+// List returns a user's passkeys and security keys, oldest first.
+func (p *PasskeyStore) List(user string) []Passkey {
+	u, _ := p.s.ByID(user)
+	return slices.Clone(u.Keys)
+}
+
+// Total returns the number of passkeys and of security keys of all users.
+func (p *PasskeyStore) Total() (passkeys, securityKeys int) {
+	p.s.mu.Lock()
+	defer p.s.mu.Unlock()
+	for _, u := range p.s.f.Users {
+		for i := range u.Keys {
+			if u.Keys[i].SecurityKey() {
+				securityKeys++
+			} else {
+				passkeys++
+			}
+		}
+	}
+	return passkeys, securityKeys
+}
+
+// Count returns the number of a user's passkeys and security keys.
+func (p *PasskeyStore) Count(user string) int {
+	u, _ := p.s.ByID(user)
+	return len(u.Keys)
+}
+
+// HasLabel reports whether a key of the user has this name.
+func (p *PasskeyStore) HasLabel(user, label string) bool {
+	u, _ := p.s.ByID(user)
+	return u.HasLabel(label)
+}
+
+// Add stores a new passkey or security key of k.User and returns it with
+// its ID.
+func (p *PasskeyStore) Add(k Passkey) (Passkey, error) {
+	k, err := newKey(k)
+	if err != nil {
+		return k, err
+	}
+	if _, known := p.ByCredential(k.CredentialID); known {
+		return k, ErrPasskeyKnown
+	}
+	err = p.s.update(k.User, func(u *User) error {
+		switch {
+		case len(u.Keys) >= MaxPasskeys:
+			return ErrPasskeyTooMany
+		case u.HasLabel(k.Label):
+			return ErrPasskeyDuplicate
+		}
+		u.Keys = append(u.Keys, k)
 		return nil
-	}
-	old := p.f.Passkeys
-	p.f.Passkeys = nil
-	for _, k := range old {
-		if k.User != user {
-			p.f.Passkeys = append(p.f.Passkeys, k)
-		}
-	}
-	delete(p.f.Handles, user)
-	if len(old) == len(p.f.Passkeys) {
-		return nil // at most a handle that was never saved, or is of no use
-	}
-	if err := p.save(); err != nil {
-		p.f.Passkeys, p.f.Handles[user] = old, h
-		return err
-	}
-	return nil
+	})
+	return k, err
 }
 
-// ByCredential returns the passkey with this credential ID.
+// Rename gives a user's passkey or security key another name.
+func (p *PasskeyStore) Rename(user, id, label string) error {
+	label, ok := ValidPasskeyLabel(label)
+	if !ok {
+		return ErrPasskeyLabel
+	}
+	return p.s.update(user, func(u *User) error {
+		i := slices.IndexFunc(u.Keys, func(k Passkey) bool { return k.ID == id })
+		if i < 0 {
+			return ErrNoPasskey
+		}
+		if u.HasLabel(label) && !strings.EqualFold(u.Keys[i].Label, label) {
+			return ErrPasskeyDuplicate
+		}
+		u.Keys[i].Label = label
+		return nil
+	})
+}
+
+// Remove deletes those of the user's passkeys and security keys whose IDs
+// are given, and returns them. What the user can sign in with last stays:
+// then nothing is removed (ErrLastLogin).
+func (p *PasskeyStore) Remove(user string, ids ...string) (removed []Passkey, err error) {
+	err = p.s.update(user, func(u *User) error {
+		var keep []Passkey
+		removed = nil
+		for _, k := range u.Keys {
+			if slices.Contains(ids, k.ID) {
+				removed = append(removed, k)
+			} else {
+				keep = append(keep, k)
+			}
+		}
+		if len(removed) == 0 {
+			return ErrNoPasskey
+		}
+		u.Keys = keep
+		if u.Logins() == 0 {
+			return ErrLastLogin
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return removed, nil
+}
+
+// ByCredential returns the passkey or security key with this credential ID.
 func (p *PasskeyStore) ByCredential(credID []byte) (Passkey, bool) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	for i := range p.f.Passkeys {
-		if bytes.Equal(p.f.Passkeys[i].CredentialID, credID) {
-			return p.f.Passkeys[i], true
+	p.s.mu.Lock()
+	defer p.s.mu.Unlock()
+	for _, u := range p.s.f.Users {
+		for i := range u.Keys {
+			if bytes.Equal(u.Keys[i].CredentialID, credID) {
+				return u.Keys[i], true
+			}
 		}
 	}
 	return Passkey{}, false
 }
 
-// Used records a login with a passkey: its new signature counter and the
-// time.
-func (p *PasskeyStore) Used(credID []byte, signCount uint32) error {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	for i := range p.f.Passkeys {
-		k := &p.f.Passkeys[i]
-		if bytes.Equal(k.CredentialID, credID) {
-			k.SignCount, k.LastUsed = signCount, time.Now().UTC()
-			return p.save()
+// Used records a login with a key: its new signature counter and the time.
+func (p *PasskeyStore) Used(k Passkey, signCount uint32) error {
+	return p.s.update(k.User, func(u *User) error {
+		for i := range u.Keys {
+			if u.Keys[i].ID == k.ID {
+				u.Keys[i].SignCount, u.Keys[i].LastUsed = signCount, time.Now().UTC()
+			}
 		}
-	}
-	return nil
+		return nil
+	})
 }
 
-func (p *PasskeyStore) save() error {
-	b, err := json.MarshalIndent(&p.f, "", "  ")
+// LoginKeys returns the IDs of the security keys that sign in the user with
+// this name, and the user. For a name without any it makes some up, always
+// the same ones, and returns no user: whoever asks cannot tell whether
+// there is such a user, or whether they have a security key.
+func (p *PasskeyStore) LoginKeys(username string) (ids [][]byte, u User, ok bool) {
+	u, ok = p.s.byName(username)
+	for i := range u.Keys {
+		if u.Keys[i].SecurityKey() {
+			ids = append(ids, u.Keys[i].CredentialID)
+		}
+	}
+	if len(ids) > 0 {
+		return ids, u, ok
+	}
+	// As long as real ones, which differ by model.
+	lens := map[int]bool{}
+	p.s.mu.Lock()
+	for _, o := range p.s.f.Users {
+		for i := range o.Keys {
+			if o.Keys[i].SecurityKey() {
+				lens[len(o.Keys[i].CredentialID)] = true
+			}
+		}
+	}
+	key := p.s.f.DecoyKey
+	p.s.mu.Unlock()
+	all := []int{}
+	for n := range lens {
+		all = append(all, n)
+	}
+	slices.Sort(all)
+	if len(all) == 0 {
+		all = []int{48}
+	}
+	name, _ := ValidUsername(username)
+	random := func(n int) (out []byte) {
+		for i := uint32(0); len(out) < n; i++ {
+			m := hmac.New(sha256.New, key)
+			m.Write(binary.BigEndian.AppendUint32(nil, i))
+			m.Write([]byte(foldName(name)))
+			out = m.Sum(out)
+		}
+		return out[:n]
+	}
+	b := random(2 + 2*all[len(all)-1])
+	n := all[int(b[0])%len(all)]
+	ids = append(ids, b[2:2+n])
+	if b[1]&3 == 0 { // some people have a second one
+		ids = append(ids, b[2+n:2+2*n])
+	}
+	return ids, User{}, false
+}
+
+// oldPasskeysFile held the passkeys until version 2 of the users' file.
+const oldPasskeysFile = "server-passkeys.json"
+
+type oldPasskeys struct {
+	Handles  map[string][]byte
+	PRFSalt  []byte
+	Passkeys []Passkey
+}
+
+// readOldPasskeys reads the passkeys of a version 1 installation, nil when
+// there are none. A file that cannot be read is an error.
+func readOldPasskeys(path string) (*oldPasskeys, error) {
+	b, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
 	if err != nil {
-		return err
+		return nil, err
 	}
-	if err := os.MkdirAll(filepath.Dir(p.path), 0o700); err != nil {
-		return err
+	var f struct {
+		// UserID is the administrator's user handle in a file from before
+		// there were several users.
+		UserID   []byte            `json:"user_id"`
+		Handles  map[string][]byte `json:"user_handles"`
+		PRFSalt  []byte            `json:"prf_salt"`
+		Passkeys []struct {
+			Passkey
+			User string `json:"user"`
+		} `json:"passkeys"`
 	}
-	return writeFileAtomic(p.path, append(b, '\n'), 0o600)
+	if err := json.Unmarshal(b, &f); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	old := &oldPasskeys{Handles: f.Handles, PRFSalt: f.PRFSalt}
+	alone := f.UserID != nil && f.Handles == nil
+	if alone {
+		old.Handles = map[string][]byte{AdministratorID: f.UserID}
+	}
+	for _, h := range old.Handles {
+		if len(h) != handleLen {
+			return nil, fmt.Errorf("%s: invalid user handle", path)
+		}
+	}
+	if f.PRFSalt != nil && len(f.PRFSalt) != secretLen {
+		return nil, fmt.Errorf("%s: invalid prf_salt", path)
+	}
+	for i, k := range f.Passkeys {
+		k.Passkey.User = k.User
+		if alone {
+			k.Passkey.User = AdministratorID
+		}
+		if k.ID == "" || len(k.CredentialID) == 0 || len(k.PublicKey) == 0 || old.Handles[k.Passkey.User] == nil {
+			return nil, fmt.Errorf("%s: passkey %d is incomplete", path, i+1)
+		}
+		k.Passkey.Type = TypePasskey
+		old.Passkeys = append(old.Passkeys, k.Passkey)
+	}
+	return old, nil
 }

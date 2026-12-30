@@ -228,12 +228,14 @@ func TestRemovalEndsSessions(t *testing.T) {
 	}
 
 	id := srv.passkeys.List(auth.AdministratorID)[0].ID
-	r = form("/passkeys/"+id+"/delete", url.Values{})
-	if p := body(t, r); r.StatusCode != http.StatusUnauthorized || srv.passkeys.Total() != 1 ||
-		!strings.Contains(p, `id="dlg-remove-`+id+`" aria-labelledby="dlg-remove-`+id+`-h" open`) || !strings.Contains(p, "Wrong password") {
-		t.Fatalf("removed without the password, or the dialog does not say why: %d", r.StatusCode)
+	r = form("/profile/methods/"+id+"/remove", url.Values{"dialog": {"method-" + id}})
+	body(t, r)
+	if l := loc(r); srv.passkeys.Count(auth.AdministratorID) != 1 || !strings.HasPrefix(l, "/profile?dialog=method-"+id+"&reauth=1&approve=") {
+		t.Fatalf("removed without an approval: %s", l)
+	} else if r, _ = c.Get(ts.URL + l); !strings.Contains(body(t, r), `id="reauth" aria-labelledby="reauth-h" open`) {
+		t.Fatal("the page does not ask for the approval")
 	}
-	form("/passkeys/"+id+"/delete", url.Values{"password": {serverPassword}})
+	removeKey(t, ts.URL, c, csrf, id, serverPassword)
 	if signedIn(t, ts.URL, b) {
 		t.Error("still signed in with the removed passkey")
 	}

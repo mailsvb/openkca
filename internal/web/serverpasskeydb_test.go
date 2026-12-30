@@ -220,7 +220,7 @@ func TestServerPasskeyOpensDatabases(t *testing.T) {
 	// Removed from the server login: it opens nothing any more, and the
 	// method says so.
 	k, _ := srv.passkeys.ByCredential(mac.id)
-	form("/passkeys/"+k.ID+"/delete", url.Values{"password": {serverPassword}})
+	removeKey(t, ts.URL, c, csrf, k.ID, serverPassword)
 	if st, _ := passkeySignIn(t, ts.URL, browser(ts), mac); st != http.StatusUnauthorized {
 		t.Fatalf("removed passkey signed in: %d", st)
 	}
@@ -254,7 +254,7 @@ func TestServerPasskeyCardOff(t *testing.T) {
 	r, _ := c.Get(ts.URL + "/db/solo/methods")
 	page := body(t, r)
 	if !strings.Contains(page, `purpose-off" aria-disabled="true" data-kind="server-passkey"`) ||
-		!strings.Contains(page, `class="icon-button purpose-why" data-why="The server login has no passkey yet.`) {
+		!strings.Contains(page, `class="icon-button purpose-why" data-why="Your account has no passkey or security key yet.`) {
 		t.Fatal("server passkey card not disabled without server passkeys")
 	}
 	if st, _, _ := postJSON(t, c, ts.URL+"/db/solo/webauthn/server/begin", csrf, "", nil); st != http.StatusNotFound {

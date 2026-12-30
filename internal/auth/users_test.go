@@ -70,7 +70,7 @@ func TestAdministrator(t *testing.T) {
 
 	// Nothing takes the administrator's account away.
 	for what, err := range map[string]error{"remove": running.Remove(AdministratorID), "disable": running.SetDisabled(AdministratorID, true),
-		"invite": func() error { _, _, err := running.Invite(AdministratorID); return err }()} {
+		"reset": func() error { _, _, err := running.Reset(AdministratorID); return err }()} {
 		if !errors.Is(err, ErrAdministrator) {
 			t.Errorf("%s: %v", what, err)
 		}
@@ -92,6 +92,10 @@ func TestManagers(t *testing.T) {
 		}
 	}
 	u, token, err := s.Add("Anna")
+	redeem := func(token, pw string) (User, error) {
+		who, _ := s.ByInvite(token)
+		return s.Redeem(u.ID, who.InviteHash, NewLogin{PasswordHash: HashPassword([]byte(pw))})
+	}
 	if err != nil || u.Role != Manager || u.ID == "" {
 		t.Fatalf("%+v %v", u, err)
 	}
@@ -109,28 +113,39 @@ func TestManagers(t *testing.T) {
 	if err := s.SetDisabled(u.ID, true); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.Redeem(token, HashPassword([]byte("password2"))); !errors.Is(err, ErrInvite) {
+	if _, err := redeem(token, "password2"); !errors.Is(err, ErrInvite) {
 		t.Errorf("deactivated: %v", err)
 	}
 	s.SetDisabled(u.ID, false)
-	if got, err := s.Redeem(token, HashPassword([]byte("password2"))); err != nil || got.ID != u.ID {
+	if got, err := redeem(token, "password2"); err != nil || got.ID != u.ID {
 		t.Fatalf("redeem: %v", err)
 	}
-	if _, err := s.Redeem(token, HashPassword([]byte("password3"))); !errors.Is(err, ErrInvite) {
+	if _, err := redeem(token, "password3"); !errors.Is(err, ErrInvite) {
 		t.Errorf("used twice: %v", err)
 	}
 	if _, _, p := openUsers(t, dir).Check("ANNA", []byte("password2")); !p {
 		t.Error("the password does not work")
 	}
 
-	// A new link takes the password away and replaces an older link; it expires.
-	first, _, _ := s.Invite(u.ID)
-	second, _, err := s.Invite(u.ID)
+	// A new link takes everything away that they sign in with and replaces an
+	// older link; it expires.
+	if _, err := s.Passkeys().Add(testKey(u.ID, "", "Mac", 1)); err != nil {
+		t.Fatal(err)
+	}
+	code, err := s.NewBackupCode(u.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, _, _ := s.Reset(u.ID)
+	second, _, err := s.Reset(u.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, _, p := s.Check("anna", []byte("password2")); p {
 		t.Error("the password works after a reset")
+	}
+	if _, _, ok := s.CheckBackupCode("anna", code); ok || s.Passkeys().Count(u.ID) != 0 {
+		t.Error("the backup code or a passkey is left after a reset")
 	}
 	if _, ok := s.ByInvite(first); ok {
 		t.Error("the older link still works")
@@ -140,7 +155,7 @@ func TestManagers(t *testing.T) {
 	}
 	old := InviteFor
 	InviteFor = -time.Second
-	late, _, _ := s.Invite(u.ID)
+	late, _, _ := s.Reset(u.ID)
 	InviteFor = old
 	if _, ok := s.ByInvite(late); ok {
 		t.Error("an expired link works")

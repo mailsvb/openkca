@@ -21,14 +21,17 @@
 </table></div>
 
 {{template "dlg" (dict "ID" "dlg-newuser" "Open" (eq $dlg "new") "Error" $derr "Icon" "account" "Title" "users.new")}}
-      <form method="post" action="/users">
+      <form method="post" action="/users" data-approve="user-create">
+        <input type="hidden" name="approval" value="{{$d.Approval}}">
+        <input type="hidden" name="dialog" value="new">
         <input type="hidden" name="csrf" value="{{.CSRF}}">
         <label for="nu-name">{{T "login.username"}}</label>
         <input type="text" id="nu-name" name="username" value="{{$d.Username}}" maxlength="{{$d.MaxUsername}}" autocomplete="off" spellcheck="false" autocapitalize="off" autofocus required>
         <p class="muted small">{{T "users.new.help"}}</p>
-        {{template "confirmfields" (dict "ID" "nu" "CSRF" .CSRF "Action" "user-create" "Passkey" $d.Confirm "Submit" "users.new.submit")}}
+        <div class="dialog-actions"><button type="button" class="secondary" data-close-dialog>{{T "dialog.cancel"}}</button><button type="submit">{{T "users.new.submit"}}</button></div>
       </form>
 {{template "dialogfoot"}}
+{{template "accountreauth" .}}
 {{template "foot" .}}
 
 {{define "userstatus"}}<span class="badge{{if eq .Status "active"}} badge-supported{{else if eq .Status "invited"}} badge-warn{{else}} badge-invalid{{end}}">{{T (print "users.status." .Status)}}</span>{{end}}

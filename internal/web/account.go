@@ -6,35 +6,137 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
+	"slices"
 	"strings"
 
 	"github.com/go-webauthn/webauthn/protocol"
 	"github.com/go-webauthn/webauthn/webauthn"
 
 	"github.com/mailsvb/openkca/internal/auth"
+	"github.com/mailsvb/openkca/internal/db"
+	"github.com/mailsvb/openkca/internal/vault"
 )
 
-// The profile of who is signed in: username, password, passkeys and
-// sessions. Only the administrator changes usernames, their own here. A
-// signed-in browser alone changes nothing of the first three:
-// each change needs the current password, or a passkey of the server login
-// used for just that change (package approval).
+// The profile of who is signed in: username, sign-in methods and sessions.
+// The methods are listed and changed as the unlock methods of a database
+// are (methods.go, with the same templates and scripts): a password,
+// passkeys, security keys and a backup code. Only the administrator changes
+// usernames, their own here. A signed-in browser alone changes none of
+// this: each change needs an approval of its own (package approval), given
+// with the password, a passkey or a security key of the account.
 
-// The changes a passkey can approve.
+// profileBase is where the profile's actions are, as dbPath is for those of
+// a database.
+const profileBase = "/profile"
+
+// The IDs of the sign-in methods there is at most one of; the others have
+// the random ID of their key.
 const (
-	actUsername      = "username"
-	actPassword      = "password"
-	actPasskeyAdd    = "passkey-add"
-	actPasskeyRemove = "passkey-remove:" // and the passkey's ID
+	idPassword   = "password"
+	idBackupCode = "backup-code"
 )
+
+// actUsername is changing the administrator's own username. The other
+// changes are named as those of a database (approvals.go).
+const actUsername = "username"
 
 // profileNotices are the messages of /profile?notice=.
 var profileNotices = map[string]string{
-	"username":        "account.notice.username",
-	"password":        "account.notice.password",
-	"passkey-added":   "passkeys.notice.added",
-	"passkey-removed": "passkeys.notice.removed",
-	"ended":           "sessions.notice.ended",
+	"username": "account.notice.username",
+	"password": "account.notice.password",
+	"added":    "logins.notice.added",
+	"removed":  "logins.notice.removed",
+	"renamed":  "logins.notice.renamed",
+	"ended":    "sessions.notice.ended",
+}
+
+// accountMethods lists what a user signs in with as unlock methods, in the
+// order added.
+func (s *Server) accountMethods(r *http.Request, u auth.User) []db.UnlockMethod {
+	p := s.printer(r)
+	var ms []db.UnlockMethod
+	if u.PasswordHash != "" {
+		ms = append(ms, db.UnlockMethod{UUID: idPassword, Type: vault.SlotPassword, Label: p.T("methods.type.password"),
+			Created: u.PasswordSet, LastUsed: u.PasswordUsed})
+	}
+	for i := range u.Keys {
+		ms = append(ms, keyMethod(&u.Keys[i]))
+	}
+	if u.BackupCode != nil {
+		ms = append(ms, db.UnlockMethod{UUID: idBackupCode, Type: vault.SlotBackupCode, Label: p.T("methods.type.backup_code"),
+			Created: u.BackupCode.Created})
+	}
+	return ms
+}
+
+func keyMethod(k *auth.Passkey) db.UnlockMethod {
+	m := db.UnlockMethod{UUID: k.ID, Type: vault.SlotPasskey, Label: k.Label, Created: k.Created, LastUsed: k.LastUsed}
+	if k.SecurityKey() {
+		m.Type = vault.SlotSecurityKey
+	}
+	return m
+}
+
+// sortedMethods puts methods in the order of their types.
+func sortedMethods(ms []db.UnlockMethod) []db.UnlockMethod {
+	slices.SortStableFunc(ms, func(a, b db.UnlockMethod) int {
+		return slices.Index(vault.SlotTypes, a.Type) - slices.Index(vault.SlotTypes, b.Type)
+	})
+	return ms
+}
+
+// accountMethodKinds are the kinds the profile's Create overlay offers.
+var accountMethodKinds = []string{"password", "passkey", "security-key", "backup-code"}
+
+// accountRows lists what a user signs in with for a page.
+func (s *Server) accountRows(r *http.Request, u auth.User) []methodRow {
+	ms := sortedMethods(s.accountMethods(r, u))
+	var rows []methodRow
+	for _, m := range ms {
+		rows = append(rows, methodRow{UnlockMethod: m, Last: s.lastLogin(ms, &m), Fixed: m.UUID == idPassword || m.UUID == idBackupCode,
+			Unknown: m.UUID == idPassword && m.LastUsed.IsZero() && u.LastLogin.After(m.Created)})
+	}
+	return rows
+}
+
+// methodsOfAccount is methodsData for the profile.
+func (s *Server) methodsOfAccount(r *http.Request, u auth.User) map[string]any {
+	ss, pr := serverSession(r), s.printer(r)
+	rows := s.accountRows(r, u)
+	for i := range rows {
+		m := &rows[i]
+		m.Current = ss.Passkey == m.UUID || ss.Passkey == "" && ss.Method == "password" && m.UUID == idPassword
+	}
+	off := map[string]string{}
+	for _, k := range []string{"passkey", "security-key"} {
+		switch {
+		case s.webauthn == nil:
+			off[k] = pr.T("methods.webauthn.off")
+		case len(u.Keys) >= auth.MaxPasskeys:
+			off[k] = pr.T("passkeys.error.toomany")
+		}
+	}
+	if u.PasswordHash != "" {
+		off["password"] = pr.T("logins.new.password.exists")
+	}
+	if u.BackupCode != nil {
+		off["backup-code"] = pr.T("logins.new.backup.exists")
+	}
+	var cards []purposeCard
+	helps := map[string]string{}
+	for _, k := range accountMethodKinds {
+		help := "logins.new." + k + ".help"
+		helps[k] = help
+		cards = append(cards, purposeCard{ID: k, Title: "methods.new." + k, Help: help, Href: "?dialog=newmethod-" + k, Off: off[k]})
+	}
+	q := r.URL.Query()
+	return map[string]any{
+		"Base": profileBase, "Texts": "logins", "Approval": q.Get("approval"), "CodeFile": "openkca-" + u.Username + "-backup-code.txt",
+		"Methods": rows, "MinLen": auth.MinPassword, "MaxLabel": auth.MaxPasskeyLabel, "LastPassword": u.PasswordHash != "",
+		"MethodDialog": q.Get("dialog"), "MethodError": methodErrorKey(q.Get("error")),
+		"NewCards": cards, "NewOff": off, "KindHelp": helps, "NewKinds": accountMethodKinds, "NewStep": newMethodStep(q.Get("dialog")),
+	}
 }
 
 // profile shows the profile; ?dialog= opens one of its dialogs.
@@ -43,33 +145,25 @@ func (s *Server) profile(w http.ResponseWriter, r *http.Request) {
 	s.renderProfile(w, r, http.StatusOK, map[string]any{"Dialog": q.Get("dialog")}, profileNotices[q.Get("notice")])
 }
 
-// profileRefused shows the profile again after a change that was refused:
-// its dialog is open and says why.
-func (s *Server) profileRefused(w http.ResponseWriter, r *http.Request, status int, dialog, key string, data map[string]any) {
-	if data == nil {
-		data = map[string]any{}
-	}
-	data["Dialog"], data["DialogError"] = dialog, key
-	s.renderProfile(w, r, status, data, "")
-}
-
 func (s *Server) renderProfile(w http.ResponseWriter, r *http.Request, status int, data map[string]any, notice string) {
 	a := s.currentUser(r)
+	for k, v := range s.methodsOfAccount(r, a) {
+		if data[k] == nil {
+			data[k] = v
+		}
+	}
 	data["Account"] = a
 	if data["Username"] == nil {
 		data["Username"] = a.Username
 	}
-	data["MaxUsername"], data["MaxLabel"], data["MinPassword"] = auth.MaxUsername, auth.MaxPasskeyLabel, auth.MinPassword
-	data["WebAuthn"], data["Confirm"] = s.webauthn != nil, s.hasPasskey(r)
-	if s.passkeys != nil {
-		data["Passkeys"] = s.passkeys.List(a.ID)
-		if s.webauthn != nil {
-			// Every view brings the password manager up to date: which
-			// passkeys there still are, and what the account is called.
-			data["Signal"] = signalJSON(s.serverSignal(a))
-			if b, err := json.Marshal(protocol.NewSignalCurrentUserDetails(s.cfg.WebAuthn.RPID, s.serverUser(a))); err == nil {
-				data["UserSignal"] = string(b)
-			}
+	data["MaxUsername"] = auth.MaxUsername
+	data["Confirm"] = s.confirmDialog(r)
+	if s.webauthn != nil {
+		// Every view brings the password manager up to date: which
+		// passkeys there still are, and what the account is called.
+		data["Signal"] = signalJSON(s.serverSignal(a))
+		if b, err := json.Marshal(protocol.NewSignalCurrentUserDetails(s.cfg.WebAuthn.RPID, s.serverUser(a))); err == nil {
+			data["UserSignal"] = string(b)
 		}
 	}
 	rows := s.sessionRows(r, a.ID)
@@ -78,30 +172,160 @@ func (s *Server) renderProfile(w http.ResponseWriter, r *http.Request, status in
 	s.render(w, r, status, "account", &page{Title: "account.title", Notice: notice, Data: data})
 }
 
-// accountConfirmed checks that the request comes with a confirmation of action:
-// the approval a passkey gave for it, else the current password. It
-// returns "" or the message key and HTTP status of the failure.
-func (s *Server) accountConfirmed(r *http.Request, action string) (string, int) {
-	if token := r.PostFormValue("approval"); token != "" {
-		if serverSession(r).TakeApproval(token, action) {
-			return "", http.StatusOK
+// profileBack returns to the profile with a notice, or with an error and
+// the dialog (field dialog) it belongs to.
+func profileBack(w http.ResponseWriter, r *http.Request, query string) {
+	http.Redirect(w, r, profileBase+"?"+query, http.StatusSeeOther)
+}
+
+// dialogQuery is the dialog a form was sent from (field dialog), as a
+// query to open it again, "" for none.
+func dialogQuery(r *http.Request) string {
+	if d := r.PostFormValue("dialog"); d != "" && strings.Trim(d, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_") == "" {
+		return "dialog=" + d + "&"
+	}
+	return ""
+}
+
+func (s *Server) profileFail(w http.ResponseWriter, r *http.Request, key string) {
+	profileBack(w, r, dialogQuery(r)+"error="+key)
+}
+
+// loginError maps an error of the account store to the page, or fails the
+// request.
+func (s *Server) loginError(w http.ResponseWriter, r *http.Request, err error) {
+	key := map[error]string{auth.ErrPasskeyLabel: "label", auth.ErrPasskeyDuplicate: "duplicate", auth.ErrPasskeyTooMany: "toomany"}
+	for e, k := range key {
+		if errors.Is(err, e) {
+			s.profileFail(w, r, k)
+			return
 		}
-		return "account.error.approval", http.StatusForbidden
+	}
+	switch {
+	case errors.Is(err, auth.ErrLastLogin):
+		s.profileFail(w, r, "last_login")
+	case errors.Is(err, auth.ErrNoPasskey):
+		http.NotFound(w, r)
+	default:
+		s.fail(w, r, err)
+	}
+}
+
+// confirmDialog is what the authentication dialog of a page shows that
+// changes accounts ("reauthdialog").
+type confirmDialog struct {
+	Base, Here, HereURI string
+	Open                bool
+	Error               string // a message key
+	Approve, Text       string // the action, and what it does
+	Password, Keys      bool   // what the user can confirm with
+}
+
+func (s *Server) confirmDialog(r *http.Request) *confirmDialog {
+	u, q := s.currentUser(r), r.URL.Query()
+	d := &confirmDialog{Base: profileBase, Here: r.URL.EscapedPath(), HereURI: hereURI(r),
+		Password: u.PasswordHash != "", Keys: s.hasPasskey(r)}
+	if r.Method != http.MethodGet {
+		if d.Here = profileBase; strings.HasPrefix(r.URL.Path, "/users") {
+			d.Here = "/users"
+		}
+		d.HereURI = d.Here
+		return d
+	}
+	if a := q.Get("approve"); q.Get("reauth") != "" && a != "" {
+		// Nothing to ask for what is gone.
+		d.Text = s.describeChange(r, a)
+		d.Open, d.Approve = d.Text != "", a
+		if e := q.Get("reauth_error"); strings.HasPrefix(e, "login.error.") {
+			d.Error = e
+		}
+		d.HereURI = r.URL.EscapedPath()
+		if dlg := q.Get("dialog"); dlg != "" {
+			d.HereURI += "?dialog=" + url.QueryEscape(dlg)
+		}
+	}
+	return d
+}
+
+// accountApproved uses up the approval of action that came with the
+// request. Without one the user is sent back to page to give it (with
+// JavaScript it is asked before sending).
+func (s *Server) accountApproved(w http.ResponseWriter, r *http.Request, action, page string) bool {
+	if serverSession(r).TakeApproval(r.PostFormValue("approval"), action) {
+		return true
+	}
+	http.Redirect(w, r, withQuery(page, dialogQuery(r)+approveQuery(action)), http.StatusSeeOther)
+	return false
+}
+
+// profileAuthStatus tells the page what an action is that needs an
+// approval, as authStatus does in a database.
+func (s *Server) profileAuthStatus(w http.ResponseWriter, r *http.Request) {
+	text := s.describeChange(r, r.URL.Query().Get("approve"))
+	if text == "" {
+		s.jsonError(w, r, http.StatusNotFound, "methods.error.approve")
+		return
+	}
+	s.writeJSON(w, http.StatusOK, map[string]any{"confirmed": false, "text": text, "key": serverSession(r).Passkey != "" && s.hasPasskey(r)})
+}
+
+// profileAuth approves the action in the field approve with the account's
+// password. From JavaScript (X-CSRF-Token) it answers JSON; a form returns
+// to the page it came from (field back) with the approval.
+func (s *Server) profileAuth(w http.ResponseWriter, r *http.Request) {
+	js := r.Header.Get("X-CSRF-Token") != ""
+	action := r.PostFormValue("approve")
+	back := safeNext(r.PostFormValue("back"), "/")
+	if back == "" {
+		back = profileBase
+	}
+	fail := func(status int, key string) {
+		if js {
+			s.jsonError(w, r, status, key)
+			return
+		}
+		http.Redirect(w, r, withQuery(back, approveQuery(action)+"&reauth_error="+key), http.StatusSeeOther)
+	}
+	what := s.describeChange(r, action)
+	if what == "" {
+		fail(http.StatusNotFound, "methods.error.approve")
+		return
 	}
 	pw := []byte(r.PostFormValue("password"))
 	defer clear(pw)
-	key, status := s.checkPassword(r, pw)
-	if key == "login.error.password" {
-		s.log.Warn("changing the account refused: wrong password", "change", action, "ip", clientIP(r))
+	if key, status := s.checkPassword(r, pw); key != "" {
+		if key == "login.error.password" {
+			s.log.Warn("changing an account refused: wrong password", "change", action, "ip", clientIP(r))
+			s.auditServerFailure(r, "server.approve", what+" (password)")
+		}
+		fail(status, key)
+		return
 	}
-	return key, status
+	token, ok := s.approveChange(r, action, what+" (password)")
+	switch {
+	case !ok:
+		fail(http.StatusInternalServerError, "error.internal")
+	case js:
+		s.writeJSON(w, http.StatusOK, map[string]any{"confirmed": true, "approval": token})
+	default:
+		http.Redirect(w, r, withQuery(back, "approval="+token), http.StatusSeeOther)
+	}
+}
+
+// approveChange gives an approval. One that cannot be recorded is not
+// given.
+func (s *Server) approveChange(r *http.Request, action, detail string) (token string, ok bool) {
+	if err := s.auditServer(r.Context(), "server.approve", detail); err != nil {
+		return "", false
+	}
+	return serverSession(r).Approve(action), true
 }
 
 // changeUsername changes the name the administrator signs in with.
 func (s *Server) changeUsername(w http.ResponseWriter, r *http.Request) {
 	typed := strings.TrimSpace(r.PostFormValue("username"))
 	refuse := func(status int, key string) {
-		s.profileRefused(w, r, status, "username", key, map[string]any{"Username": typed})
+		s.renderProfile(w, r, status, map[string]any{"Username": typed, "Dialog": "username", "DialogError": key}, "")
 	}
 	name, ok := auth.ValidUsername(typed)
 	if !ok {
@@ -113,8 +337,7 @@ func (s *Server) changeUsername(w http.ResponseWriter, r *http.Request) {
 		refuse(http.StatusConflict, "users.error.taken")
 		return
 	}
-	if key, status := s.accountConfirmed(r, actUsername); key != "" {
-		refuse(status, key)
+	if !s.accountApproved(w, r, actUsername, profileBase) {
 		return
 	}
 	old := u.Username
@@ -131,82 +354,244 @@ func (s *Server) changeUsername(w http.ResponseWriter, r *http.Request) {
 		}
 		s.log.Info("administrator's username changed", "from", old, "to", name, "ip", clientIP(r))
 	}
-	http.Redirect(w, r, "/profile?notice=username", http.StatusSeeOther)
+	profileBack(w, r, "notice=username")
 }
 
-// changePassword sets a new password and signs the user out in every other browser:
-// whoever knew the old one must not stay signed in.
-func (s *Server) changePassword(w http.ResponseWriter, r *http.Request) {
-	pw, again := []byte(r.PostFormValue("new_password")), []byte(r.PostFormValue("new_password2"))
-	defer clear(pw)
+// newAccountPassword reads the two new-password fields and hashes the
+// password. It answers the request and returns false when they are no good.
+func newAccountPassword(r *http.Request) (pw []byte, bad string) {
+	pw, again := []byte(r.PostFormValue("password")), []byte(r.PostFormValue("password2"))
 	defer clear(again)
-	refuse := func(status int, key string) { s.profileRefused(w, r, status, "password", key, nil) }
 	switch {
-	case len(pw) < auth.MinPassword:
-		refuse(http.StatusUnprocessableEntity, "account.error.short")
-		return
 	case !bytes.Equal(pw, again):
-		refuse(http.StatusUnprocessableEntity, "account.error.mismatch")
+		clear(pw)
+		return nil, "mismatch"
+	case len(pw) < auth.MinPassword:
+		clear(pw)
+		return nil, "short"
+	}
+	return pw, ""
+}
+
+// setPassword sets a password, a new one or in place of the one there is,
+// and signs the user out in every other browser: whoever knew the old one
+// must not stay signed in.
+func (s *Server) setPassword(w http.ResponseWriter, r *http.Request) {
+	change := r.PathValue("id") != ""
+	u := s.currentUser(r)
+	action, notice := actAddPassword, "added"
+	if change {
+		action, notice = methodAction(idPassword, "password"), "password"
+	}
+	switch {
+	case change && (r.PathValue("id") != idPassword || u.PasswordHash == ""):
+		http.NotFound(w, r)
+		return
+	case !change && u.PasswordHash != "":
+		s.profileFail(w, r, "haspassword")
 		return
 	}
-	if key, status := s.accountConfirmed(r, actPassword); key != "" {
-		refuse(status, key)
+	pw, bad := newAccountPassword(r)
+	if bad != "" {
+		s.profileFail(w, r, bad)
+		return
+	}
+	defer clear(pw)
+	if !s.accountApproved(w, r, action, profileBase) {
 		return
 	}
 	if err := s.auditServer(r.Context(), "server.password_change", ""); err != nil {
 		s.fail(w, r, err)
 		return
 	}
-	if err := s.users.SetPasswordHash(serverSession(r).User, auth.HashPassword(pw)); err != nil {
+	if err := s.users.SetPasswordHash(u.ID, auth.HashPassword(pw)); err != nil {
 		s.auditServerFailure(r, "server.password_change", "")
 		s.fail(w, r, err)
 		return
 	}
-	cur := serverSession(r)
-	n := s.auth.EndWhere("password changed", func(ss *auth.ServerSession) bool { return ss.User == cur.User && ss.ID != cur.ID })
-	s.log.Info("password changed", "username", s.currentUser(r).Username, "ip", clientIP(r), "sessions_ended", n)
-	http.Redirect(w, r, "/profile?notice=password", http.StatusSeeOther)
+	n := s.endOthers(r, "password changed", func(*auth.ServerSession) bool { return true })
+	s.log.Info("password changed", "username", u.Username, "ip", clientIP(r), "sessions_ended", n)
+	profileBack(w, r, "notice="+notice)
 }
 
-// describeChange names a change for the audit log, "" for one that does not
-// exist or is not for who is signed in.
+// endOthers signs who is signed in out of those other browsers f picks.
+func (s *Server) endOthers(r *http.Request, reason string, f func(*auth.ServerSession) bool) int {
+	cur := serverSession(r)
+	return s.auth.EndWhere(reason, func(ss *auth.ServerSession) bool { return ss.User == cur.User && ss.ID != cur.ID && f(ss) })
+}
+
+// accountBackupCode makes a backup code, in place of the one there is, and
+// shows it once.
+func (s *Server) accountBackupCode(w http.ResponseWriter, r *http.Request) {
+	if !s.accountApproved(w, r, actBackupCode, profileBase) {
+		return
+	}
+	u, detail := s.currentUser(r), "created"
+	if u.BackupCode != nil {
+		detail = "replaced"
+	}
+	if err := s.auditServer(r.Context(), "server.backup_code", detail); err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	code, err := s.users.NewBackupCode(u.ID)
+	if err != nil {
+		s.auditServerFailure(r, "server.backup_code", detail)
+		s.fail(w, r, err)
+		return
+	}
+	s.endRecovery(r)
+	s.log.Info("backup code of an account "+detail, "username", u.Username, "ip", clientIP(r))
+	s.renderProfile(w, r, http.StatusOK, map[string]any{"NewCode": code}, "methods.notice.backup")
+}
+
+// endRecovery ends the user's sessions that began with a backup code: it is
+// no longer valid.
+func (s *Server) endRecovery(r *http.Request) {
+	s.endOthers(r, "backup code replaced", func(ss *auth.ServerSession) bool { return ss.Recovery != "" })
+}
+
+// accountRename gives a passkey or security key another name.
+func (s *Server) accountRename(w http.ResponseWriter, r *http.Request) {
+	u, id := s.currentUser(r), r.PathValue("id")
+	k, ok := u.Key(id)
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	label, ok := auth.ValidPasskeyLabel(r.PostFormValue("label"))
+	if !ok {
+		s.profileFail(w, r, "label")
+		return
+	}
+	if !s.accountApproved(w, r, methodAction(id, "rename"), profileBase) {
+		return
+	}
+	if err := s.passkeys.Rename(u.ID, id, label); err != nil {
+		s.loginError(w, r, err)
+		return
+	}
+	s.auditServer(r.Context(), "server.passkey_rename", fmt.Sprintf("%q → %q", k.Label, label))
+	profileBack(w, r, "notice=renamed")
+}
+
+// accountRemove removes one of the sign-in methods and signs out who used
+// it in other browsers: it may be on a lost device.
+func (s *Server) accountRemove(w http.ResponseWriter, r *http.Request) {
+	u, id := s.currentUser(r), r.PathValue("id")
+	ms := s.accountMethods(r, u)
+	i := slices.IndexFunc(ms, func(m db.UnlockMethod) bool { return m.UUID == id })
+	if i < 0 {
+		s.log.Info("removing a sign-in method: not found", "id", id, "ip", clientIP(r))
+		http.NotFound(w, r)
+		return
+	}
+	if s.lastLogin(ms, &ms[i]) {
+		s.profileFail(w, r, "last_login")
+		return
+	}
+	if !s.accountApproved(w, r, methodAction(id, "remove"), profileBase) {
+		return
+	}
+	var event, detail string
+	var run func() error
+	switch id {
+	case idPassword:
+		event = "server.password_remove"
+		run = func() error {
+			err := s.users.RemovePassword(u.ID)
+			if err == nil {
+				s.endOthers(r, "password removed", func(ss *auth.ServerSession) bool { return ss.Method == "password" })
+			}
+			return err
+		}
+	case idBackupCode:
+		event = "server.backup_code_remove"
+		run = func() error {
+			err := s.users.RemoveBackupCode(u.ID)
+			if err == nil {
+				s.endRecovery(r)
+			}
+			return err
+		}
+	default:
+		event, detail = "server.passkey_remove", ms[i].Label
+		run = func() error {
+			removed, err := s.passkeys.Remove(u.ID, id)
+			for _, k := range removed {
+				s.endPasskey(k, serverSession(r).ID)
+			}
+			return err
+		}
+	}
+	if err := s.auditServer(r.Context(), event, detail); err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	if err := run(); err != nil {
+		s.auditServerFailure(r, event, detail)
+		s.loginError(w, r, err)
+		return
+	}
+	s.log.Info("sign-in method removed", "username", u.Username, "type", ms[i].Type, "label", ms[i].Label, "ip", clientIP(r))
+	profileBack(w, r, "notice=removed")
+}
+
+// describeChange tells what a change is, for the user who approves it and
+// for the audit log, "" for one that does not exist or is not for who is
+// signed in.
 func (s *Server) describeChange(r *http.Request, action string) string {
-	u := s.currentUser(r)
-	if what := s.describeUserChange(action); what != "" && u.Admin() {
-		return what
+	u, p := s.currentUser(r), s.printer(r)
+	if u.Admin() {
+		if what := s.describeUserChange(r, action); what != "" {
+			return what
+		}
 	}
 	switch action {
 	case actUsername:
 		if !u.Admin() {
 			return ""
 		}
-		return "change the username"
-	case actPassword:
-		return "change the password"
-	case actPasskeyAdd:
-		return "add a passkey"
+		return p.T("approve.account.username")
+	case actAddPassword:
+		return p.T("approve.account.password")
+	case actBackupCode:
+		return p.T("approve.backup_code")
+	case actAddKey:
+		return p.T("approve.account.key")
 	}
-	if id, ok := strings.CutPrefix(action, actPasskeyRemove); ok {
-		for _, k := range s.passkeys.List(u.ID) {
-			if k.ID == id {
-				return fmt.Sprintf("remove the passkey %q", k.Label)
-			}
-		}
+	id, what, found := strings.Cut(strings.TrimPrefix(action, methodPrefix), "/")
+	if !found || !strings.HasPrefix(action, methodPrefix) {
+		return ""
+	}
+	ms := s.accountMethods(r, u)
+	i := slices.IndexFunc(ms, func(m db.UnlockMethod) bool { return m.UUID == id })
+	if i < 0 {
+		return ""
+	}
+	_, isKey := u.Key(id)
+	switch {
+	case what == "remove":
+		return p.T("approve.account.remove", ms[i].Label)
+	case what == "password" && id == idPassword:
+		return p.T("approve.account.password")
+	case what == "rename" && isKey:
+		return p.T("approve.account.rename", ms[i].Label)
 	}
 	return ""
 }
 
-// profileConfirmBegin starts the confirmation of one change with a passkey
-// of the server login.
+// profileConfirmBegin starts the approval of one change with a passkey or
+// security key of the account.
 func (s *Server) profileConfirmBegin(w http.ResponseWriter, r *http.Request) {
 	ip := clientIP(r)
 	if !s.hasPasskey(r) {
 		s.jsonError(w, r, http.StatusNotFound, "passkeys.error.none")
 		return
 	}
-	action := r.PostFormValue("action")
+	action := r.PostFormValue("approve")
 	if s.describeChange(r, action) == "" {
-		s.jsonError(w, r, http.StatusNotFound, "account.error.approval")
+		s.jsonError(w, r, http.StatusNotFound, "methods.error.approve")
 		return
 	}
 	if s.srvLimit.Blocked(clientKey(r)) {
@@ -225,7 +610,7 @@ func (s *Server) profileConfirmBegin(w http.ResponseWriter, r *http.Request) {
 }
 
 // profileConfirmFinish checks the assertion and answers with the approval,
-// which allows the change once. One that cannot be recorded is not given.
+// which allows the change once.
 func (s *Server) profileConfirmFinish(w http.ResponseWriter, r *http.Request) {
 	ip := clientIP(r)
 	ce := s.ceremonies.take(ceremonyKey(serverSession(r).ID, "server-confirm", ""))
@@ -235,7 +620,7 @@ func (s *Server) profileConfirmFinish(w http.ResponseWriter, r *http.Request) {
 	}
 	what := s.describeChange(r, ce.approve)
 	if what == "" { // the passkey to remove is gone
-		s.jsonError(w, r, http.StatusNotFound, "account.error.approval")
+		s.jsonError(w, r, http.StatusNotFound, "methods.error.approve")
 		return
 	}
 	if !s.srvLimit.Take(clientKey(r)) {
@@ -246,15 +631,24 @@ func (s *Server) profileConfirmFinish(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		s.log.Warn("confirming a change with a passkey failed", logAttrs([]any{"change", ce.approve, "ip", ip}, webauthnErrAttrs(err))...)
 		s.auditServerFailure(r, "server.approve", what+" (passkey)")
-		s.passkeyRefused(w, r, parsed)
+		s.passkeyRefused(w, r, parsed, "passkeys.error.assertion")
 		return
 	}
 	s.srvLimit.Forgive(clientKey(r))
-	if err := s.auditServer(r.Context(), "server.approve", fmt.Sprintf("%s (passkey %q)", what, k.Label)); err != nil {
+	token, ok := s.approveChange(r, ce.approve, fmt.Sprintf("%s (%s)", what, keyText(&k)))
+	if !ok {
 		s.jsonError(w, r, http.StatusInternalServerError, "error.internal")
 		return
 	}
-	s.writeJSON(w, http.StatusOK, map[string]string{"approval": serverSession(r).Approve(ce.approve)})
+	s.writeJSON(w, http.StatusOK, map[string]string{"approval": token, "redirect": profileBase})
+}
+
+// keyText names a passkey or security key for the logs.
+func keyText(k *auth.Passkey) string {
+	if k.SecurityKey() {
+		return fmt.Sprintf("security key %q", k.Label)
+	}
+	return fmt.Sprintf("passkey %q", k.Label)
 }
 
 // verifyConfirmation checks the assertion of a confirmation and returns

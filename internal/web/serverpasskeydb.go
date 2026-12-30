@@ -27,7 +27,7 @@ var errServerPasskeyGone = errors.New("the server passkey of this unlock method 
 // verifyServerSlot checks an assertion of a server passkey in a database's
 // ceremony (its login or re-confirmation), which allowed the database's
 // own keys and its server passkeys. The key and counter come from the
-// server login (server-passkeys.json): a passkey removed there no longer
+// server login (server-users.json): a passkey removed there no longer
 // opens the database.
 //
 // The passkey must be one of who is signed in. The library binds a ceremony
@@ -41,7 +41,8 @@ func (s *Server) verifyServerSlot(r *http.Request, u *dbUser, ce *ceremony, pars
 	if !ok || k.User != serverSession(r).User {
 		return nil, errServerPasskeyGone
 	}
-	v := &dbUser{id: s.passkeys.Handle(k.User), name: u.name, display: u.display}
+	owner, _ := s.users.ByID(k.User)
+	v := &dbUser{id: owner.Handle, name: u.name, display: u.display}
 	for _, c := range u.creds {
 		if !bytes.Equal(c.ID, k.CredentialID) {
 			v.creds = append(v.creds, c)
@@ -54,7 +55,7 @@ func (s *Server) verifyServerSlot(r *http.Request, u *dbUser, ce *ceremony, pars
 	if err != nil {
 		return nil, err
 	}
-	if err := s.passkeys.Used(cred.ID, cred.Authenticator.SignCount); err != nil {
+	if err := s.passkeys.Used(k, cred.Authenticator.SignCount); err != nil {
 		s.log.Error("saving the server passkeys", "err", err)
 	}
 	return cred, nil
@@ -69,8 +70,8 @@ func (s *Server) serverSlotsFree(owner auth.User, ms []db.UnlockMethod) *serverU
 			have[string(ms[i].CredentialID)] = true
 		}
 	}
-	u := &serverUser{id: s.passkeys.Handle(owner.ID), name: owner.Username}
-	for _, k := range s.passkeys.List(owner.ID) {
+	u := &serverUser{id: owner.Handle, name: owner.Username}
+	for _, k := range owner.Keys {
 		if !have[string(k.CredentialID)] {
 			u.creds = append(u.creds, passkeyCredential(&k))
 		}
@@ -83,7 +84,7 @@ func (s *Server) serverSlotsFree(owner auth.User, ms []db.UnlockMethod) *serverU
 // their PRF output for the server's salt.
 func (s *Server) serverSlotBegin(w http.ResponseWriter, r *http.Request) {
 	ds := dbSession(r)
-	if s.webauthn == nil || s.passkeys == nil {
+	if s.webauthn == nil {
 		s.jsonError(w, r, http.StatusNotFound, "methods.error.webauthn_off")
 		return
 	}
@@ -133,7 +134,7 @@ func (s *Server) serverSlotFinish(w http.ResponseWriter, r *http.Request) {
 	ds := dbSession(r)
 	ip := clientIP(r)
 	ce := s.ceremonies.take(ceremonyKey(serverSession(r).ID, "server-slot", ds.DBName))
-	if ce == nil || s.webauthn == nil || s.passkeys == nil {
+	if ce == nil || s.webauthn == nil {
 		s.jsonError(w, r, http.StatusBadRequest, "methods.error.expired")
 		return
 	}
@@ -166,7 +167,7 @@ func (s *Server) serverSlotFinish(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer clear(prf)
-	if err := s.passkeys.Used(cred.ID, cred.Authenticator.SignCount); err != nil {
+	if err := s.passkeys.Used(k, cred.Authenticator.SignCount); err != nil {
 		s.log.Error("saving the server passkeys", "err", err)
 	}
 	if _, dup := ds.Handle.ServerPasskeyMethod(r.Context(), k.CredentialID); dup {

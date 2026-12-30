@@ -27,6 +27,28 @@ func tryLogin(t *testing.T, ts *httptest.Server, username, password string) (*ht
 	return c, b
 }
 
+// approveAccount has the password pw approve a change to an account, as the
+// page does it, and returns the approval, "" when it is refused.
+func approveAccount(t *testing.T, ts string, c *http.Client, csrf, action, pw string) (token string, status int, out map[string]any) {
+	t.Helper()
+	status, out, _ = postJSON(t, c, ts+"/profile/auth", csrf, "application/x-www-form-urlencoded",
+		[]byte(url.Values{"approve": {action}, "password": {pw}}.Encode()))
+	token, _ = out["approval"].(string)
+	return token, status, out
+}
+
+// removeKey removes a passkey or security key from the account.
+func removeKey(t *testing.T, ts string, c *http.Client, csrf, id, pw string) *http.Response {
+	t.Helper()
+	tok, _, _ := approveAccount(t, ts, c, csrf, "methods/"+id+"/remove", pw)
+	r, err := c.PostForm(ts+"/profile/methods/"+id+"/remove", url.Values{"csrf": {csrf}, "approval": {tok}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	body(t, r)
+	return r
+}
+
 func TestLoginUsername(t *testing.T) {
 	ts, _ := newTestServer(t)
 	_, wrongName := tryLogin(t, ts, "root", serverPassword)
@@ -52,7 +74,7 @@ func TestProfileUsernameAndPassword(t *testing.T) {
 	}
 	defer events.Close()
 	ts, srv := newTestServer(t, func(c *Config) { c.Audit = events })
-	c, _, form := loginBrowser(t, ts)
+	c, csrf, form := loginBrowser(t, ts)
 	other, _ := tryLogin(t, ts, "admin", serverPassword)
 	post := func(path string, v url.Values, status int, want string) {
 		t.Helper()
@@ -62,12 +84,32 @@ func TestProfileUsernameAndPassword(t *testing.T) {
 			t.Fatalf("%s %v: %d %s, want %d %q", path, v, r.StatusCode, r.Header.Get("Location"), status, want)
 		}
 	}
+	approval := func(action string) string {
+		t.Helper()
+		tok, st, out := approveAccount(t, ts.URL, c, csrf, action, serverPassword)
+		if tok == "" {
+			t.Fatalf("approval of %s: %d %v", action, st, out)
+		}
+		return tok
+	}
 
-	post("/profile/username", url.Values{"username": {"a b"}, "password": {serverPassword}}, 422, "without spaces")
-	post("/profile/username", url.Values{"username": {"sven"}, "password": {"wrong"}}, 401, "Wrong password.")
-	post("/profile/username", url.Values{"username": {"sven"}}, 401, "Wrong password.")
-	post("/profile/username", url.Values{"username": {"sven"}, "approval": {"made up"}}, 403, "Confirm again")
-	post("/profile/username", url.Values{"username": {"sven"}, "password": {serverPassword}}, 303, "notice=username")
+	post("/profile/username", url.Values{"username": {"a b"}}, 422, "without spaces")
+	post("/profile/username", url.Values{"username": {"sven"}}, 303, "/profile?reauth=1&approve=username")
+	post("/profile/username", url.Values{"username": {"sven"}, "approval": {"made up"}}, 303, "reauth=1")
+	if _, st, out := approveAccount(t, ts.URL, c, csrf, "username", "wrong"); st != 401 || out["error"] != "Wrong password." {
+		t.Fatalf("approved with a wrong password: %d %v", st, out)
+	}
+	// Without JavaScript the page asks, and returns with the approval.
+	r := form("/profile/auth", url.Values{"approve": {"username"}, "password": {"wrong"}, "back": {"/profile?dialog=username"}})
+	if l := r.Header.Get("Location"); !strings.HasPrefix(l, "/profile?dialog=username&reauth=1&approve=username&reauth_error=") {
+		t.Fatalf("refused without JavaScript: %s", l)
+	}
+	r = form("/profile/auth", url.Values{"approve": {"username"}, "password": {serverPassword}, "back": {"/profile?dialog=username"}})
+	_, tok, ok := strings.Cut(r.Header.Get("Location"), "/profile?dialog=username&approval=")
+	if !ok {
+		t.Fatalf("approved without JavaScript: %s", r.Header.Get("Location"))
+	}
+	post("/profile/username", url.Values{"username": {"sven"}, "approval": {tok}}, 303, "notice=username")
 	if b := homePage(t, ts.URL, c); !strings.Contains(b, `<span class="user-name">sven</span>`) {
 		t.Error("the menu does not show the new username")
 	}
@@ -75,13 +117,15 @@ func TestProfileUsernameAndPassword(t *testing.T) {
 		t.Error("the old username still signs in")
 	}
 
-	post("/profile/password", url.Values{"new_password": {"short"}, "new_password2": {"short"}, "password": {serverPassword}}, 422, "at least 8")
-	post("/profile/password", url.Values{"new_password": {"new password"}, "new_password2": {"other password"}, "password": {serverPassword}}, 422, "do not match")
-	post("/profile/password", url.Values{"new_password": {"new password"}, "new_password2": {"new password"}, "password": {"wrong"}}, 401, "Wrong password.")
+	const change = "/profile/methods/password/password"
+	post(change, url.Values{"password": {"short"}, "password2": {"short"}, "dialog": {"method-password"}}, 303, "dialog=method-password&error=short")
+	post(change, url.Values{"password": {"new password"}, "password2": {"other password"}}, 303, "error=mismatch")
+	post(change, url.Values{"password": {"new password"}, "password2": {"new password"}}, 303, "reauth=1")
+	post("/profile/methods/password", url.Values{"password": {"new password"}, "password2": {"new password"}}, 303, "error=haspassword")
 	if !signedIn(t, ts.URL, other) {
 		t.Fatal("the other browser was signed out too early")
 	}
-	post("/profile/password", url.Values{"new_password": {"new password"}, "new_password2": {"new password"}, "password": {serverPassword}}, 303, "notice=password")
+	post(change, url.Values{"password": {"new password"}, "password2": {"new password"}, "approval": {approval("methods/password/password")}}, 303, "notice=password")
 	if signedIn(t, ts.URL, other) || !signedIn(t, ts.URL, c) {
 		t.Error("a new password must sign out the other browsers only")
 	}
@@ -114,9 +158,9 @@ func TestProfileUsernameAndPassword(t *testing.T) {
 func TestProfileRedirects(t *testing.T) {
 	ts, _ := newTestServer(t)
 	c, _, _ := loginBrowser(t, ts)
-	for _, name := range []string{"passkeys", "sessions"} {
+	for name, section := range map[string]string{"passkeys": "methods", "sessions": "sessions"} {
 		r, _ := c.Get(ts.URL + "/" + name)
-		if l := r.Header.Get("Location"); r.StatusCode != http.StatusSeeOther || l != "/profile#"+name {
+		if l := r.Header.Get("Location"); r.StatusCode != http.StatusSeeOther || l != "/profile#"+section {
 			t.Errorf("%s: %d %s", name, r.StatusCode, l)
 		}
 	}
@@ -128,8 +172,8 @@ func TestProfileConfirmWithPasskey(t *testing.T) {
 	c, csrf, form := loginBrowser(t, ts)
 	begin := func(c *http.Client, csrf, action string) (int, []byte) {
 		t.Helper()
-		st, _, raw := postJSON(t, c, ts.URL+"/profile/confirm/begin", csrf, "application/x-www-form-urlencoded",
-			[]byte(url.Values{"action": {action}}.Encode()))
+		st, _, raw := postJSON(t, c, ts.URL+"/profile/webauthn/confirm/begin", csrf, "application/x-www-form-urlencoded",
+			[]byte(url.Values{"approve": {action}}.Encode()))
 		return st, raw
 	}
 	if st, _ := begin(c, csrf, "username"); st != http.StatusNotFound {
@@ -139,7 +183,7 @@ func TestProfileConfirmWithPasskey(t *testing.T) {
 	if st, out := addServerPasskey(t, ts.URL, c, csrf, mac, "Mac", serverPassword); st != http.StatusOK {
 		t.Fatalf("register: %d %v", st, out)
 	}
-	if r, _ := c.Get(ts.URL + "/profile"); !strings.Contains(body(t, r), "data-confirm-passkey") {
+	if r, _ := c.Get(ts.URL + "/profile"); !strings.Contains(body(t, r), "data-reauth-key") {
 		t.Error("the profile offers no confirmation with a passkey")
 	}
 	approve := func(action string) string {
@@ -151,35 +195,36 @@ func TestProfileConfirmWithPasskey(t *testing.T) {
 		if !strings.Contains(string(raw), `"userVerification":"required"`) {
 			t.Errorf("no user verification asked for: %s", raw)
 		}
-		st, out, _ := postJSON(t, c, ts.URL+"/profile/confirm/finish", csrf, "application/json", mac.get(t, raw))
+		st, out, _ := postJSON(t, c, ts.URL+"/profile/webauthn/confirm/finish", csrf, "application/json", mac.get(t, raw))
 		if st != http.StatusOK {
 			t.Fatalf("finish %s: %d %v", action, st, out)
 		}
 		return out["approval"].(string)
 	}
-	newPassword := func(form func(string, url.Values) *http.Response, pw, approval string) int {
+	const setPassword = "methods/password/password"
+	changed := func(form func(string, url.Values) *http.Response, pw, approval string) bool {
 		t.Helper()
-		r := form("/profile/password", url.Values{"new_password": {pw}, "new_password2": {pw}, "approval": {approval}})
+		r := form("/profile/methods/password/password", url.Values{"password": {pw}, "password2": {pw}, "approval": {approval}})
 		body(t, r)
-		return r.StatusCode
+		return strings.Contains(loc(r), "notice=password")
 	}
 
 	if st, _ := begin(c, csrf, "something else"); st != http.StatusNotFound {
 		t.Errorf("unknown change: %d", st)
 	}
-	if st := newPassword(form, "password-a", approve("username")); st != http.StatusForbidden {
-		t.Errorf("an approval for the username set a password: %d", st)
+	if changed(form, "password-a", approve("username")) {
+		t.Error("an approval for the username set a password")
 	}
 	_, _, otherForm := loginBrowser(t, ts)
-	tok := approve("password")
-	if st := newPassword(otherForm, "password-b", tok); st != http.StatusForbidden {
-		t.Errorf("another session used the approval: %d", st)
+	tok := approve(setPassword)
+	if changed(otherForm, "password-b", tok) {
+		t.Error("another session used the approval")
 	}
-	if st := newPassword(form, "password-c", tok); st != http.StatusSeeOther {
-		t.Errorf("approved change: %d", st)
+	if !changed(form, "password-c", tok) {
+		t.Error("approved change refused")
 	}
-	if st := newPassword(form, "password-d", tok); st != http.StatusForbidden {
-		t.Errorf("an approval counted twice: %d", st)
+	if changed(form, "password-d", tok) {
+		t.Error("an approval counted twice")
 	}
 	if a, _ := tryLogin(t, ts, "admin", "password-c"); a == nil {
 		t.Error("the new password does not sign in")
@@ -188,34 +233,34 @@ func TestProfileConfirmWithPasskey(t *testing.T) {
 	// A passkey that is not the registered one confirms nothing.
 	forged := newSoftKey(true, false)
 	forged.id, forged.userHandle = mac.id, mac.userHandle
-	_, raw := begin(c, csrf, "password")
-	if st, out, _ := postJSON(t, c, ts.URL+"/profile/confirm/finish", csrf, "application/json", forged.get(t, raw)); st != http.StatusUnauthorized || out["approval"] != nil {
+	_, raw := begin(c, csrf, setPassword)
+	if st, out, _ := postJSON(t, c, ts.URL+"/profile/webauthn/confirm/finish", csrf, "application/json", forged.get(t, raw)); st != http.StatusUnauthorized || out["approval"] != nil {
 		t.Errorf("forged: %d %v", st, out)
 	}
 
 	// Add and remove a passkey with a passkey.
 	phone := newSoftKey(true, false)
-	st, out, raw := postJSON(t, c, ts.URL+"/passkeys/register/begin", csrf, "application/x-www-form-urlencoded",
-		[]byte(url.Values{"label": {"Phone"}, "approval": {approve("passkey-add")}}.Encode()))
+	st, out, raw := postJSON(t, c, ts.URL+"/profile/webauthn/register/begin", csrf, "application/x-www-form-urlencoded",
+		[]byte(url.Values{"type": {"passkey"}, "label": {"Phone"}, "approval": {approve("methods/key")}}.Encode()))
 	if st != http.StatusOK {
 		t.Fatalf("add: %d %v", st, out)
 	}
 	if !strings.Contains(string(raw), `"name":"admin"`) {
 		t.Errorf("the new passkey is not named after the user: %s", raw)
 	}
-	if st, out, _ = postJSON(t, c, ts.URL+"/passkeys/register/finish", csrf, "application/json", phone.create(t, raw)); st != http.StatusOK {
+	if st, out, _ = postJSON(t, c, ts.URL+"/profile/webauthn/register/finish", csrf, "application/json", phone.create(t, raw)); st != http.StatusOK {
 		t.Fatalf("add: %d %v", st, out)
 	}
 	k, _ := srv.passkeys.ByCredential(phone.id)
 	m, _ := srv.passkeys.ByCredential(mac.id)
-	tok = approve("passkey-remove:" + k.ID)
-	if r := form("/passkeys/"+m.ID+"/delete", url.Values{"approval": {tok}}); r.StatusCode != http.StatusForbidden {
-		t.Errorf("removed another passkey: %d", r.StatusCode)
+	remove := func(id string) string { return "methods/" + id + "/remove" }
+	if r := form("/profile/"+remove(m.ID), url.Values{"approval": {approve(remove(k.ID))}}); strings.Contains(loc(r), "notice=") {
+		t.Errorf("removed another passkey: %s", loc(r))
 	}
-	if r := form("/passkeys/"+k.ID+"/delete", url.Values{"approval": {approve("passkey-remove:" + k.ID)}}); r.StatusCode != http.StatusSeeOther {
-		t.Errorf("remove: %d", r.StatusCode)
+	if r := form("/profile/"+remove(k.ID), url.Values{"approval": {approve(remove(k.ID))}}); !strings.Contains(loc(r), "notice=removed") {
+		t.Errorf("remove: %s", loc(r))
 	}
-	if n := srv.passkeys.Total(); n != 1 {
+	if n, _ := srv.passkeys.Total(); n != 1 {
 		t.Errorf("%d passkeys left", n)
 	}
 }

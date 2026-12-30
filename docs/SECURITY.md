@@ -2,9 +2,10 @@
 
 [← Back to README](../README.md)
 
-- Everybody signs in with a username and an Argon2id-hashed password from
-  `data/.openkca/server-users.json` (readable by the owner only), or a
-  passkey. A wrong username and a wrong password get the same answer after
+- Everybody signs in with a username and an Argon2id-hashed password, a
+  passkey, or a username and a security key. All of it is in
+  `data/.openkca/server-users.json` (readable by the owner only). A user
+  always has at least one of these; a password is not required. A wrong username and a wrong password get the same answer after
   the same work; only the server log and the audit log say which it was,
   without a name that does not exist. A database's unlock methods still
   apply after it. Both logins are rate limited: 5 failures a minute, for the server
@@ -32,12 +33,33 @@
   database only for the user it belongs to. Managers see the names of all
   databases, but certificate statistics, CRL warnings and background errors
   only of those they have open.
-- A new user, or one whose password was reset, sets it with a one-time link:
+- Asking for a security key by username tells nothing about users: for a name
+  that does not exist or has no security key, the browser is asked for
+  made-up keys, always the same for that name, which look like real ones
+  (derived with a secret key in `server-users.json`). A user with three or
+  more security keys can be told apart by their number.
+- An account can have a backup code: 128 random bits, shown once and stored
+  as a hash. A login with the username and the code is for getting back in
+  and for nothing else, as with a database's (below): the server refuses that
+  session everything, all databases included, but the page that sets up a new
+  password, passkey or security key. This removes every other one and the used
+  code and makes a new code, in one step (one file, replaced at once), and
+  signs the user out in every browser. Until then nothing changes and the
+  code stays valid. Wrong codes count toward the login rate limit.
+- Accounts and databases are restored apart. An account's backup code opens
+  no database, and a database's changes no account. A passkey or security key
+  removed from an account no longer opens the databases it was added to;
+  nobody is locked out by that, since these do not count as one of the
+  methods a database must keep.
+- A new user, or one who was reset, sets up how they sign in with a one-time link:
   a random 256-bit token, of which the server keeps only a hash, valid once
   and for 24 hours. It is in the address's fragment, which browsers do not
   send, so it is in no proxy's log. Whoever has the link can use it: send it
-  over a channel you trust. The administrator does not learn the password.
-- Resetting a password, deactivating and deleting a user end all their
+  over a channel you trust. It leads to a session that reaches only the page
+  for that, and is used up once that is done. The administrator does not
+  learn the password. A reset removes the password, all passkeys and security
+  keys and the backup code at once.
+- Resetting a user, deactivating and deleting a user end all their
   sessions at once, which closes their databases. A deleted user may still
   know passwords of databases: change those.
 - When somebody else signs in over a page that was locked or whose session
@@ -77,14 +99,15 @@
   single ones or all others; the administrator does so for everybody on the
   *Users* page. A new password ends all others by itself.
 - A signed-in browser alone changes nothing about the account: a new
-  username or password and adding or removing a passkey each need the
-  current password, or a registered passkey with user verification. A
-  passkey approves just that one change, once, within 2 minutes, and only
-  for who asked. So any registered passkey can also set a new password:
-  remove the passkey of a lost device. Failed confirmations count toward
+  username, password or backup code and adding, renaming or removing a passkey
+  or security key each need the current password, or a registered passkey or
+  security key with user verification. The same goes for managing users. The
+  dialog names the change; the approval allows just that one, once, within 2
+  minutes, and only for who asked. So any registered passkey can also set a
+  new password: remove the passkey of a lost device. Failed confirmations count toward
   the login rate limit, and all are in the server's audit log.
-- A manager's forgotten password is reset by the administrator, the
-  administrator's on the server with `openkca set-password` or `openkca
+- Without a backup code, a manager who cannot sign in is reset by the
+  administrator, and the administrator gets a new password on the server with `openkca set-password` or `openkca
   setup`: whoever can write the data
   folder controls the accounts.
 - Before anyone is signed in, the login reads at most 64 KiB of a request,
@@ -93,14 +116,13 @@
   and password at the login (any number of devices, up to 32). They prove who
   signs in (discoverable WebAuthn assertion with user verification), and
   open only the databases that let them (below).
-  `data/.openkca/server-passkeys.json` holds only their public keys and the
+  `server-users.json` holds only their public keys and the
   salt the logins evaluate the passkeys' PRF over. Adding one needs a confirmation (above), or the
   password typed at the login of this session less than 2 minutes before, when
   the browser's password manager adds a passkey on its own (an automatic
   upgrade, once per login). A stolen session thus cannot add a passkey of
   its own. Signing in with a passkey always needs user verification. Failed
-  passkey logins count toward the same rate limit as the password. The
-  password always keeps working; a synced passkey makes the account it
+  passkey logins count toward the same rate limit as the password. A synced passkey makes the account it
   syncs with a way into the server login. Removing one needs a
   confirmation too and signs out the other browsers that signed in with it.
 - The browser is told through the WebAuthn Signal API which passkeys are

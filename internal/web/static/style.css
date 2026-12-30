@@ -441,6 +441,8 @@ details.menu > summary::-webkit-details-marker { display: none; }
   border: 1px solid var(--border); background: var(--surface); color: var(--text);
   transition: border-color var(--dur) var(--ease), box-shadow var(--dur) var(--ease);
 }
+.user-chip-warn .avatar { position: relative; }
+.user-chip-warn .avatar::after { content: ""; position: absolute; top: -2px; right: -2px; width: 10px; height: 10px; border-radius: 50%; background: var(--mitel-yellow); border: 2px solid var(--surface); }
 .user-chip:hover, .user-menu[open] > .user-chip { border-color: var(--border-strong); box-shadow: var(--elev-1); }
 .user-chip:focus-visible { outline: none; box-shadow: var(--ring); }
 .user-chip > svg.icon:last-child { width: 16px; height: 16px; color: var(--muted); transition: transform var(--dur) var(--ease); }
@@ -756,6 +758,9 @@ body.public main > :is(.error, .notice, .warn) { max-width: 480px; margin: 2rem 
 .passkey-login[hidden] { display: none; }
 .passkey-login button { width: 100%; }
 .passkey-login .error { margin: 0; }
+.login .backupcode-login { margin-top: 1.2rem; }
+.login .backupcode-login > summary { cursor: pointer; color: var(--accent); text-align: center; }
+.login .backupcode-login > form { margin-top: 1rem; }
 .or-divider { display: flex; align-items: center; gap: 12px; color: var(--muted); font-size: .85rem; }
 .or-divider::before, .or-divider::after { content: ""; flex: 1; border-top: 1px solid var(--border-strong); }
 @media (max-width: 640px) {

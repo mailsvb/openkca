@@ -1,7 +1,7 @@
-{{/* account: the profile page: the user's username, password, passkeys and
-     sessions (account.go). Only the administrator changes their username. Every change of the first three is
-     confirmed in its dialog with the current password or a passkey
-     ("confirmfields"). */}}
+{{/* account: the profile page: the user's username, what they sign in with,
+     listed and changed like the unlock methods of a database (methods.html),
+     and their sessions (account.go). Only the administrator changes their
+     username. */}}
 {{template "head" .}}
 {{$csrf := .CSRF}}{{$d := .Data}}{{$dlg := or .Data.Dialog ""}}{{$derr := or .Data.DialogError ""}}
 <h1>{{T "account.heading"}}</h1>
@@ -10,39 +10,17 @@
   <dl class="account-list">
     <div><dt>{{T "login.username"}}</dt><dd>{{$d.Account.Username}}</dd>
       {{if $.Admin}}<a class="button secondary" href="/profile?dialog=username" data-open-dialog="dlg-username" aria-label="{{T "account.username.change"}}">{{T "account.change"}}</a>{{else}}<span class="muted small">{{T "account.username.admin"}}</span>{{end}}</div>
-    <div><dt>{{T "login.password"}}</dt><dd class="muted">{{if $d.Account.PasswordSet.IsZero}}{{T "account.password.unknown"}}{{else}}{{T "account.password.set" (date $d.Account.PasswordSet)}}{{end}}</dd>
-      <a class="button secondary" href="/profile?dialog=password" data-open-dialog="dlg-password" aria-label="{{T "account.password.change"}}">{{T "account.change"}}</a></div>
   </dl>
 </section>
 
-<section class="card" id="passkeys" aria-labelledby="passkeys-h"{{with $d.Signal}} data-passkey-signal="{{.}}"{{end}}{{with $d.UserSignal}} data-passkey-user="{{.}}"{{end}}>
-  <div class="section-head"><h2 id="passkeys-h">{{T "passkeys.title"}}</h2>
-  {{if $d.WebAuthn}}<a class="button secondary" href="/profile?dialog=passkey" data-open-dialog="dlg-passkey">{{template "icon" "plus"}}{{T "passkeys.add.submit"}}</a>{{end}}</div>
-  {{if not $d.WebAuthn}}
-  <p class="muted">{{T "passkeys.off"}}</p>
-  {{else}}
-  <p class="muted">{{T "passkeys.intro"}}</p>
-  {{if $d.Passkeys}}
-  <div class="tablewrap"><table class="list methods" id="tbl-passkeys">
-    <thead><tr><th>{{T "methods.col.name"}}</th><th>{{T "methods.col.created"}}</th><th>{{T "methods.col.used"}}</th>{{template "rowmenuth"}}</tr></thead>
-    <tbody>
-    {{range $d.Passkeys}}
-      <tr>
-        <td>{{.Label}}</td>
-        <td>{{date .Created}}</td>
-        <td>{{if .LastUsed.IsZero}}<span class="muted">{{T "methods.never"}}</span>{{else}}{{time .LastUsed}}{{end}}</td>
-        {{template "rowmenuhead" (dict "ID" .ID "Name" .Label)}}
-          <a class="menu-item danger" href="/profile?dialog={{.ID}}" data-open-dialog="dlg-remove-{{.ID}}">{{template "icon" "trash"}}{{T "methods.remove.submit"}}</a>
-        {{template "rowmenufoot"}}
-      </tr>
-    {{end}}
-    </tbody>
-  </table></div>
-  <p class="muted small">{{T "passkeys.remove.help"}}</p>
-  {{else}}
-  <p class="muted">{{T "passkeys.empty"}}</p>
-  {{end}}
-  {{end}}
+{{if $d.NewCode}}{{template "newbackupcode" .}}{{end}}
+
+<section class="card" id="methods" aria-labelledby="methods-h"{{with $d.Signal}} data-passkey-signal="{{.}}"{{end}}{{with $d.UserSignal}} data-passkey-user="{{.}}"{{end}}>
+  <div class="section-head"><h2 id="methods-h">{{T "logins.title"}}</h2>
+  <a class="button secondary" href="/profile?dialog=newmethod" data-open-dialog="dlg-newmethod">{{template "icon" "plus"}}{{T "list.create"}}</a></div>
+  <p class="muted">{{T "logins.intro"}}</p>
+  {{template "methodtable" .}}
+  <p class="muted small">{{T "logins.remove.help"}}</p>
 </section>
 
 <section class="card" id="sessions" aria-labelledby="sessions-h">
@@ -76,61 +54,18 @@
 
 {{if .Admin}}
 {{template "dlg" (dict "ID" "dlg-username" "Open" (eq $dlg "username") "Error" $derr "Icon" "account" "Title" "account.username.change")}}
-      <form method="post" action="/profile/username">
+      <form method="post" action="/profile/username" data-approve="username">
+        <input type="hidden" name="approval" value="{{$d.Approval}}">
         <input type="hidden" name="csrf" value="{{$csrf}}">
+        <input type="hidden" name="dialog" value="username">
         <label for="pf-user">{{T "account.username.new"}}</label>
         <input type="text" id="pf-user" name="username" value="{{$d.Username}}" maxlength="{{$d.MaxUsername}}" autocomplete="username" spellcheck="false" autocapitalize="off" autofocus required>
         <p class="muted small">{{T "account.username.help"}}</p>
-        {{template "confirmfields" (dict "ID" "pf-user" "CSRF" $csrf "Action" "username" "Passkey" $d.Confirm "Submit" "account.username.submit")}}
+        <div class="dialog-actions"><button type="button" class="secondary" data-close-dialog>{{T "dialog.cancel"}}</button><button type="submit">{{T "account.username.submit"}}</button></div>
       </form>
 {{template "dialogfoot"}}
 {{end}}
-{{template "dlg" (dict "ID" "dlg-password" "Open" (eq $dlg "password") "Error" $derr "Icon" "password" "Title" "account.password.change")}}
-      <form method="post" action="/profile/password">
-        <input type="hidden" name="csrf" value="{{$csrf}}">
-        <input type="text" name="username" value="{{$d.Account.Username}}" autocomplete="username" readonly hidden>
-        <label for="pf-new">{{T "account.password.new"}}</label>
-        <input type="password" id="pf-new" name="new_password" autocomplete="new-password" minlength="{{$d.MinPassword}}" autofocus required>
-        <label for="pf-new2">{{T "account.password.repeat"}}</label>
-        <input type="password" id="pf-new2" name="new_password2" autocomplete="new-password" minlength="{{$d.MinPassword}}" required>
-        <p class="muted small">{{T "account.password.help"}}</p>
-        {{template "confirmfields" (dict "ID" "pf-pw" "CSRF" $csrf "Action" "password" "Passkey" $d.Confirm "Submit" "account.password.submit")}}
-      </form>
-{{template "dialogfoot"}}
-{{if $d.WebAuthn}}
-{{template "dlg" (dict "ID" "dlg-passkey" "Open" (eq $dlg "passkey") "Error" $derr "Icon" "passkey" "Title" "passkeys.add.heading")}}
-      <form data-passkey-register data-csrf="{{$csrf}}">
-        <label for="pk-label">{{T "passkeys.add.label"}}</label>
-        <input type="text" id="pk-label" name="label" required maxlength="{{$d.MaxLabel}}" autofocus autocomplete="off" placeholder="{{T "passkeys.add.placeholder"}}">
-        <p class="muted small">{{T "passkeys.add.help"}}</p>
-        {{template "confirmfields" (dict "ID" "pk-add" "CSRF" $csrf "Action" "passkey-add" "Passkey" $d.Confirm "Submit" "passkeys.add.submit")}}
-        <p class="muted small" data-webauthn-status hidden>{{T "passkeys.add.touch"}}</p>
-        <p class="muted small" data-webauthn-unsupported hidden>{{T "methods.webauthn.browser"}}</p>
-      </form>
-{{template "dialogfoot"}}
-{{end}}
-{{range $d.Passkeys}}
-{{template "dlg" (dict "ID" (print "dlg-remove-" .ID) "Open" (eq $dlg .ID) "Error" $derr "Icon" "trash" "Danger" true "Title" "passkeys.remove.heading" "Sub" .Label)}}
-      <form method="post" action="/passkeys/{{.ID}}/delete">
-        <input type="hidden" name="csrf" value="{{$csrf}}">
-        <p>{{T "passkeys.remove.text"}}</p>
-        {{template "confirmfields" (dict "ID" (print "pk-rm-" .ID) "CSRF" $csrf "Action" (print "passkey-remove:" .ID) "Passkey" $d.Confirm "Submit" "methods.remove.submit" "Danger" true "Focus" true)}}
-      </form>
-{{template "dialogfoot"}}
-{{end}}
+{{template "methoddialogs" .}}
+{{template "newmethod" .}}
+{{template "accountreauth" .}}
 {{template "foot" .}}
-
-{{/* confirmfields: the end of a form that changes the account: the current
-     password, or, with JavaScript, a button that has a passkey approve
-     Action and then sends the form. */}}
-{{define "confirmfields"}}
-        <input type="hidden" name="approval" value="">
-        <label for="{{.ID}}-confirm">{{T "account.confirm.password"}}</label>
-        <input type="password" id="{{.ID}}-confirm" name="password" autocomplete="current-password"{{if .Focus}} autofocus{{end}} required>
-        <p class="error small" role="alert" data-webauthn-error data-cancelled="{{T "passkeys.error.cancelled"}}" data-failed="{{T "passkeys.error.webauthn"}}" hidden></p>
-        <div class="dialog-actions">
-          <button type="button" class="secondary" data-close-dialog>{{T "dialog.cancel"}}</button>
-          {{if .Passkey}}<button type="button" class="secondary" data-confirm-passkey="{{.Action}}" data-csrf="{{.CSRF}}" hidden>{{template "icon" "passkey"}}{{T "account.confirm.passkey"}}</button>{{end}}
-          <button type="submit"{{if .Danger}} class="danger"{{end}} data-confirm-submit>{{T .Submit}}</button>
-        </div>
-{{end}}

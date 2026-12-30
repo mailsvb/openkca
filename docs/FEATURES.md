@@ -12,21 +12,27 @@
   events, creates and imports databases, and keeps databases open in the
   background.
 - The **Users** page (account menu, administrator only) creates, renames,
-  deactivates and deletes managers, resets passwords, removes passkeys and
-  ends sessions. New users, and those whose password was reset, set their own
-  password with a one-time link, valid for 24 hours; the administrator never
-  knows it.
+  deactivates and deletes managers, resets how they sign in, removes passkeys
+  and security keys and ends sessions. New users, and those who were reset,
+  set up their own password, passkey or security key with a one-time link,
+  valid for 24 hours; the administrator never knows it.
 - The administrator's username is `admin` unless you choose another one.
-  Sign in with username and password, or with a passkey alone (with
-  `general.webauthn.rp_id` set).
-- The **Profile** page (account menu) is everybody's own: it changes the
-  password, adds and removes passkeys, and lists and ends sessions; the
-  administrator also changes their username there. Changes to the account,
-  the user's own or another's, are confirmed with the current password or a
-  registered passkey. A new password signs the user out in all other
-  browsers.
-- Register one passkey per device. Any of them signs in, each can be
-  removed on its own, and the password stays as a fallback.
+  Sign in with username and password, with a passkey alone, or with username
+  and security key (the last two with `general.webauthn.rp_id` set).
+- The **Profile** page (account menu) is everybody's own. It lists what they
+  sign in with, handled like the unlock methods of a database: a password,
+  passkeys and security keys (up to 32 together) and a backup code are
+  created, renamed, changed and removed there. At least one password, passkey
+  or security key always stays. The page also lists and ends sessions; the
+  administrator changes their username there. Each change to an account, the
+  user's own or another's, is confirmed on its own with the password, a
+  passkey or a security key; the dialog says what for. A new password signs
+  the user out in all other browsers.
+- A lost login is restored with the account's backup code: it asks for a new
+  password, passkey or security key, says which others that removes, and then
+  shows a new backup code. Databases have backup codes of their own; neither
+  restore touches the other. Until an account has a code, the dashboard and
+  the account menu show a notice.
 - Passkeys appear in the login field's autofill list next to saved
   passwords, where the browser supports it; the button "Sign in with a
   passkey" keeps working everywhere.
@@ -38,7 +44,7 @@
 - New security keys and passkeys may use post-quantum ML-DSA signatures
   where the authenticator offers them.
 - One gesture for the server and the databases: a database can let a
-  server passkey of yours open it (Unlock methods → Server passkey). Signing in with
+  passkey or security key of your account open it (Unlock methods → Server passkey). Signing in with
   that passkey then opens the database too, and goes straight to it when
   it is the only one; the passkey must support the PRF extension.
 

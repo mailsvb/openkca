@@ -231,6 +231,14 @@
       key.hidden = false;
       key.addEventListener("click", function () { attempt("login", window.okcaWebAuthn.signIn); });
     }
+    var seckey = dlg.querySelector("[data-session-key]");
+    if (seckey) {
+      seckey.hidden = false;
+      seckey.addEventListener("click", function () {
+        var name = document.getElementById("session-user");
+        if (name.reportValidity()) { attempt("login", function () { return window.okcaWebAuthn.signInWithKey(name.value); }); }
+      });
+    }
     if (dbkey) {
       dbkey.hidden = false;
       dbkey.addEventListener("click", function () { attempt("db", function () { return window.okcaWebAuthn.openDB(db, csrf); }); });
@@ -285,7 +293,7 @@
     if (!f.matches || dlg.contains(f)) { return; }
     if (f.hasAttribute("data-session-ok")) { f.removeAttribute("data-session-ok"); return; }
     var method = (btn && btn.getAttribute("formmethod")) || f.getAttribute("method") || "get";
-    var script = f.matches("[data-webauthn], [data-passkey-register]"); // sent by a script
+    var script = f.matches("[data-webauthn]"); // sent by a script
     if (method.toLowerCase() !== "post" && !script) { return; }
     if (state !== "ended" && Date.now() - contact < 20000) { return; }
     ev.preventDefault();
@@ -580,7 +588,8 @@
 
 // Security keys and passkeys (WebAuthn): logging in, re-confirming and
 // adding one. Buttons and forms carry data-webauthn="login|confirm|register|server"
-// with data-db and data-csrf; the server answers with JSON.
+// with data-csrf and data-db, the database, or data-base, the address of what
+// they are for: a database's or the profile's. The server answers with JSON.
 (function () {
   "use strict";
   if (!window.PublicKeyCredential || !navigator.credentials) { return; }
@@ -763,10 +772,15 @@
     return next ? "?next=" + encodeURIComponent(next) : "";
   }
 
-  // Login and re-confirmation: one assertion with the database's keys.
+  function baseOf(el) {
+    return el.getAttribute("data-base") || "/db/" + encodeURIComponent(el.getAttribute("data-db"));
+  }
+
+  // Login and re-confirmation: one assertion with the keys of the database
+  // or account.
   function assert(btn, purpose) {
-    var db = encodeURIComponent(btn.getAttribute("data-db")), csrf = btn.getAttribute("data-csrf");
-    var base = "/db/" + db + "/webauthn/" + purpose + "/";
+    var csrf = btn.getAttribute("data-csrf");
+    var base = baseOf(btn) + "/webauthn/" + purpose + "/";
     stopUpgrade();
     clearError(btn);
     busy(btn, true);
@@ -794,8 +808,7 @@
   // Registration: create, then (if the key did not evaluate the PRF while
   // creating) one assertion for the new credential.
   function register(form) {
-    var db = encodeURIComponent(form.getAttribute("data-db")), csrf = form.getAttribute("data-csrf");
-    var base = "/db/" + db + "/webauthn/register/";
+    var csrf = form.getAttribute("data-csrf"), base = baseOf(form) + "/webauthn/register/";
     var fields = new URLSearchParams(new FormData(form));
     stopUpgrade();
     clearError(form);
@@ -810,7 +823,11 @@
         });
       })
       .then(function (data) { window.location.assign(data.redirect); })
-      .catch(function (err) { busy(form, false); showError(form, err); });
+      .catch(function (err) {
+        if (base.indexOf("/profile/") === 0) { reportBrowserFailure(base + "abort", csrf, err); }
+        busy(form, false);
+        showError(form, err);
+      });
   }
 
   // A failure inside the browser (navigator.credentials) never reaches the
@@ -907,6 +924,28 @@
       });
   }
 
+  // Server login with a security key, which needs the username: it does not
+  // say whose it is.
+  function keySignIn(username) {
+    return post("/login/key/begin", "", new URLSearchParams({ username: username }), false)
+      .then(function (opts) { return navigator.credentials.get(requestOptions(opts)); });
+  }
+  function keyLogin(btn) {
+    var name = document.getElementById("username"), other = document.querySelector("button[data-passkey-login]");
+    if (!name.reportValidity()) { return; }
+    stopAutofill();
+    clearError(btn);
+    busy(btn, true);
+    keySignIn(name.value)
+      .then(function (cred) { return post("/login/key/finish" + nextQuery(btn), "", JSON.stringify(assertionJSON(cred)), true); })
+      .then(loggedIn)
+      .catch(function (err) {
+        busy(btn, false);
+        showError(btn, err);
+        if (other) { startAutofill(other); }
+      });
+  }
+
   // For the dialog over a page whose session ended (below): sign in, or
   // open a database, and stay on the page.
   window.okcaWebAuthn = {
@@ -921,6 +960,11 @@
           refused(err);
           throw err;
         });
+    },
+    signInWithKey: function (username) {
+      stopUpgrade();
+      return keySignIn(username)
+        .then(function (cred) { return post("/login/key/finish", "", JSON.stringify(assertionJSON(cred)), true); });
     },
     openDB: function (db, csrf) {
       stopUpgrade();
@@ -979,53 +1023,6 @@
     });
   }
 
-  // A change to the account confirmed with a passkey instead of the
-  // password: the approval it gives is sent with the form, once.
-  function confirmWithPasskey(btn) {
-    var form = btn.form, pw = form.elements.password, csrf = btn.getAttribute("data-csrf");
-    clearError(btn);
-    pw.required = false;
-    if (!form.reportValidity()) { pw.required = true; return; }
-    stopUpgrade();
-    busy(form, true);
-    post("/profile/confirm/begin", csrf, new URLSearchParams({ action: btn.getAttribute("data-confirm-passkey") }), false)
-      .then(function (opts) { return navigator.credentials.get(requestOptions(opts)); })
-      .then(function (cred) { return post("/profile/confirm/finish", csrf, JSON.stringify(assertionJSON(cred)), true); })
-      .then(function (data) {
-        busy(form, false);
-        pw.value = "";
-        form.elements.approval.value = data.approval;
-        form.requestSubmit(form.querySelector("[data-confirm-submit]"));
-      })
-      .catch(function (err) {
-        pw.required = true;
-        busy(form, false);
-        refused(err);
-        showError(btn, err);
-      });
-  }
-
-  // Adding a passkey to the server login (name and confirmation).
-  function passkeyRegister(form) {
-    var csrf = form.getAttribute("data-csrf");
-    var fields = new URLSearchParams(new FormData(form));
-    // An approval counts once: another try needs a new confirmation.
-    form.elements.approval.value = "";
-    form.elements.password.required = true;
-    stopUpgrade();
-    clearError(form);
-    busy(form, true);
-    post("/passkeys/register/begin", csrf, fields, false)
-      .then(function (opts) { return navigator.credentials.create(creationOptions(opts)); })
-      .then(function (cred) { return post("/passkeys/register/finish", csrf, JSON.stringify(attestationJSON(cred)), true); })
-      .then(function (data) { window.location.assign(data.redirect); })
-      .catch(function (err) {
-        reportBrowserFailure("/passkeys/register/abort", csrf, err);
-        busy(form, false);
-        showError(form, err);
-      });
-  }
-
   function setup(root) {
     root.querySelectorAll("button[data-passkey-login]").forEach(function (btn) {
       btn.hidden = false;
@@ -1034,14 +1031,12 @@
       btn.addEventListener("click", function () { passkeyLogin(btn); });
       setupAutofill(btn);
     });
-    signalAccepted(root);
-    root.querySelectorAll("form[data-passkey-register]").forEach(function (form) {
-      form.addEventListener("submit", function (ev) { ev.preventDefault(); passkeyRegister(form); });
-    });
-    root.querySelectorAll("button[data-confirm-passkey]").forEach(function (btn) {
+    root.querySelectorAll("button[data-key-login]").forEach(function (btn) {
       btn.hidden = false;
-      btn.addEventListener("click", function () { confirmWithPasskey(btn); });
+      btn.closest("[data-passkey-section]").hidden = false;
+      btn.addEventListener("click", function () { keyLogin(btn); });
     });
+    signalAccepted(root);
     root.querySelectorAll("button[data-webauthn]").forEach(function (btn) {
       btn.hidden = false;
       btn.addEventListener("click", function () { assert(btn, btn.getAttribute("data-webauthn")); });
@@ -1066,7 +1061,7 @@
   "use strict";
   document.addEventListener("DOMContentLoaded", function () {
     if (window.PublicKeyCredential && navigator.credentials) { return; }
-    document.querySelectorAll("form[data-webauthn=register], form[data-webauthn=server], form[data-passkey-register]").forEach(function (form) {
+    document.querySelectorAll("form[data-webauthn=register], form[data-webauthn=server]").forEach(function (form) {
       form.querySelectorAll("button:not([data-close-dialog])").forEach(function (b) { b.disabled = true; });
       var note = form.querySelector("[data-webauthn-unsupported]");
       if (note) { note.hidden = false; }
@@ -1953,7 +1948,7 @@ window.okcaSmall = window.matchMedia("(max-width: 900px), (max-height: 540px)");
       approve(p, token);
       return;
     }
-    fetch("/db/" + encodeURIComponent(dlg.querySelector("form[data-reauth]").getAttribute("data-db")) + "/auth" +
+    fetch(dlg.querySelector("form[data-reauth]").getAttribute("data-base") + "/auth" +
       (action ? "?approve=" + encodeURIComponent(action) : ""), { credentials: "same-origin", headers: { "Accept": "application/json" } })
       .then(function (res) { if (!res.ok) { throw new Error(); } return res.json(); })
       .then(function (data) {

@@ -2,7 +2,9 @@ package auth
 
 import (
 	"cmp"
+	"crypto/rand"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -16,10 +18,14 @@ import (
 	"unicode"
 
 	"golang.org/x/text/unicode/norm"
+
+	"github.com/mailsvb/openkca/internal/vault"
 )
 
 // UsersFile is the file in the state folder that holds who can sign in to
-// the server.
+// the server and with what: passwords, passkeys, security keys and backup
+// codes. They are in one file so that restoring an account replaces them in
+// one step.
 const UsersFile = "server-users.json"
 
 // DefaultUsername is the administrator's name unless another one is chosen,
@@ -34,6 +40,13 @@ const MinPassword = 8
 
 // MaxUsers is the most users a server can have.
 const MaxUsers = 1000
+
+// usersVersion is the version of the users' file. Version 1 had no number
+// and kept the passkeys in a file of their own (oldPasskeysFile).
+const usersVersion = 2
+
+// secretLen is the length of the random values of the users' file.
+const secretLen = 32
 
 // InviteFor is how long a one-time link is valid (a variable for tests).
 var InviteFor = 24 * time.Hour
@@ -52,20 +65,30 @@ const (
 // AdministratorID is the ID of the administrator.
 const AdministratorID = "administrator"
 
-// User is someone who can sign in to the server.
+// User is someone who can sign in to the server: with a password, passkeys
+// and security keys, of which there is always at least one, except while
+// they have to set one up with a one-time link. The slices are never
+// changed in place, so a copy of a User stays as it was.
 type User struct {
 	ID       string `json:"id"` // names the user in URLs and sessions; never changes
 	Username string `json:"username"`
 	Role     Role   `json:"role"`
-	// PasswordHash is an argon2id hash (HashPassword), "" while the user
-	// still has to set a password with a one-time link.
+	// PasswordHash is an argon2id hash (HashPassword), "" for none.
 	PasswordHash string    `json:"password_hash,omitempty"`
 	Created      time.Time `json:"created"`
 	// PasswordSet is when the password was last set, zero when it is from
 	// before the account.
-	PasswordSet time.Time `json:"password_set,omitzero"`
-	LastLogin   time.Time `json:"last_login,omitzero"`
-	Disabled    bool      `json:"disabled,omitempty"`
+	PasswordSet  time.Time `json:"password_set,omitzero"`
+	PasswordUsed time.Time `json:"password_used,omitzero"`
+	// Handle is the user's WebAuthn user handle: every passkey is
+	// registered for its user's.
+	Handle []byte `json:"user_handle,omitempty"`
+	// Keys are the user's passkeys and security keys, oldest first.
+	Keys []Passkey `json:"passkeys,omitempty"`
+	// BackupCode lets the user restore the account, nil for none.
+	BackupCode *BackupCode `json:"backup_code,omitempty"`
+	LastLogin  time.Time   `json:"last_login,omitzero"`
+	Disabled   bool        `json:"disabled,omitempty"`
 	// InviteHash is the hash of the token of a one-time link, valid until
 	// InviteUntil; "" when there is none.
 	InviteHash  string    `json:"invite_hash,omitempty"`
@@ -78,6 +101,45 @@ func (u User) Admin() bool { return u.Role == Administrator }
 // Invited reports whether the user has a one-time link that still works.
 func (u User) Invited() bool { return u.InviteHash != "" && time.Now().Before(u.InviteUntil) }
 
+// BackupCode is a user's backup code. It is random, so a plain hash of it
+// is enough.
+type BackupCode struct {
+	ID      string    `json:"id"` // names the code, not secret
+	Hash    string    `json:"hash"`
+	Created time.Time `json:"created"`
+}
+
+// Logins counts what the user can sign in with. A backup code is not among
+// them: it only leads to a new one.
+func (u User) Logins() int {
+	n := len(u.Keys)
+	if u.PasswordHash != "" {
+		n++
+	}
+	return n
+}
+
+// Key returns the user's passkey or security key with this ID.
+func (u User) Key(id string) (Passkey, bool) {
+	if i := slices.IndexFunc(u.Keys, func(k Passkey) bool { return k.ID == id }); i >= 0 {
+		return u.Keys[i], true
+	}
+	return Passkey{}, false
+}
+
+// HasLabel reports whether one of the user's keys has this name
+// (case-insensitive).
+func (u User) HasLabel(label string) bool {
+	return slices.ContainsFunc(u.Keys, func(k Passkey) bool { return strings.EqualFold(k.Label, label) })
+}
+
+// NewLogin is what a user signs in with from now on: the hash of a
+// password, or a passkey or security key.
+type NewLogin struct {
+	PasswordHash string
+	Key          *Passkey
+}
+
 // Errors of UserStore.
 var (
 	ErrUsername      = errors.New("invalid username")
@@ -86,17 +148,30 @@ var (
 	ErrAdministrator = errors.New("not possible for the administrator")
 	ErrTooManyUsers  = errors.New("too many users")
 	ErrInvite        = errors.New("the one-time link is not valid")
+	ErrLastLogin     = errors.New("the last password, passkey or security key of a user cannot be removed")
+	ErrBackupCode    = errors.New("the backup code was replaced or removed")
 )
 
 type usersFile struct {
-	Users []User `json:"users"`
+	Version int `json:"version"`
+	// PRFSalt is what every login with a passkey or security key evaluates
+	// its PRF over (a discoverable login cannot ask for one per passkey). A
+	// database that opens with a server passkey stores it in its unlock
+	// method, so it never changes. It is not secret.
+	PRFSalt []byte `json:"prf_salt,omitempty"`
+	// DecoyKey makes up the security keys of usernames that have none
+	// (LoginKeys). It is secret.
+	DecoyKey []byte `json:"decoy_key,omitempty"`
+	Users    []User `json:"users"`
+
+	old *oldPasskeys // passkeys of a version 1 file still to be taken over
 }
 
 // UserStore keeps the users in a JSON file.
 type UserStore struct {
 	path string
 	mu   sync.Mutex
-	list []User // empty: there is not even an administrator yet
+	f    usersFile // without users: there is not even an administrator yet
 }
 
 // ValidUsername trims a username and reports whether it can be used:
@@ -119,42 +194,112 @@ func ValidUsername(name string) (string, bool) {
 // it.
 func OpenUsers(dataDir string) (*UserStore, error) {
 	s := &UserStore{path: filepath.Join(dataDir, StateDir, UsersFile)}
-	list, err := s.load()
+	f, upgrade, err := s.load()
 	if err != nil {
 		return nil, err
 	}
-	s.list = list
+	s.f = f
+	if upgrade && len(f.Users) > 0 {
+		if err := s.change(func(l []User) ([]User, error) { return l, nil }); err != nil {
+			return nil, err
+		}
+	}
 	return s, nil
 }
 
-func (s *UserStore) load() ([]User, error) {
+// load reads the file. upgrade means that it is of an older version, or
+// not there yet: what it holds is of this version already.
+func (s *UserStore) load() (f usersFile, upgrade bool, err error) {
 	b, err := os.ReadFile(s.path)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
+	missing := errors.Is(err, os.ErrNotExist)
+	if err != nil && !missing {
+		return f, false, err
 	}
-	if err != nil {
-		return nil, err
+	if !missing {
+		if err := json.Unmarshal(b, &f); err != nil {
+			return f, false, fmt.Errorf("%s: %w", s.path, err)
+		}
+		if f.Version > usersVersion {
+			return f, false, fmt.Errorf("%s: made by a newer version of OpenKCA", s.path)
+		}
+		// A file from before there were several users has only the
+		// administrator, without ID and role.
+		if len(f.Users) == 1 && f.Users[0].ID == "" && f.Users[0].Role == "" {
+			f.Users[0].ID, f.Users[0].Role = AdministratorID, Administrator
+		}
 	}
-	var f usersFile
-	if err := json.Unmarshal(b, &f); err != nil {
-		return nil, fmt.Errorf("%s: %w", s.path, err)
+	if f.Version < usersVersion {
+		if f.old, err = readOldPasskeys(filepath.Join(filepath.Dir(s.path), oldPasskeysFile)); err != nil {
+			return f, false, err
+		}
+		upgrade = true
+		f.complete()
 	}
-	// A file from before there were several users has only the
-	// administrator, without ID and role.
-	if len(f.Users) == 1 && f.Users[0].ID == "" && f.Users[0].Role == "" {
-		f.Users[0].ID, f.Users[0].Role = AdministratorID, Administrator
+	if missing {
+		return f, true, nil
 	}
-	if err := validUsers(f.Users); err != nil {
-		return nil, fmt.Errorf("%s: %w", s.path, err)
+	if err := f.valid(); err != nil {
+		return f, false, fmt.Errorf("%s: %w", s.path, err)
 	}
-	return f.Users, nil
+	return f, upgrade, nil
+}
+
+// complete takes the passkeys of a version 1 installation over once there
+// are users, and makes the random values that are not there yet.
+func (f *usersFile) complete() {
+	f.Version = usersVersion
+	if f.old != nil {
+		f.PRFSalt = f.old.PRFSalt
+	}
+	if f.PRFSalt == nil {
+		f.PRFSalt = randomBytes(secretLen)
+	}
+	if f.DecoyKey == nil {
+		f.DecoyKey = randomBytes(secretLen)
+	}
+	for i := range f.Users {
+		u := &f.Users[i]
+		if f.old != nil {
+			u.Handle = f.old.Handles[u.ID]
+			u.Keys = nil
+			for _, k := range f.old.Passkeys {
+				if k.User == u.ID {
+					u.Keys = append(u.Keys, k)
+				}
+			}
+		}
+		if u.Handle == nil {
+			u.Handle = randomBytes(handleLen)
+		}
+		for j := range u.Keys {
+			u.Keys[j].User = u.ID
+		}
+	}
+	if len(f.Users) > 0 {
+		f.old = nil
+	}
+}
+
+func randomBytes(n int) []byte {
+	b := make([]byte, n)
+	rand.Read(b)
+	return b
+}
+
+func (f *usersFile) valid() error {
+	if len(f.PRFSalt) != secretLen || len(f.DecoyKey) != secretLen {
+		return errors.New("invalid prf_salt or decoy_key")
+	}
+	return validUsers(f.Users)
 }
 
 // validUsers checks what must hold for all users together: exactly one is
-// the administrator, and no two have the same name.
+// the administrator, no two have the same name, and every key signs one of
+// them in.
 func validUsers(list []User) error {
-	ids, names, admins := map[string]bool{}, map[string]bool{}, 0
-	for _, u := range list {
+	ids, names, creds, admins := map[string]bool{}, map[string]bool{}, map[string]bool{}, 0
+	for i := range list {
+		u := &list[i]
 		name, ok := ValidUsername(u.Username)
 		switch {
 		case !ok || name != u.Username:
@@ -165,10 +310,24 @@ func validUsers(list []User) error {
 			return fmt.Errorf("two users are called %q", u.Username)
 		case u.Role != Administrator && u.Role != Manager || (u.Role == Administrator) != (u.ID == AdministratorID):
 			return fmt.Errorf("user %q: invalid role %q", u.Username, u.Role)
-		case u.PasswordHash != "" && !ValidHash(u.PasswordHash) || u.PasswordHash == "" && u.Admin():
+		case u.PasswordHash != "" && !ValidHash(u.PasswordHash):
 			return fmt.Errorf("user %q: invalid password_hash", u.Username)
+		case u.Admin() && u.Logins() == 0:
+			return errors.New("the administrator has neither a password nor a passkey or security key")
+		case len(u.Handle) != handleLen:
+			return fmt.Errorf("user %q: invalid user_handle", u.Username)
+		case u.BackupCode != nil && (u.BackupCode.ID == "" || u.BackupCode.Hash == ""):
+			return fmt.Errorf("user %q: invalid backup_code", u.Username)
 		case u.Admin() && u.Disabled:
 			return fmt.Errorf("user %q: the administrator cannot be disabled", u.Username)
+		}
+		for j := range u.Keys {
+			k := &u.Keys[j]
+			k.User = u.ID // not in the file
+			if k.ID == "" || len(k.CredentialID) == 0 || len(k.PublicKey) == 0 || creds[string(k.CredentialID)] {
+				return fmt.Errorf("user %q: passkey %d is incomplete or there twice", u.Username, j+1)
+			}
+			creds[string(k.CredentialID)] = true
 		}
 		if u.Admin() {
 			admins++
@@ -191,7 +350,7 @@ func (s *UserStore) Path() string { return s.path }
 func (s *UserStore) Exists() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return len(s.list) > 0
+	return len(s.f.Users) > 0
 }
 
 // Admin returns the administrator, an empty user when there is none.
@@ -203,7 +362,7 @@ func (s *UserStore) Admin() User {
 // List returns all users: the administrator, then the others by name.
 func (s *UserStore) List() []User {
 	s.mu.Lock()
-	out := slices.Clone(s.list)
+	out := slices.Clone(s.f.Users)
 	s.mu.Unlock()
 	slices.SortFunc(out, func(a, b User) int {
 		if a.Admin() != b.Admin() {
@@ -221,8 +380,8 @@ func (s *UserStore) List() []User {
 func (s *UserStore) ByID(id string) (User, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if i := indexUser(s.list, id); i >= 0 {
-		return s.list[i], true
+	if i := indexUser(s.f.Users, id); i >= 0 {
+		return s.f.Users[i], true
 	}
 	return User{}, false
 }
@@ -238,14 +397,14 @@ func (s *UserStore) CreateAdmin(username, passwordHash string, passwordSet time.
 			return nil, errors.New("there is an administrator already")
 		}
 		return []User{{ID: AdministratorID, Role: Administrator, Username: username, PasswordHash: passwordHash,
-			Created: time.Now().UTC(), PasswordSet: passwordSet}}, nil
+			Created: time.Now().UTC(), PasswordSet: passwordSet, Handle: randomBytes(handleLen)}}, nil
 	})
 }
 
-// Add creates a manager, who sets a password with the one-time link of the
-// returned token.
+// Add creates a manager, who sets up how they sign in with the one-time
+// link of the returned token.
 func (s *UserStore) Add(username string) (u User, token string, err error) {
-	u = User{ID: NewID()[:22], Role: Manager, Username: username, Created: time.Now().UTC()}
+	u = User{ID: NewID()[:22], Role: Manager, Username: username, Created: time.Now().UTC(), Handle: randomBytes(handleLen)}
 	token = u.invite()
 	err = s.change(func(list []User) ([]User, error) {
 		if len(list) == 0 {
@@ -259,7 +418,7 @@ func (s *UserStore) Add(username string) (u User, token string, err error) {
 	return u, token, err
 }
 
-// Remove deletes a manager.
+// Remove deletes a manager with everything they sign in with.
 func (s *UserStore) Remove(id string) error {
 	return s.change(func(list []User) ([]User, error) {
 		i := indexUser(list, id)
@@ -284,8 +443,109 @@ func (s *UserStore) SetPasswordHash(id, hash string) error {
 }
 
 func (u *User) setPassword(hash string) {
-	u.PasswordHash, u.PasswordSet = hash, time.Now().UTC()
+	u.PasswordHash, u.PasswordSet, u.PasswordUsed = hash, time.Now().UTC(), time.Time{}
 	u.InviteHash, u.InviteUntil = "", time.Time{}
+}
+
+// RemovePassword takes a user's password away; they sign in with their
+// passkeys and security keys.
+func (s *UserStore) RemovePassword(id string) error {
+	return s.update(id, func(u *User) error {
+		if u.PasswordHash != "" && u.Logins() <= 1 {
+			return ErrLastLogin
+		}
+		u.PasswordHash, u.PasswordSet, u.PasswordUsed = "", time.Time{}, time.Time{}
+		return nil
+	})
+}
+
+// clear takes everything away that the user signs in with.
+func (u *User) clear() {
+	u.PasswordHash, u.PasswordSet, u.PasswordUsed = "", time.Time{}, time.Time{}
+	u.Keys, u.BackupCode = nil, nil
+	u.InviteHash, u.InviteUntil = "", time.Time{}
+}
+
+// replace makes m the only thing the user signs in with.
+func (u *User) replace(m NewLogin) error {
+	u.clear()
+	if m.Key == nil {
+		if !ValidHash(m.PasswordHash) {
+			return errors.New("invalid password hash")
+		}
+		u.setPassword(m.PasswordHash)
+		return nil
+	}
+	k, err := newKey(*m.Key)
+	if err != nil {
+		return err
+	}
+	k.User, u.Keys = u.ID, []Passkey{k}
+	return nil
+}
+
+// newBackupCode gives the user a new backup code and returns it for
+// display. Only its hash is stored.
+func (u *User) newBackupCode() string {
+	secret, display := vault.NewBackupCode()
+	defer clear(secret)
+	u.BackupCode = &BackupCode{ID: NewID()[:22], Hash: backupHash(secret), Created: time.Now().UTC()}
+	return display
+}
+
+func backupHash(secret []byte) string {
+	h := sha256.New()
+	h.Write([]byte("backup code of an account\x00"))
+	h.Write(secret)
+	return base64.RawURLEncoding.EncodeToString(h.Sum(nil))
+}
+
+// NewBackupCode gives a user a backup code in place of the one they have,
+// and returns it for display.
+func (s *UserStore) NewBackupCode(id string) (code string, err error) {
+	err = s.update(id, func(u *User) error { code = u.newBackupCode(); return nil })
+	return code, err
+}
+
+// RemoveBackupCode deletes a user's backup code.
+func (s *UserStore) RemoveBackupCode(id string) error {
+	return s.update(id, func(u *User) error { u.BackupCode = nil; return nil })
+}
+
+// CheckBackupCode looks up a username, in any case, and checks the backup
+// code. It stays valid: Restore uses it up.
+func (s *UserStore) CheckBackupCode(username, code string) (u User, nameOK, codeOK bool) {
+	u, nameOK = s.byName(username)
+	secret, err := vault.ParseBackupCode(code)
+	if err != nil {
+		return u, nameOK, false
+	}
+	defer clear(secret)
+	have := backupHash(nil) // no code is empty
+	if u.BackupCode != nil {
+		have = u.BackupCode.Hash
+	}
+	return u, nameOK, subtle.ConstantTimeCompare([]byte(backupHash(secret)), []byte(have)) == 1
+}
+
+// Restore gives a user who signed in with the backup code codeID a new way
+// to sign in, m, in place of every other, and a new backup code. That is
+// one step: either all of it is stored, or nothing changes and the code
+// still works. It returns the user as they were and the new code.
+// ErrBackupCode means that the code was replaced or removed since.
+func (s *UserStore) Restore(id, codeID string, m NewLogin) (before, after User, code string, err error) {
+	err = s.update(id, func(u *User) error {
+		if u.BackupCode == nil || codeID == "" || u.BackupCode.ID != codeID || u.Disabled {
+			return ErrBackupCode
+		}
+		before = *u
+		if err := u.replace(m); err != nil {
+			return err
+		}
+		code, after = u.newBackupCode(), *u
+		return nil
+	})
+	return before, after, code, err
 }
 
 // SetDisabled deactivates a manager, or activates one again.
@@ -299,9 +559,15 @@ func (s *UserStore) SetDisabled(id string, disabled bool) error {
 	})
 }
 
-// SignedIn records that a user signed in now.
-func (s *UserStore) SignedIn(id string) error {
-	return s.update(id, func(u *User) error { u.LastLogin = time.Now().UTC(); return nil })
+// SignedIn records that a user signed in now, with the password or not.
+func (s *UserStore) SignedIn(id string, password bool) error {
+	return s.update(id, func(u *User) error {
+		u.LastLogin = time.Now().UTC()
+		if password {
+			u.PasswordUsed = u.LastLogin
+		}
+		return nil
+	})
 }
 
 // invite makes a one-time link's token. Like a session's, it is not
@@ -317,14 +583,15 @@ func inviteHash(token string) string {
 	return base64.RawURLEncoding.EncodeToString(h[:])
 }
 
-// Invite takes a manager's password away and returns the token of a new
-// one-time link, with which they set another. An earlier link ends.
-func (s *UserStore) Invite(id string) (token string, until time.Time, err error) {
+// Reset takes everything away that a manager signs in with, the backup
+// code included, and returns the token of a new one-time link, with which
+// they set up something new. An earlier link ends.
+func (s *UserStore) Reset(id string) (token string, until time.Time, err error) {
 	err = s.update(id, func(u *User) error {
 		if u.Admin() {
 			return ErrAdministrator
 		}
-		u.PasswordHash, u.PasswordSet = "", time.Time{}
+		u.clear()
 		token, until = u.invite(), u.InviteUntil
 		return nil
 	})
@@ -335,8 +602,8 @@ func (s *UserStore) Invite(id string) (token string, until time.Time, err error)
 func (s *UserStore) ByInvite(token string) (User, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if i := indexInvite(s.list, token); i >= 0 {
-		return s.list[i], true
+	if i := indexInvite(s.f.Users, token); i >= 0 {
+		return s.f.Users[i], true
 	}
 	return User{}, false
 }
@@ -346,20 +613,21 @@ func indexInvite(list []User, token string) int {
 	return slices.IndexFunc(list, func(u User) bool { return u.Invited() && !u.Disabled && u.InviteHash == h })
 }
 
-// Redeem sets the password of the user whose one-time link has this token
-// and ends the link: it works once, also when two requests come together.
-func (s *UserStore) Redeem(token, passwordHash string) (User, error) {
-	var out User
-	err := s.change(func(list []User) ([]User, error) {
-		i := indexInvite(list, token)
-		if i < 0 {
-			return nil, ErrInvite
+// Redeem makes m what a user signs in with, who came with the one-time
+// link whose InviteHash is hash, and ends the link: it works once, also when
+// two requests come together.
+func (s *UserStore) Redeem(id, hash string, m NewLogin) (after User, err error) {
+	err = s.update(id, func(u *User) error {
+		if !u.Invited() || u.Disabled || hash == "" || u.InviteHash != hash {
+			return ErrInvite
 		}
-		list[i].setPassword(passwordHash)
-		out = list[i]
-		return list, nil
+		if err := u.replace(m); err != nil {
+			return err
+		}
+		after = *u
+		return nil
 	})
-	return out, err
+	return after, err
 }
 
 func (s *UserStore) update(id string, f func(*User) error) error {
@@ -377,11 +645,12 @@ func (s *UserStore) update(id string, f func(*User) error) error {
 func (s *UserStore) change(f func([]User) ([]User, error)) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	list, err := s.load()
+	file, upgrade, err := s.load()
 	if err != nil {
 		return err
 	}
-	if list, err = f(list); err != nil {
+	list, err := f(file.Users)
+	if err != nil {
 		return err
 	}
 	names := map[string]bool{}
@@ -395,17 +664,27 @@ func (s *UserStore) change(f func([]User) ([]User, error)) error {
 		}
 		list[i].Username, names[foldName(name)] = name, true
 	}
-	if err := validUsers(list); err != nil {
+	file.Users = list
+	if file.old != nil {
+		file.complete()
+	}
+	if err := file.valid(); err != nil {
 		return err
 	}
-	b, err := json.MarshalIndent(usersFile{Users: list}, "", "  ")
+	b, err := json.MarshalIndent(&file, "", "  ")
 	if err != nil {
 		return err
 	}
 	if err := writeStateFile(s.path, append(b, '\n')); err != nil {
 		return err
 	}
-	s.list = list
+	if upgrade {
+		// The passkeys are in this file now. The old one is not read
+		// again, whether or not it can be renamed.
+		old := filepath.Join(filepath.Dir(s.path), oldPasskeysFile)
+		os.Rename(old, old+".old")
+	}
+	s.f = file
 	return nil
 }
 
@@ -418,15 +697,20 @@ var noPassword = encodeHash(make([]byte, 16), make([]byte, argonKeyLen))
 // that the time it takes does not tell. Whether the user may sign in
 // (Disabled) is for the caller to check.
 func (s *UserStore) Check(username string, pw []byte) (u User, nameOK, passwordOK bool) {
-	name, valid := ValidUsername(username)
-	s.mu.Lock()
-	i := slices.IndexFunc(s.list, func(u User) bool { return foldName(u.Username) == foldName(name) })
-	if valid && i >= 0 {
-		u, nameOK = s.list[i], true
-	}
-	s.mu.Unlock()
+	u, nameOK = s.byName(username)
 	passwordOK = CheckPassword(cmp.Or(u.PasswordHash, noPassword), pw)
 	return u, nameOK, nameOK && passwordOK
+}
+
+// byName returns the user with this name, in any case.
+func (s *UserStore) byName(username string) (User, bool) {
+	name, valid := ValidUsername(username)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if i := slices.IndexFunc(s.f.Users, func(u User) bool { return foldName(u.Username) == foldName(name) }); valid && i >= 0 {
+		return s.f.Users[i], true
+	}
+	return User{}, false
 }
 
 // writeStateFile writes a private file of the state folder. "openkca

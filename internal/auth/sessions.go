@@ -36,11 +36,20 @@ func tokenID(token string) string {
 type Login struct {
 	User    string // the user's ID
 	Name    string // their username then, for the logs should they be removed
-	Method  string // "password" or `passkey "<name>"`
-	Passkey string // the ID of the server passkey they used, "" for the password
+	Method  string // "password", `passkey "<name>"` or `security key "<name>"`
+	Passkey string // the ID of the passkey or security key they used, "" for none
 	Client  string // their address
 	Agent   string // their browser's User-Agent
+	// Recovery is the ID of the backup code they signed in with, Invite the
+	// InviteHash of their one-time link; "" for every other login. Either
+	// lets them do nothing but set up how they sign in from now on, after
+	// which a new session begins.
+	Recovery, Invite string
 }
+
+// Restoring reports whether the login is only good for setting up a new way
+// to sign in.
+func (l Login) Restoring() bool { return l.Recovery != "" || l.Invite != "" }
 
 // ServerSession proves for one browser that a user signed in.
 type ServerSession struct {
@@ -60,6 +69,24 @@ type ServerSession struct {
 	// typing the password again: shortly after it signed in with
 	// the password. Zero once used.
 	upgradeUntil time.Time
+	once         any // see SetOnce
+}
+
+// SetOnce keeps what the session's next page shows just once, such as a new
+// backup code.
+func (s *ServerSession) SetOnce(v any) {
+	s.mu.Lock()
+	s.once = v
+	s.mu.Unlock()
+}
+
+// TakeOnce returns what SetOnce kept and forgets it, nil for nothing.
+func (s *ServerSession) TakeOnce() any {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	v := s.once
+	s.once = nil
+	return v
 }
 
 // OfferUpgrade lets the browser add a passkey without the password

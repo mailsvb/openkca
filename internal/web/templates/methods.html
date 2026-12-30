@@ -1,5 +1,5 @@
 {{template "head" .}}
-{{$db := .DB.Name}}{{$csrf := .CSRF}}{{$min := .Data.MinLen}}{{$maxl := .Data.MaxLabel}}{{$dlg := .Data.Dialog}}{{$derr := .Data.DialogError}}
+{{$base := .Data.Base}}{{$csrf := .CSRF}}
 <div class="toolbar listbar"{{with .Data.Signal}} data-passkey-signal="{{.}}"{{end}}>
   <div class="newbuttons"><a class="button" href="?dialog=newmethod" data-open-dialog="dlg-newmethod" aria-label="{{T "methods.create"}}" title="{{T "methods.create"}}">{{template "icon" "plus"}}<span class="btn-label">{{T "list.create"}}</span></a></div>
 </div>
@@ -14,10 +14,10 @@
   <p class="error">{{.Err}}</p>
   <p>{{T "methods.background.failed.help" (time .Next)}}</p>
   {{if not $.Admin}}<p class="muted small">{{T "methods.background.admin"}}</p>{{else}}
-  <form method="post" action="/db/{{$db}}/methods/background/stop" data-approve="methods/background/stop" class="actions">
-    <input type="hidden" name="approval" value="{{$.DB.Approval}}">
+  <form method="post" action="{{$base}}/methods/background/stop" data-approve="methods/background/stop" class="actions">
+    <input type="hidden" name="approval" value="{{$.Data.Approval}}">
     <input type="hidden" name="csrf" value="{{$csrf}}">
-    <input type="hidden" name="back" value="/db/{{$db}}/methods">
+    <input type="hidden" name="back" value="{{$base}}/methods">
     <a class="button" href="?dialog=newmethod-background">{{T "methods.background.failed.renew"}}</a>
     <button type="submit" class="secondary">{{T "methods.background.stop"}}</button>
   </form>
@@ -25,139 +25,11 @@
 </section>
 {{end}}
 
-<div class="tablewrap">
-<table class="list methods" id="tbl-methods">
-  <thead><tr><th>{{T "methods.col.type"}}</th><th>{{T "methods.col.name"}}</th><th>{{T "methods.col.created"}}</th><th>{{T "methods.col.used"}}</th>{{template "rowmenuth"}}</tr></thead>
-  <tbody>
-  {{range .Data.Methods}}
-    <tr class="clickrow" data-open-dialog="dlg-method-{{.UUID}}" tabindex="0" data-type="{{.Type}}">
-      <td><span class="methodtype">{{template "icon" .Type}}{{T (print "methods.type." .Type)}}</span></td>
-      <td class="col-name"><a href="?dialog=method-{{.UUID}}" data-open-dialog="dlg-method-{{.UUID}}" tabindex="-1">{{.Label}}</a>
-        {{if .Configured}} <span class="badge badge-background" title="{{T "methods.badge.configured.help"}}">{{T "methods.badge.configured"}}</span>{{end}}
-        {{if .Current}} <span class="badge">{{T "methods.badge.current"}}</span>{{end}}
-        {{with .Owner}} <span class="badge" title="{{T "methods.server.owner.help"}}">{{.}}</span>{{end}}
-        {{if .Orphan}} <span class="badge badge-warn" title="{{T "methods.server.orphan"}}">{{T "methods.server.orphan.badge"}}</span>{{end}}
-        {{if .Unused}} <span class="badge badge-warn" title="{{T "methods.background.unused"}}">{{T "methods.background.unused.badge"}}</span>{{end}}</td>
-      <td>{{date .Created}}</td>
-      <td>{{if .LastUsed.IsZero}}<span class="muted">{{T "methods.never"}}</span>{{else}}{{time .LastUsed}}{{end}}</td>
-      {{template "rowmenuhead" (dict "ID" .UUID "Name" .Label)}}
-        <a class="menu-item" href="?dialog=method-{{.UUID}}" data-open-dialog="dlg-method-{{.UUID}}">{{template "icon" "templates"}}{{T "methods.rename.submit"}}</a>
-        {{if not (or .Configured .Unused)}}
-        {{if eq .Type "password"}}<a class="menu-item" href="?dialog=method-{{.UUID}}" data-open-dialog="dlg-method-{{.UUID}}" data-open-section="cp-section-{{.UUID}}">{{template "icon" "password"}}{{T "methods.change.submit"}}</a>{{end}}
-        {{if eq .Type "backup_code"}}<a class="menu-item" href="?dialog=method-{{.UUID}}" data-open-dialog="dlg-newcode">{{template "icon" "refresh"}}{{T "methods.backup.regenerate"}}</a>{{end}}
-        {{end}}
-        <hr class="menu-sep">
-        {{if and .Last (not .Configured)}}<button type="button" class="menu-item danger" disabled title="{{T "methods.error.last"}}">{{template "icon" "trash"}}{{T "methods.remove.submit"}}</button>
-        {{else if or $.Admin (not .Configured)}}<a class="menu-item danger" href="?dialog=method-{{.UUID}}" data-open-dialog="dlg-remove-{{.UUID}}">{{template "icon" "trash"}}{{if and .Configured (ne .Type "background")}}{{T "methods.background.stop"}}{{else}}{{T "methods.remove.submit"}}{{end}}</a>{{end}}
-      {{template "rowmenufoot"}}
-    </tr>
-  {{end}}
-  </tbody>
-</table>
-</div>
+{{template "methodtable" .}}
 {{with .Data.BackgroundRun}}<p class="small{{if .Err}} warn{{else}} muted{{end}}" data-background-run>{{T "methods.background.run" (time .LastRun)}}{{if .Err}} {{T "methods.background.run.failed" (time .Since) .Err}}{{end}}</p>{{end}}
 <p class="muted small">{{T "methods.remove.help"}}</p>
 
-{{range .Data.Methods}}{{$id := print "method-" .UUID}}{{$open := eq $dlg $id}}
-{{template "dlg" (dict "ID" (print "dlg-" $id) "Open" $open "Error" $derr "Icon" .Type "H" .Label "Sub" (T (print "methods.type." .Type)))}}
-      <form method="post" action="/db/{{$db}}/methods/{{.UUID}}/rename" data-approve="methods/{{.UUID}}/rename">
-        <input type="hidden" name="approval" value="{{$.DB.Approval}}">
-        <input type="hidden" name="csrf" value="{{$csrf}}">
-        <input type="hidden" name="back" value="/db/{{$db}}/methods">
-        <input type="hidden" name="dialog" value="{{$id}}">
-        <label for="rn-{{.UUID}}">{{T "methods.rename.label"}}</label>
-        <span class="inline-fields"><input type="text" id="rn-{{.UUID}}" name="label" value="{{.Label}}" required maxlength="{{$maxl}}" autocomplete="off">
-        <button type="submit" class="secondary">{{T "methods.rename.submit"}}</button></span>
-      </form>
-      {{if .Configured}}
-      <p class="muted small">{{if eq .Type "background"}}{{T "methods.background.configured"}}{{else}}{{T "methods.configured.locked"}}{{end}}</p>
-      {{else if .Unused}}
-      <p class="muted small">{{T "methods.background.unused"}}</p>
-      {{else}}
-      {{if eq .Type "password"}}
-      <details class="dialog-section" id="cp-section-{{.UUID}}">
-        <summary>{{T "methods.change.submit"}}</summary>
-        <form method="post" action="/db/{{$db}}/methods/{{.UUID}}/password" data-approve="methods/{{.UUID}}/password">
-          <input type="hidden" name="approval" value="{{$.DB.Approval}}">
-          <input type="hidden" name="csrf" value="{{$csrf}}">
-          <input type="hidden" name="back" value="/db/{{$db}}/methods">
-          <input type="hidden" name="dialog" value="{{$id}}">
-          <label for="cp-{{.UUID}}">{{T "methods.change.new"}}</label>
-          <input type="password" id="cp-{{.UUID}}" name="password" autocomplete="new-password" required minlength="{{$min}}">
-          <label for="cp2-{{.UUID}}">{{T "methods.change.new2"}}</label>
-          <input type="password" id="cp2-{{.UUID}}" name="password2" autocomplete="new-password" required minlength="{{$min}}">
-          <p class="muted small">{{T "methods.addpw.help" $min}}</p>
-          <div class="dialog-actions"><button type="submit" class="secondary">{{T "methods.change.submit"}}</button></div>
-        </form>
-      </details>
-      {{end}}
-      {{if eq .Type "backup_code"}}
-      <form method="post" action="/db/{{$db}}/methods/backup-code" data-approve="methods/backup-code" class="dialog-row">
-        <input type="hidden" name="approval" value="{{$.DB.Approval}}">
-        <input type="hidden" name="csrf" value="{{$csrf}}">
-        <input type="hidden" name="back" value="/db/{{$db}}/methods">
-        <input type="hidden" name="dialog" value="{{$id}}">
-        <p class="muted small">{{T "methods.backup.help"}}</p>
-        <button type="submit" class="secondary">{{T "methods.backup.regenerate"}}</button>
-      </form>
-      {{end}}
-      {{end}}
-      {{$last := .Last}}{{$lastpw := and (eq .Type "password") $.Data.LastPassword (not .Last) (not .Configured)}}
-      {{if $lastpw}}<p class="muted small">{{T "methods.remove.lastpassword"}}</p>{{end}}
-      <div class="dialog-actions dialog-actions-split">
-        {{if and .Configured (not $.Admin)}}
-        <span class="muted small">{{T "methods.background.admin"}}</span>
-        {{else if .Configured}}
-        <form method="post" action="/db/{{$db}}/methods/background/stop" data-approve="methods/background/stop">
-          <input type="hidden" name="approval" value="{{$.DB.Approval}}">
-          <input type="hidden" name="csrf" value="{{$csrf}}">
-          <input type="hidden" name="back" value="/db/{{$db}}/methods">
-          <input type="hidden" name="dialog" value="{{$id}}">
-          <button type="submit" class="danger">{{if eq .Type "background"}}{{T "methods.remove.submit"}}{{else}}{{T "methods.background.stop"}}{{end}}</button>
-        </form>
-        {{else if $last}}
-        <button type="button" class="danger" disabled title="{{T "methods.error.last"}}">{{T "methods.remove.submit"}}</button>
-        {{else}}
-        <form method="post" action="/db/{{$db}}/methods/{{.UUID}}/remove" data-approve="methods/{{.UUID}}/remove">
-          <input type="hidden" name="approval" value="{{$.DB.Approval}}">
-          <input type="hidden" name="csrf" value="{{$csrf}}">
-          <input type="hidden" name="back" value="/db/{{$db}}/methods">
-          <input type="hidden" name="dialog" value="{{$id}}">
-          <button type="submit" class="danger">{{T "methods.remove.submit"}}</button>
-        </form>
-        {{end}}
-        <form method="dialog"><button type="submit" class="secondary">{{T "dialog.close"}}</button></form>
-      </div>
-      {{if and $last (not .Configured)}}<p class="muted small">{{T "methods.error.last"}}</p>{{end}}
-{{template "dialogfoot"}}
-{{/* The row menu's dialogs, which ask before a method is removed or the
-     backup code replaced. A failure shows in the method's own dialog. */}}
-{{if and (not $last) (or $.Admin (not .Configured))}}
-{{template "dlg" (dict "ID" (print "dlg-remove-" .UUID) "Open" false "Icon" "trash" "Danger" true "H" .Label "Sub" (T (print "methods.type." .Type)))}}
-      <form method="post" action="/db/{{$db}}/methods/{{if .Configured}}background/stop{{else}}{{.UUID}}/remove{{end}}" data-approve="methods/{{if .Configured}}background/stop{{else}}{{.UUID}}/remove{{end}}">
-        <input type="hidden" name="approval" value="{{$.DB.Approval}}">
-        <input type="hidden" name="csrf" value="{{$csrf}}">
-        <input type="hidden" name="back" value="/db/{{$db}}/methods">
-        <input type="hidden" name="dialog" value="{{$id}}">
-        <p>{{if .Configured}}{{T "methods.remove.stop.text"}}{{else}}{{T "methods.remove.text"}}{{end}}</p>
-        {{if $lastpw}}<p class="warn small">{{T "methods.remove.lastpassword"}}</p>{{end}}
-        <div class="dialog-actions"><button type="submit" class="secondary" formmethod="dialog">{{T "dialog.cancel"}}</button><button type="submit" class="danger">{{if and .Configured (ne .Type "background")}}{{T "methods.background.stop"}}{{else}}{{T "methods.remove.submit"}}{{end}}</button></div>
-      </form>
-{{template "dialogfoot"}}
-{{end}}
-{{if and (eq .Type "backup_code") (not .Configured)}}
-{{template "dlg" (dict "ID" "dlg-newcode" "Open" false "Icon" "refresh" "H" .Label "Sub" (T (print "methods.type." .Type)))}}
-      <form method="post" action="/db/{{$db}}/methods/backup-code" data-approve="methods/backup-code">
-        <input type="hidden" name="approval" value="{{$.DB.Approval}}">
-        <input type="hidden" name="csrf" value="{{$csrf}}">
-        <input type="hidden" name="back" value="/db/{{$db}}/methods">
-        <input type="hidden" name="dialog" value="{{$id}}">
-        <p>{{T "methods.backup.help"}}</p>
-        <div class="dialog-actions"><button type="submit" class="secondary" formmethod="dialog">{{T "dialog.cancel"}}</button><button type="submit">{{T "methods.backup.regenerate"}}</button></div>
-      </form>
-{{template "dialogfoot"}}
-{{end}}
-{{end}}
+{{template "methoddialogs" .}}
 {{template "newmethod" .}}
 {{template "foot" .}}
 
@@ -165,14 +37,14 @@
      kind, then the form of that kind in place (a back arrow returns to the
      choice). ?dialog=newmethod opens the choice, newmethod-<kind> a kind's
      step; without JavaScript the links load the page with that step. */}}
-{{define "newmethod"}}{{$db := .DB.Name}}{{$csrf := .CSRF}}{{$maxl := .Data.MaxLabel}}{{$min := .Data.MinLen}}
-{{$step := .Data.NewStep}}{{$off := .Data.NewOff}}{{$derr := .Data.DialogError}}{{$back := print "/db/" $db "/methods"}}
+{{define "newmethod"}}{{$base := .Data.Base}}{{$csrf := .CSRF}}{{$maxl := .Data.MaxLabel}}{{$min := .Data.MinLen}}{{$t := .Data.Texts}}
+{{$step := .Data.NewStep}}{{$off := .Data.NewOff}}{{$derr := .Data.MethodError}}{{$back := print $base "/methods"}}
 <dialog class="dialog dialog-wide stepdialog" id="dlg-newmethod" data-steps aria-labelledby="newmethod-{{or $step "choose"}}-h"{{if $step}} open data-autoopen{{end}}>
   <div class="dialog-box" data-step="choose"{{if and $step (ne $step "choose")}} hidden{{end}}>
     <span class="dialog-icon" aria-hidden="true">{{template "icon" "unlock"}}</span>
     <div class="dialog-body">
-      <h2 id="newmethod-choose-h">{{T "methods.new.title"}}</h2>
-      <p>{{T "methods.new.intro"}}</p>
+      <h2 id="newmethod-choose-h">{{T (print $t ".new.title")}}</h2>
+      <p>{{T (print $t ".new.intro")}}</p>
     </div>
     {{template "dlgclosebutton"}}
     <div class="dialog-content">
@@ -201,7 +73,7 @@
     <a class="icon-button dialog-back" href="?dialog=newmethod" data-step-to="choose" aria-label="{{T "methods.new.back"}}" title="{{T "methods.new.back"}}">{{template "icon" "back"}}</a>
     <div class="dialog-body">
       <h2 id="newmethod-{{$kind}}-h">{{T (print "methods.new." $kind)}}</h2>
-      <p>{{T (print "methods.new." $kind ".help")}}</p>
+      <p>{{T (or (index $.Data.KindHelp $kind) (print "methods.new." $kind ".help"))}}</p>
     </div>
     {{template "dlgclosebutton"}}
     <section class="dialog-content">
@@ -209,13 +81,14 @@
       {{$o := index $off $kind}}{{if $o}}
       <p class="warn">{{$o}}</p>
       {{else if eq $kind "password"}}
-      <form method="post" action="/db/{{$db}}/methods/password" data-approve="methods/password">
-        <input type="hidden" name="approval" value="{{$.DB.Approval}}">
+      <form method="post" action="{{$base}}/methods/password" data-approve="methods/password">
+        <input type="hidden" name="approval" value="{{$.Data.Approval}}">
         <input type="hidden" name="csrf" value="{{$csrf}}">
         <input type="hidden" name="back" value="{{$back}}">
         <input type="hidden" name="dialog" value="newmethod-password">
-        <label for="addpw-label">{{T "methods.add.label"}}</label>
-        <input type="text" id="addpw-label" name="label" required maxlength="{{$maxl}}" autocomplete="off">
+        {{if eq $t "methods"}}<label for="addpw-label">{{T "methods.add.label"}}</label>
+        <input type="text" id="addpw-label" name="label" required maxlength="{{$maxl}}" autocomplete="off">{{else}}
+        <input type="text" name="username" value="{{$.User}}" autocomplete="username" readonly hidden>{{end}}
         <label for="addpw-pw">{{T "methods.addpw.password"}}</label>
         <input type="password" id="addpw-pw" name="password" autocomplete="new-password" required minlength="{{$min}}">
         <label for="addpw-pw2">{{T "methods.addpw.password2"}}</label>
@@ -224,17 +97,17 @@
         <div class="dialog-actions"><button type="submit">{{T "methods.addpw.submit"}}</button><button type="submit" class="secondary dialog-cancel" formmethod="dialog" formnovalidate>{{T "dialog.cancel"}}</button></div>
       </form>
       {{else if eq $kind "backup-code"}}
-      <form method="post" action="/db/{{$db}}/methods/backup-code" data-approve="methods/backup-code">
-        <input type="hidden" name="approval" value="{{$.DB.Approval}}">
+      <form method="post" action="{{$base}}/methods/backup-code" data-approve="methods/backup-code">
+        <input type="hidden" name="approval" value="{{$.Data.Approval}}">
         <input type="hidden" name="csrf" value="{{$csrf}}">
         <input type="hidden" name="back" value="{{$back}}">
         <input type="hidden" name="dialog" value="newmethod-backup-code">
-        <p class="muted small">{{T "methods.backup.help"}}</p>
+        <p class="muted small">{{T (print $t ".backup.help")}}</p>
         <div class="dialog-actions"><button type="submit">{{T "methods.backup.generate"}}</button><button type="submit" class="secondary dialog-cancel" formmethod="dialog" formnovalidate>{{T "dialog.cancel"}}</button></div>
       </form>
       {{else if eq $kind "background"}}
-      <form method="post" action="/db/{{$db}}/methods/background" data-approve="methods/background">
-        <input type="hidden" name="approval" value="{{$.DB.Approval}}">
+      <form method="post" action="{{$base}}/methods/background" data-approve="methods/background">
+        <input type="hidden" name="approval" value="{{$.Data.Approval}}">
         <input type="hidden" name="csrf" value="{{$csrf}}">
         <input type="hidden" name="back" value="{{$back}}">
         <input type="hidden" name="dialog" value="newmethod-background">
@@ -244,17 +117,17 @@
       </form>
       {{else if eq $kind "server-passkey"}}
       <p class="muted small">{{T "methods.new.server-passkey.intro"}}</p>
-      <form data-webauthn="server" data-approve="methods/server-passkey" data-db="{{$db}}" data-csrf="{{$csrf}}">
-        <input type="hidden" name="approval" value="{{$.DB.Approval}}">
+      <form data-webauthn="server" data-approve="methods/server-passkey" data-base="{{$base}}" data-csrf="{{$csrf}}">
+        <input type="hidden" name="approval" value="{{$.Data.Approval}}">
         <p class="muted small" data-webauthn-status hidden>{{T "methods.addkey.touch"}}</p>
         <p class="muted small" data-webauthn-unsupported hidden>{{T "methods.webauthn.browser"}}</p>
         <div class="dialog-actions"><button type="submit">{{T "methods.new.server-passkey.button"}}</button><button type="button" class="secondary dialog-cancel" data-close-dialog>{{T "dialog.cancel"}}</button></div>
       </form>
       <p class="error" role="alert" data-webauthn-error data-cancelled="{{T "methods.error.cancelled"}}" data-failed="{{T "methods.error.webauthn"}}" hidden></p>
       {{else}}
-      <p class="muted small">{{T "methods.addkey.help"}}</p>
-      <form data-webauthn="register" data-approve="methods/key" data-db="{{$db}}" data-csrf="{{$csrf}}">
-        <input type="hidden" name="approval" value="{{$.DB.Approval}}">
+      <p class="muted small">{{T (print $t ".addkey.help")}}</p>
+      <form data-webauthn="register" data-approve="methods/key" data-base="{{$base}}" data-csrf="{{$csrf}}">
+        <input type="hidden" name="approval" value="{{$.Data.Approval}}">
         <input type="hidden" name="type" value="{{if eq $kind "passkey"}}passkey{{else}}security_key{{end}}">
         <label for="addkey-label-{{$kind}}">{{T "methods.add.label"}}</label>
         <input type="text" id="addkey-label-{{$kind}}" name="label" required maxlength="{{$maxl}}" autocomplete="off">
@@ -278,8 +151,147 @@
   <p><code id="backup-code" class="backupcode">{{.Data.NewCode}}</code></p>
   <div class="actions">
     <button type="button" data-copy="backup-code" data-copied="{{T "methods.copied"}}">{{T "methods.copy"}}</button>
-    <button type="button" class="secondary" data-download="backup-code" data-filename="{{.DB.Name}}-backup-code.txt">{{T "methods.download"}}</button>
+    <button type="button" class="secondary" data-download="backup-code" data-filename="{{.Data.CodeFile}}">{{T "methods.download"}}</button>
     <button type="button" class="secondary" data-print>{{T "methods.print"}}</button>
   </div>
 </section>
+{{end}}
+
+{{/* methodtable and methoddialogs: the unlock methods of a database, or what
+     a user signs in with (.Data.Texts "logins"), and the dialogs of each. A
+     Fixed one has no name to change. */}}
+{{define "methodtable"}}{{$t := .Data.Texts}}
+<div class="tablewrap">
+<table class="list methods" id="tbl-methods">
+  <thead><tr><th>{{T "methods.col.type"}}</th><th>{{T "methods.col.name"}}</th><th>{{T "methods.col.created"}}</th><th>{{T "methods.col.used"}}</th>{{template "rowmenuth"}}</tr></thead>
+  <tbody>
+  {{range .Data.Methods}}
+    <tr class="clickrow" data-open-dialog="dlg-method-{{.UUID}}" tabindex="0" data-type="{{.Type}}">
+      <td><span class="methodtype">{{template "icon" .Type}}{{T (print "methods.type." .Type)}}</span></td>
+      <td class="col-name"><a href="?dialog=method-{{.UUID}}" data-open-dialog="dlg-method-{{.UUID}}" tabindex="-1">{{.Label}}</a>
+        {{if .Configured}} <span class="badge badge-background" title="{{T "methods.badge.configured.help"}}">{{T "methods.badge.configured"}}</span>{{end}}
+        {{if .Current}} <span class="badge">{{T "methods.badge.current"}}</span>{{end}}
+        {{with .Owner}} <span class="badge" title="{{T "methods.server.owner.help"}}">{{.}}</span>{{end}}
+        {{if .Orphan}} <span class="badge badge-warn" title="{{T "methods.server.orphan"}}">{{T "methods.server.orphan.badge"}}</span>{{end}}
+        {{if .Unused}} <span class="badge badge-warn" title="{{T "methods.background.unused"}}">{{T "methods.background.unused.badge"}}</span>{{end}}</td>
+      <td>{{date .Created}}</td>
+      <td>{{if .Unknown}}<span class="muted">–</span>{{else if .LastUsed.IsZero}}<span class="muted">{{T "methods.never"}}</span>{{else}}{{time .LastUsed}}{{end}}</td>
+      {{template "rowmenuhead" (dict "ID" .UUID "Name" .Label)}}
+        {{if not .Fixed}}<a class="menu-item" href="?dialog=method-{{.UUID}}" data-open-dialog="dlg-method-{{.UUID}}">{{template "icon" "templates"}}{{T "methods.rename.submit"}}</a>{{end}}
+        {{if not (or .Configured .Unused)}}
+        {{if eq .Type "password"}}<a class="menu-item" href="?dialog=method-{{.UUID}}" data-open-dialog="dlg-method-{{.UUID}}" data-open-section="cp-section-{{.UUID}}">{{template "icon" "password"}}{{T "methods.change.submit"}}</a>{{end}}
+        {{if eq .Type "backup_code"}}<a class="menu-item" href="?dialog=method-{{.UUID}}" data-open-dialog="dlg-newcode">{{template "icon" "refresh"}}{{T "methods.backup.regenerate"}}</a>{{end}}
+        {{end}}
+        <hr class="menu-sep">
+        {{if and .Last (not .Configured)}}<button type="button" class="menu-item danger" disabled title="{{T (print $t ".error.last")}}">{{template "icon" "trash"}}{{T "methods.remove.submit"}}</button>
+        {{else if or $.Admin (not .Configured)}}<a class="menu-item danger" href="?dialog=method-{{.UUID}}" data-open-dialog="dlg-remove-{{.UUID}}">{{template "icon" "trash"}}{{if and .Configured (ne .Type "background")}}{{T "methods.background.stop"}}{{else}}{{T "methods.remove.submit"}}{{end}}</a>{{end}}
+      {{template "rowmenufoot"}}
+    </tr>
+  {{end}}
+  </tbody>
+</table>
+</div>
+{{end}}
+
+{{define "methoddialogs"}}{{$base := .Data.Base}}{{$csrf := .CSRF}}{{$min := .Data.MinLen}}{{$maxl := .Data.MaxLabel}}{{$dlg := .Data.MethodDialog}}{{$derr := .Data.MethodError}}{{$t := .Data.Texts}}
+{{range .Data.Methods}}{{$id := print "method-" .UUID}}{{$open := eq $dlg $id}}
+{{template "dlg" (dict "ID" (print "dlg-" $id) "Open" $open "Error" $derr "Icon" .Type "H" .Label "Sub" (T (print "methods.type." .Type)))}}
+      {{if not .Fixed}}<form method="post" action="{{$base}}/methods/{{.UUID}}/rename" data-approve="methods/{{.UUID}}/rename">
+        <input type="hidden" name="approval" value="{{$.Data.Approval}}">
+        <input type="hidden" name="csrf" value="{{$csrf}}">
+        <input type="hidden" name="back" value="{{$base}}/methods">
+        <input type="hidden" name="dialog" value="{{$id}}">
+        <label for="rn-{{.UUID}}">{{T "methods.rename.label"}}</label>
+        <span class="inline-fields"><input type="text" id="rn-{{.UUID}}" name="label" value="{{.Label}}" required maxlength="{{$maxl}}" autocomplete="off">
+        <button type="submit" class="secondary">{{T "methods.rename.submit"}}</button></span>
+      </form>{{end}}
+      {{if .Configured}}
+      <p class="muted small">{{if eq .Type "background"}}{{T "methods.background.configured"}}{{else}}{{T "methods.configured.locked"}}{{end}}</p>
+      {{else if .Unused}}
+      <p class="muted small">{{T "methods.background.unused"}}</p>
+      {{else}}
+      {{if eq .Type "password"}}
+      <details class="dialog-section" id="cp-section-{{.UUID}}">
+        <summary>{{T "methods.change.submit"}}</summary>
+        <form method="post" action="{{$base}}/methods/{{.UUID}}/password" data-approve="methods/{{.UUID}}/password">
+          <input type="hidden" name="approval" value="{{$.Data.Approval}}">
+          <input type="hidden" name="csrf" value="{{$csrf}}">
+          <input type="hidden" name="back" value="{{$base}}/methods">
+          <input type="hidden" name="dialog" value="{{$id}}">
+          <label for="cp-{{.UUID}}">{{T "methods.change.new"}}</label>
+          <input type="password" id="cp-{{.UUID}}" name="password" autocomplete="new-password" required minlength="{{$min}}">
+          <label for="cp2-{{.UUID}}">{{T "methods.change.new2"}}</label>
+          <input type="password" id="cp2-{{.UUID}}" name="password2" autocomplete="new-password" required minlength="{{$min}}">
+          <p class="muted small">{{T "methods.addpw.help" $min}}</p>
+          <div class="dialog-actions"><button type="submit" class="secondary">{{T "methods.change.submit"}}</button></div>
+        </form>
+      </details>
+      {{end}}
+      {{if eq .Type "backup_code"}}
+      <form method="post" action="{{$base}}/methods/backup-code" data-approve="methods/backup-code" class="dialog-row">
+        <input type="hidden" name="approval" value="{{$.Data.Approval}}">
+        <input type="hidden" name="csrf" value="{{$csrf}}">
+        <input type="hidden" name="back" value="{{$base}}/methods">
+        <input type="hidden" name="dialog" value="{{$id}}">
+        <p class="muted small">{{T (print $t ".backup.help")}}</p>
+        <button type="submit" class="secondary">{{T "methods.backup.regenerate"}}</button>
+      </form>
+      {{end}}
+      {{end}}
+      {{$last := .Last}}{{$lastpw := and (eq .Type "password") $.Data.LastPassword (not .Last) (not .Configured)}}
+      {{if $lastpw}}<p class="muted small">{{T (print $t ".remove.lastpassword")}}</p>{{end}}
+      <div class="dialog-actions dialog-actions-split">
+        {{if and .Configured (not $.Admin)}}
+        <span class="muted small">{{T "methods.background.admin"}}</span>
+        {{else if .Configured}}
+        <form method="post" action="{{$base}}/methods/background/stop" data-approve="methods/background/stop">
+          <input type="hidden" name="approval" value="{{$.Data.Approval}}">
+          <input type="hidden" name="csrf" value="{{$csrf}}">
+          <input type="hidden" name="back" value="{{$base}}/methods">
+          <input type="hidden" name="dialog" value="{{$id}}">
+          <button type="submit" class="danger">{{if eq .Type "background"}}{{T "methods.remove.submit"}}{{else}}{{T "methods.background.stop"}}{{end}}</button>
+        </form>
+        {{else if $last}}
+        <button type="button" class="danger" disabled title="{{T (print $t ".error.last")}}">{{T "methods.remove.submit"}}</button>
+        {{else}}
+        <form method="post" action="{{$base}}/methods/{{.UUID}}/remove" data-approve="methods/{{.UUID}}/remove">
+          <input type="hidden" name="approval" value="{{$.Data.Approval}}">
+          <input type="hidden" name="csrf" value="{{$csrf}}">
+          <input type="hidden" name="back" value="{{$base}}/methods">
+          <input type="hidden" name="dialog" value="{{$id}}">
+          <button type="submit" class="danger">{{T "methods.remove.submit"}}</button>
+        </form>
+        {{end}}
+        <form method="dialog"><button type="submit" class="secondary">{{T "dialog.close"}}</button></form>
+      </div>
+      {{if and $last (not .Configured)}}<p class="muted small">{{T (print $t ".error.last")}}</p>{{end}}
+{{template "dialogfoot"}}
+{{/* The row menu's dialogs, which ask before a method is removed or the
+     backup code replaced. A failure shows in the method's own dialog. */}}
+{{if and (not $last) (or $.Admin (not .Configured))}}
+{{template "dlg" (dict "ID" (print "dlg-remove-" .UUID) "Open" false "Icon" "trash" "Danger" true "H" .Label "Sub" (T (print "methods.type." .Type)))}}
+      <form method="post" action="{{$base}}/methods/{{if .Configured}}background/stop{{else}}{{.UUID}}/remove{{end}}" data-approve="methods/{{if .Configured}}background/stop{{else}}{{.UUID}}/remove{{end}}">
+        <input type="hidden" name="approval" value="{{$.Data.Approval}}">
+        <input type="hidden" name="csrf" value="{{$csrf}}">
+        <input type="hidden" name="back" value="{{$base}}/methods">
+        <input type="hidden" name="dialog" value="{{$id}}">
+        <p>{{if .Configured}}{{T "methods.remove.stop.text"}}{{else}}{{T (print $t ".remove.text")}}{{end}}</p>
+        {{if $lastpw}}<p class="warn small">{{T (print $t ".remove.lastpassword")}}</p>{{end}}
+        <div class="dialog-actions"><button type="submit" class="secondary" formmethod="dialog">{{T "dialog.cancel"}}</button><button type="submit" class="danger">{{if and .Configured (ne .Type "background")}}{{T "methods.background.stop"}}{{else}}{{T "methods.remove.submit"}}{{end}}</button></div>
+      </form>
+{{template "dialogfoot"}}
+{{end}}
+{{if and (eq .Type "backup_code") (not .Configured)}}
+{{template "dlg" (dict "ID" "dlg-newcode" "Open" false "Icon" "refresh" "H" .Label "Sub" (T (print "methods.type." .Type)))}}
+      <form method="post" action="{{$base}}/methods/backup-code" data-approve="methods/backup-code">
+        <input type="hidden" name="approval" value="{{$.Data.Approval}}">
+        <input type="hidden" name="csrf" value="{{$csrf}}">
+        <input type="hidden" name="back" value="{{$base}}/methods">
+        <input type="hidden" name="dialog" value="{{$id}}">
+        <p>{{T (print $t ".backup.help")}}</p>
+        <div class="dialog-actions"><button type="submit" class="secondary" formmethod="dialog">{{T "dialog.cancel"}}</button><button type="submit">{{T "methods.backup.regenerate"}}</button></div>
+      </form>
+{{template "dialogfoot"}}
+{{end}}
+{{end}}
 {{end}}

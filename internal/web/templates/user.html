@@ -11,8 +11,8 @@
     <div><dt>{{T "login.username"}}</dt><dd>{{$u.Username}}</dd>
       <a class="button secondary" href="{{$base}}?dialog=rename" data-open-dialog="dlg-rename">{{T "users.rename"}}</a></div>
     <div><dt>{{T "users.col.role"}}</dt><dd>{{T (print "role." $u.Role)}}</dd></div>
-    <div><dt>{{T "login.password"}}</dt><dd class="muted">{{if eq $u.Status "invited"}}{{T "users.password.invited" (time $u.InviteUntil)}}{{else if $u.PasswordHash}}{{T "account.password.set" (date $u.PasswordSet)}}{{else}}{{T "users.password.none"}}{{end}}</dd>
-      {{if not $u.Disabled}}<a class="button secondary" href="{{$base}}?dialog=reset" data-open-dialog="dlg-reset">{{if $u.PasswordHash}}{{T "users.reset"}}{{else}}{{T "users.newlink"}}{{end}}</a>{{end}}</div>
+    <div><dt>{{T "logins.title"}}</dt><dd class="muted">{{if eq $u.Status "invited"}}{{T "users.password.invited" (time $u.InviteUntil)}}{{else if $u.Logins}}{{T "users.methods.count" $u.Logins}}{{else}}{{T "users.password.none"}}{{end}}</dd>
+      {{if not $u.Disabled}}<a class="button secondary" href="{{$base}}?dialog=reset" data-open-dialog="dlg-reset">{{if $u.Logins}}{{T "users.reset"}}{{else}}{{T "users.newlink"}}{{end}}</a>{{end}}</div>
     <div><dt>{{T "users.col.status"}}</dt><dd>{{T (print "users.status." $u.Status ".help")}}</dd>
       {{if $u.Disabled}}<a class="button secondary" href="{{$base}}?dialog=activate" data-open-dialog="dlg-activate">{{T "users.activate"}}</a>
       {{else}}<form method="post" action="{{$base}}/deactivate"><input type="hidden" name="csrf" value="{{$csrf}}"><button type="submit" class="secondary">{{T "users.deactivate"}}</button></form>{{end}}</div>
@@ -20,15 +20,15 @@
   </dl>
 </section>
 
-<section class="card" id="passkeys" aria-labelledby="passkeys-h">
-  <div class="section-head"><h2 id="passkeys-h">{{T "passkeys.title"}}</h2>
-  {{if $d.Passkeys}}<a class="button secondary" href="{{$base}}?dialog=passkeys" data-open-dialog="dlg-passkeys">{{T "users.passkeys.remove"}}</a>{{end}}</div>
-  {{if $d.Passkeys}}
-  <div class="tablewrap"><table class="list" id="tbl-passkeys">
-    <thead><tr><th>{{T "methods.col.name"}}</th><th>{{T "methods.col.created"}}</th><th>{{T "methods.col.used"}}</th></tr></thead>
-    <tbody>{{range $d.Passkeys}}<tr><td>{{.Label}}</td><td>{{date .Created}}</td><td>{{if .LastUsed.IsZero}}<span class="muted">{{T "methods.never"}}</span>{{else}}{{time .LastUsed}}{{end}}</td></tr>{{end}}</tbody>
+<section class="card" id="methods" aria-labelledby="methods-h">
+  <div class="section-head"><h2 id="methods-h">{{T "logins.title"}}</h2>
+  {{if $u.Keys}}<a class="button secondary" href="{{$base}}?dialog=passkeys" data-open-dialog="dlg-passkeys">{{T "users.passkeys.remove"}}</a>{{end}}</div>
+  {{if $d.Methods}}
+  <div class="tablewrap"><table class="list methods" id="tbl-methods">
+    <thead><tr><th>{{T "methods.col.type"}}</th><th>{{T "methods.col.name"}}</th><th>{{T "methods.col.created"}}</th><th>{{T "methods.col.used"}}</th></tr></thead>
+    <tbody>{{range $d.Methods}}<tr data-type="{{.Type}}"><td><span class="methodtype">{{template "icon" .Type}}{{T (print "methods.type." .Type)}}</span></td><td>{{.Label}}</td><td>{{date .Created}}</td><td>{{if .Unknown}}<span class="muted">–</span>{{else if .LastUsed.IsZero}}<span class="muted">{{T "methods.never"}}</span>{{else}}{{time .LastUsed}}{{end}}</td></tr>{{end}}</tbody>
   </table></div>
-  {{else}}<p class="muted">{{T "passkeys.empty"}}</p>{{end}}
+  {{else}}<p class="muted">{{T "users.methods.none"}}</p>{{end}}
 </section>
 
 <section class="card" id="sessions" aria-labelledby="sessions-h">
@@ -67,48 +67,58 @@
 {{template "dialogfoot"}}
 {{end}}
 {{template "dlg" (dict "ID" "dlg-rename" "Open" (eq $dlg "rename") "Error" $derr "Icon" "account" "Title" "users.rename" "Sub" $u.Username)}}
-      <form method="post" action="{{$base}}/rename">
+      <form method="post" action="{{$base}}/rename" data-approve="{{print "user-rename:" $u.ID}}">
+        <input type="hidden" name="approval" value="{{$d.Approval}}">
+        <input type="hidden" name="dialog" value="rename">
         <input type="hidden" name="csrf" value="{{$csrf}}">
         <label for="ur-name">{{T "account.username.new"}}</label>
         <input type="text" id="ur-name" name="username" value="{{$d.Username}}" maxlength="{{$d.MaxUsername}}" autocomplete="off" spellcheck="false" autocapitalize="off" autofocus required>
         <p class="muted small">{{T "users.rename.help"}}</p>
-        {{template "confirmfields" (dict "ID" "ur" "CSRF" $csrf "Action" (print "user-rename:" $u.ID) "Passkey" $d.Confirm "Submit" "users.rename")}}
+        <div class="dialog-actions"><button type="button" class="secondary" data-close-dialog>{{T "dialog.cancel"}}</button><button type="submit">{{T "users.rename"}}</button></div>
       </form>
 {{template "dialogfoot"}}
 {{if $u.Disabled}}
 {{template "dlg" (dict "ID" "dlg-activate" "Open" (eq $dlg "activate") "Error" $derr "Icon" "unlock" "Title" "users.activate" "Sub" $u.Username)}}
-      <form method="post" action="{{$base}}/activate">
+      <form method="post" action="{{$base}}/activate" data-approve="{{print "user-activate:" $u.ID}}">
+        <input type="hidden" name="approval" value="{{$d.Approval}}">
+        <input type="hidden" name="dialog" value="activate">
         <input type="hidden" name="csrf" value="{{$csrf}}">
         <p>{{T "users.activate.text"}}</p>
-        {{template "confirmfields" (dict "ID" "ua" "CSRF" $csrf "Action" (print "user-activate:" $u.ID) "Passkey" $d.Confirm "Submit" "users.activate" "Focus" true)}}
+        <div class="dialog-actions"><button type="button" class="secondary" data-close-dialog>{{T "dialog.cancel"}}</button><button type="submit" autofocus>{{T "users.activate"}}</button></div>
       </form>
 {{template "dialogfoot"}}
 {{else}}
-{{template "dlg" (dict "ID" "dlg-reset" "Open" (eq $dlg "reset") "Error" $derr "Icon" "password" "Title" (or (and $u.PasswordHash "users.reset") "users.newlink") "Sub" $u.Username)}}
-      <form method="post" action="{{$base}}/reset">
+{{template "dlg" (dict "ID" "dlg-reset" "Open" (eq $dlg "reset") "Error" $derr "Icon" "password" "Title" (or (and $u.Logins "users.reset") "users.newlink") "Sub" $u.Username)}}
+      <form method="post" action="{{$base}}/reset" data-approve="{{print "user-reset:" $u.ID}}">
+        <input type="hidden" name="approval" value="{{$d.Approval}}">
+        <input type="hidden" name="dialog" value="reset">
         <input type="hidden" name="csrf" value="{{$csrf}}">
-        <p>{{if $u.PasswordHash}}{{T "users.reset.text"}}{{else}}{{T "users.newlink.text"}}{{end}}</p>
-        {{if $d.Passkeys}}<p class="muted small">{{T "users.reset.passkeys"}}</p>{{end}}
-        {{template "confirmfields" (dict "ID" "up" "CSRF" $csrf "Action" (print "user-reset:" $u.ID) "Passkey" $d.Confirm "Submit" "users.newlink" "Focus" true)}}
+        <p>{{if $u.Logins}}{{T "users.reset.text"}}{{else}}{{T "users.newlink.text"}}{{end}}</p>
+        <div class="dialog-actions"><button type="button" class="secondary" data-close-dialog>{{T "dialog.cancel"}}</button><button type="submit" autofocus>{{T "users.newlink"}}</button></div>
       </form>
 {{template "dialogfoot"}}
 {{end}}
-{{if $d.Passkeys}}
+{{if $u.Keys}}
 {{template "dlg" (dict "ID" "dlg-passkeys" "Open" (eq $dlg "passkeys") "Error" $derr "Icon" "passkey" "Danger" true "Title" "users.passkeys.remove" "Sub" $u.Username)}}
-      <form method="post" action="{{$base}}/passkeys/remove">
+      <form method="post" action="{{$base}}/passkeys/remove" data-approve="{{print "user-passkeys:" $u.ID}}">
+        <input type="hidden" name="approval" value="{{$d.Approval}}">
+        <input type="hidden" name="dialog" value="passkeys">
         <input type="hidden" name="csrf" value="{{$csrf}}">
         <p>{{T "users.passkeys.text"}}</p>
-        <div class="checks">{{range $d.Passkeys}}<label><input type="checkbox" name="key" value="{{.ID}}" checked> {{.Label}}</label>{{end}}</div>
-        {{template "confirmfields" (dict "ID" "uk" "CSRF" $csrf "Action" (print "user-passkeys:" $u.ID) "Passkey" $d.Confirm "Submit" "methods.remove.submit" "Danger" true)}}
+        <div class="checks">{{range $u.Keys}}<label><input type="checkbox" name="key" value="{{.ID}}" checked> {{.Label}}</label>{{end}}</div>
+        <div class="dialog-actions"><button type="button" class="secondary" data-close-dialog>{{T "dialog.cancel"}}</button><button type="submit" class="danger">{{T "methods.remove.submit"}}</button></div>
       </form>
 {{template "dialogfoot"}}
 {{end}}
 {{template "dlg" (dict "ID" "dlg-delete" "Open" (eq $dlg "delete") "Error" $derr "Icon" "trash" "Danger" true "Title" "users.delete" "Sub" $u.Username)}}
-      <form method="post" action="{{$base}}/delete">
+      <form method="post" action="{{$base}}/delete" data-approve="{{print "user-delete:" $u.ID}}">
+        <input type="hidden" name="approval" value="{{$d.Approval}}">
+        <input type="hidden" name="dialog" value="delete">
         <input type="hidden" name="csrf" value="{{$csrf}}">
         <p>{{T "users.delete.text"}}</p>
         <p class="warn small">{{T "users.delete.passwords"}}</p>
-        {{template "confirmfields" (dict "ID" "ud" "CSRF" $csrf "Action" (print "user-delete:" $u.ID) "Passkey" $d.Confirm "Submit" "users.delete" "Danger" true "Focus" true)}}
+        <div class="dialog-actions"><button type="button" class="secondary" data-close-dialog>{{T "dialog.cancel"}}</button><button type="submit" class="danger" autofocus>{{T "users.delete"}}</button></div>
       </form>
 {{template "dialogfoot"}}
+{{template "accountreauth" .}}
 {{template "foot" .}}

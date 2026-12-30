@@ -132,3 +132,37 @@ func TestSetupAdmin(t *testing.T) {
 		t.Error("a username with a space was accepted")
 	}
 }
+
+// An administrator who signs in without a password keeps doing so, unless
+// setup is given one.
+func TestSetupWithoutPassword(t *testing.T) {
+	path, _ := oldConfig(t, "serverpass1")
+	accounts, _, err := start(t, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := accounts.Passkeys().Add(auth.Passkey{User: auth.AdministratorID, Label: "Mac", CredentialID: []byte{1}, PublicKey: []byte{2}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := accounts.RemovePassword(auth.AdministratorID); err != nil {
+		t.Fatal(err)
+	}
+	f := flags("username")
+	f.username = "sven"
+	if _, err := setupUnattended(path, f); err != nil {
+		t.Fatalf("username: %v", err)
+	}
+	accounts, _, err = start(t, path)
+	if err != nil || accounts.Admin().Username != "sven" || accounts.Admin().PasswordHash != "" {
+		t.Fatalf("%v %+v", err, accounts.Admin())
+	}
+	f = flags("password")
+	f.password = "serverpass2"
+	if _, err := setupUnattended(path, f); err != nil {
+		t.Fatalf("password: %v", err)
+	}
+	checkAdmin(t, path, "sven", "serverpass2")
+	if accounts, _, _ = start(t, path); len(accounts.Admin().Keys) != 1 {
+		t.Error("the passkey is gone")
+	}
+}

@@ -1,30 +1,24 @@
-{{/* welcome: where a one-time link leads (users.go). First only the link's
-     code, which app.js takes from the address and posts at once; then the
-     user sets a password. */}}
+{{/* welcome: where a one-time link leads (users.go): only the link's code,
+     which app.js takes from the address and posts at once. The user then sets
+     up how they sign in (accountrestore.go). In a browser where somebody is
+     signed in (Current) it asks first. */}}
 {{template "head" .}}
 <section class="login">
   <img class="login-logo" src="{{asset "logo.svg"}}" alt="" width="64" height="64">
   <h1>{{T "app.brand.a"}}<span class="accent">{{T "app.brand.b"}}</span></h1>
   {{with .Data}}
   {{if .Token}}
-  <p class="subtitle">{{T "welcome.password"}}</p>
-  {{if .Insecure}}<p class="warn small" role="note" data-insecure-note hidden>{{T "login.insecure"}}</p>{{end}}
-  {{if .Error}}<p class="error" role="alert">{{T .Error}}</p>{{end}}
+  <p class="subtitle">{{T "welcome.for" .Username}}</p>
+  <p class="notice">{{T "welcome.current" .Current}}</p>
   <form method="post" action="/welcome">
     <input type="hidden" name="token" value="{{.Token}}">
-    <label class="field"><span class="field-label">{{T "login.username"}}</span>
-      <input type="text" name="username" value="{{.Username}}" autocomplete="username" readonly>
-    </label>
-    <label class="field"><span class="field-label">{{T "account.password.new"}}</span>
-      <input type="password" name="password" autocomplete="new-password" minlength="{{.MinPassword}}" autofocus required>
-    </label>
-    <label class="field"><span class="field-label">{{T "account.password.repeat"}}</span>
-      <input type="password" name="password2" autocomplete="new-password" minlength="{{.MinPassword}}" required>
-    </label>
-    <button type="submit" class="block">{{T "welcome.submit"}}</button>
+    <input type="hidden" name="go" value="1">
+    <button type="submit" class="block">{{T "welcome.continue"}}</button>
   </form>
+  <p class="small"><a href="/">{{T "dialog.cancel"}}</a></p>
   {{else}}
   <p class="subtitle">{{T "welcome.code"}}</p>
+  {{if .Insecure}}<p class="warn small" role="note" data-insecure-note hidden>{{T "login.insecure"}}</p>{{end}}
   {{if .Error}}<p class="error" role="alert">{{T .Error}}</p>{{end}}
   <form method="post" action="/welcome" data-welcome>
     <label class="field"><span class="field-label">{{T "users.link.label"}}</span>

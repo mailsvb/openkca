@@ -26,16 +26,15 @@ var restoreKinds = []string{"password", "passkey", "security-key"}
 // restoreErrors are the errors the page may show.
 var restoreErrors = map[string]bool{"mismatch": true, "short": true, "label": true}
 
-// restoreFirst answers whatever a session asks for that has to restore the
-// access first.
-func (s *Server) restoreFirst(w http.ResponseWriter, r *http.Request, ds *session.Session) {
-	target := dbPath(ds.DBName) + "restore"
+// restoreAt answers whatever a session asks for that has to restore its
+// access first, at target. first is the message for scripts.
+func (s *Server) restoreAt(w http.ResponseWriter, r *http.Request, target, first string) {
 	switch {
 	case isHTMX(r):
 		w.Header().Set("HX-Redirect", target)
 		w.WriteHeader(http.StatusForbidden)
 	case wantsJSON(r), r.Header.Get("X-CSRF-Token") != "":
-		s.jsonError(w, r, http.StatusForbidden, "restore.first")
+		s.jsonError(w, r, http.StatusForbidden, first)
 	default:
 		http.Redirect(w, r, target, http.StatusSeeOther)
 	}
@@ -73,7 +72,7 @@ func (s *Server) restorePage(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	data := map[string]any{"Removed": removed, "Kept": kept, "Kinds": restoreKinds, "WebAuthn": s.webauthn != nil,
+	data := map[string]any{"Base": "/db/" + ds.DBName, "Texts": "restore", "Name": s.header(r, ds).Label, "Removed": removed, "Kept": kept, "Kinds": restoreKinds, "WebAuthn": s.webauthn != nil,
 		"MinLen": store.MinPasswordLen, "MaxLabel": store.MaxLabelLength}
 	if e := r.URL.Query().Get("error"); restoreErrors[e] {
 		data["Error"] = "methods.error." + e
@@ -162,7 +161,8 @@ func (s *Server) restoredPage(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, dbPath(ds.DBName)+"methods", http.StatusSeeOther)
 		return
 	}
-	data := map[string]any{"Restored": res, "NewCode": res.Code}
+	data := map[string]any{"Base": "/db/" + ds.DBName, "Texts": "restore.done", "Next": dbPath(ds.DBName), "MethodsPage": dbPath(ds.DBName) + "methods",
+		"CodeFile": ds.DBName + "-backup-code.txt", "Restored": res, "NewCode": res.Code}
 	// The password manager forgets the passkeys removed.
 	if ms, err := ds.Handle.Methods(r.Context()); err == nil {
 		data["Signal"], _ = s.methodsSignal(r, ds.Handle, ms)
