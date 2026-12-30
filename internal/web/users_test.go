@@ -8,6 +8,7 @@ import (
 	"os"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -155,7 +156,7 @@ func TestManagerRoutes(t *testing.T) {
 	for _, m := range regexp.MustCompile(`m\.HandleFunc\("((?:GET|POST) [^"]+)", admin\(`).FindAllStringSubmatch(string(src), -1) {
 		routes[m[1]] = true
 	}
-	for _, r := range []string{"GET /users", "POST /users", "GET /users/{id}", "POST /users/{id}/rename", "POST /users/{id}/reset",
+	for _, r := range []string{"GET /users", "POST /users", "GET /users/{id}", "GET /users/{id}/menu", "POST /users/{id}/rename", "POST /users/{id}/reset",
 		"POST /users/{id}/passkeys/remove", "POST /users/{id}/sessions/end", "POST /users/{id}/deactivate", "POST /users/{id}/activate",
 		"POST /users/{id}/delete", "GET /events", "POST /events/verify", "POST /events/export", "GET /new", "GET /new/{mode}",
 		"POST /{$}", "POST /import", "POST /db/{name}/methods/background", "POST /db/{name}/methods/background/stop", "POST /profile/username"} {
@@ -405,6 +406,89 @@ func TestUserLife(t *testing.T) {
 		"server.user_delete|admin (password)|anna.b", "server.login_failed|unknown|password: anna.b is deactivated"} {
 		if !found[want] {
 			t.Errorf("the audit log lacks %s", want)
+		}
+	}
+}
+
+// TestAccountPages: a user's page and one's own profile begin the same way,
+// and what changes an account is in the row menu of the table of users only.
+func TestAccountPages(t *testing.T) {
+	ts, srv := newTestServer(t)
+	admin := adminBrowser(t, ts)
+	u, anna := newManager(t, srv, admin, "anna")
+	const back = `<a href="/users">←`
+	for _, c := range []struct {
+		who         as
+		path, name  string
+		role        string
+		back, other bool
+	}{
+		{admin, "/profile", "admin", "Administrator", true, false},
+		{admin, "/users/" + u.ID, "anna", "Manager", true, true},
+		{anna, "/profile", "anna", "Manager", false, false}, // managers cannot see the users
+	} {
+		_, page := c.who.get(c.path)
+		section := between(page, `<section class="card" id="account"`, "</section>")
+		if !strings.Contains(page, "<h1>"+c.name+"</h1>") || !strings.Contains(section, ">Account</h2>") ||
+			!strings.Contains(section, "<dd>"+c.name+"</dd>") || !strings.Contains(section, "<dd>"+c.role+"</dd>") {
+			t.Errorf("%s of %s: %s", c.path, c.name, section)
+		}
+		if strings.Contains(page, back) != c.back {
+			t.Errorf("%s of %s: link to the users", c.path, c.name)
+		}
+		if strings.Contains(section, "last sign-in") != c.other || strings.Contains(section, "Can sign in") != c.other {
+			t.Errorf("%s of %s: what only the administrator sees of others: %s", c.path, c.name, section)
+		}
+		for _, not := range []string{"/rename\"", "/reset\"", "/deactivate\"", "/delete\"", "/profile/username"} {
+			if strings.Contains(page, not) {
+				t.Errorf("%s of %s has %s", c.path, c.name, not)
+			}
+		}
+	}
+
+	menu := func(id string, want ...string) {
+		t.Helper()
+		_, list := admin.get("/users")
+		_, m := admin.get("/users/" + id + "/menu")
+		row := between(list, `data-src="/users/`+id+`/menu"`, "</td>")
+		if got := menuEntries(between(m, "<div data-rowmenu-items>", "<div data-rowmenu-dialogs>")); !slices.Equal(got, want) || !slices.Equal(menuEntries(row), want) {
+			t.Errorf("menu of %s: %q, in the table %q", id, got, menuEntries(row))
+		}
+		for _, d := range regexp.MustCompile(`data-open-dialog="([^"]+)"`).FindAllStringSubmatch(m, -1) {
+			if strings.Count(m, ` id="`+d[1]+`"`) != 1 {
+				t.Errorf("no dialog %s", d[1])
+			}
+		}
+	}
+	q := func(id, dialog string) string { return "/users?row=" + id + "&amp;dialog=" + dialog }
+	menu(auth.AdministratorID, q(auth.AdministratorID, "rename")+" Change username")
+	menu(u.ID, q(u.ID, "rename")+" Change username", q(u.ID, "reset")+" Reset sign-in", "/users/"+u.ID+"/deactivate Deactivate", q(u.ID, "delete")+" Delete user")
+	if r, _ := admin.post("/users/"+u.ID+"/deactivate", nil); loc(r) != "/users?notice=deactivated" {
+		t.Errorf("deactivated: %s", loc(r))
+	}
+	menu(u.ID, q(u.ID, "rename")+" Change username", q(u.ID, "activate")+" Activate", q(u.ID, "delete")+" Delete user")
+	if r, _ := admin.get("/users/nobody/menu"); r.StatusCode != http.StatusNotFound {
+		t.Errorf("menu of nobody: %d", r.StatusCode)
+	}
+
+	// Without JavaScript the entry's address shows the dialog, and asks for
+	// the approval on the way.
+	open := func(page, id string) bool {
+		return regexp.MustCompile(`<dialog [^>]*id="` + regexp.QuoteMeta(id) + `"[^>]* open data-autoopen`).MatchString(page)
+	}
+	if _, page := admin.get("/users?row=" + u.ID + "&dialog=delete"); !open(page, "dlg-delete-"+u.ID) || open(page, "dlg-rename-"+u.ID) {
+		t.Error("the dialog of the address is not open")
+	}
+	r, _ := admin.post("/users/"+u.ID+"/delete", url.Values{"dialog": {"delete"}})
+	if l := loc(r); !strings.HasPrefix(l, "/users?row="+u.ID+"&dialog=delete&reauth=1") {
+		t.Errorf("without an approval: %s", l)
+	} else if _, page := admin.get(l); !strings.Contains(page, `name="back" value="/users?dialog=delete&amp;row=`+u.ID+`"`) {
+		t.Error("the approval does not lead back to the dialog")
+	}
+	// A refused name stays in the form, in the dialog of its row.
+	for id, path := range map[string]string{u.ID: "/users/" + u.ID + "/rename", auth.AdministratorID: "/profile/username"} {
+		if r, page := admin.post(path, url.Values{"username": {"a b"}}); r.StatusCode != 422 || !open(page, "dlg-rename-"+id) || !strings.Contains(page, `value="a b"`) {
+			t.Errorf("%s: %d", path, r.StatusCode)
 		}
 	}
 }

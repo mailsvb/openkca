@@ -255,6 +255,7 @@ func (s *Server) routes() {
 	m.HandleFunc("GET /users", admin(s.usersPage))
 	m.HandleFunc("POST /users", admin(s.userCreate))
 	m.HandleFunc("GET /users/{id}", admin(s.userPage))
+	m.HandleFunc("GET /users/{id}/menu", admin(s.userMenu))
 	m.HandleFunc("POST /users/{id}/rename", admin(s.userRename))
 	m.HandleFunc("POST /users/{id}/reset", admin(s.userReset))
 	m.HandleFunc("POST /users/{id}/passkeys/remove", admin(s.userPasskeysRemove))

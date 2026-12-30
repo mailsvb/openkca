@@ -1,17 +1,10 @@
-{{/* account: the profile page: the user's username, what they sign in with,
+{{/* account: the profile page: the user's account, what they sign in with,
      listed and changed like the unlock methods of a database (methods.html),
-     and their sessions (account.go). Only the administrator changes their
-     username. */}}
+     and their sessions (account.go). The administrator changes usernames,
+     their own too, in the users table (users.html). */}}
 {{template "head" .}}
-{{$csrf := .CSRF}}{{$d := .Data}}{{$dlg := or .Data.Dialog ""}}{{$derr := or .Data.DialogError ""}}
-<h1>{{T "account.heading"}}</h1>
-<section class="card" id="account" aria-labelledby="account-h">
-  <h2 id="account-h">{{T "account.account"}}</h2>
-  <dl class="account-list">
-    <div><dt>{{T "login.username"}}</dt><dd>{{$d.Account.Username}}</dd>
-      {{if $.Admin}}<a class="button secondary" href="/profile?dialog=username" data-open-dialog="dlg-username" aria-label="{{T "account.username.change"}}">{{T "account.change"}}</a>{{else}}<span class="muted small">{{T "account.username.admin"}}</span>{{end}}</div>
-  </dl>
-</section>
+{{$csrf := .CSRF}}{{$d := .Data}}
+{{template "accounthead" .}}
 
 {{if $d.NewCode}}{{template "newbackupcode" .}}{{end}}
 
@@ -52,20 +45,27 @@
   </table></div>
 </section>
 
-{{if .Admin}}
-{{template "dlg" (dict "ID" "dlg-username" "Open" (eq $dlg "username") "Error" $derr "Icon" "account" "Title" "account.username.change")}}
-      <form method="post" action="/profile/username" data-approve="username">
-        <input type="hidden" name="approval" value="{{$d.Approval}}">
-        <input type="hidden" name="csrf" value="{{$csrf}}">
-        <input type="hidden" name="dialog" value="username">
-        <label for="pf-user">{{T "account.username.new"}}</label>
-        <input type="text" id="pf-user" name="username" value="{{$d.Username}}" maxlength="{{$d.MaxUsername}}" autocomplete="username" spellcheck="false" autocapitalize="off" autofocus required>
-        <p class="muted small">{{T "account.username.help"}}</p>
-        <div class="dialog-actions"><button type="button" class="secondary" data-close-dialog>{{T "dialog.cancel"}}</button><button type="submit">{{T "account.username.submit"}}</button></div>
-      </form>
-{{template "dialogfoot"}}
-{{end}}
 {{template "methoddialogs" .}}
 {{template "newmethod" .}}
 {{template "accountreauth" .}}
 {{template "foot" .}}
+
+{{/* accounthead: the top of an account's page, the user's own (account) or
+     another's (user, with Data.Managed): the name and the Account section,
+     which tells more about somebody else. */}}
+{{define "accounthead"}}{{$u := .Data.User}}
+{{if .Admin}}<p class="small"><a href="/users">← {{T "users.heading"}}</a></p>{{end}}
+<div class="section-head"><h1>{{$u.Username}}</h1>{{if .Data.Managed}}{{template "userstatus" $u}}{{end}}</div>
+<section class="card" id="account" aria-labelledby="account-h">
+  <h2 id="account-h">{{T "account.account"}}</h2>
+  <dl class="account-list">
+    <div><dt>{{T "login.username"}}</dt><dd>{{$u.Username}}</dd>{{if not .Admin}}<span class="muted small">{{T "account.username.admin"}}</span>{{end}}</div>
+    <div><dt>{{T "users.col.role"}}</dt><dd>{{T (print "role." $u.Role)}}</dd></div>
+    {{if .Data.Managed}}
+    <div><dt>{{T "logins.title"}}</dt><dd class="muted">{{if eq $u.Status "invited"}}{{T "users.password.invited" (time $u.InviteUntil)}}{{else if $u.Logins}}{{T "users.methods.count" $u.Logins}}{{else}}{{T "users.password.none"}}{{end}}</dd></div>
+    <div><dt>{{T "users.col.status"}}</dt><dd>{{T (print "users.status." $u.Status ".help")}}</dd></div>
+    <div><dt>{{T "users.created"}}</dt><dd class="muted">{{date $u.Created}}{{if not $u.LastLogin.IsZero}} · {{T "users.lastlogin" (time $u.LastLogin)}}{{end}}</dd></div>
+    {{end}}
+  </dl>
+</section>
+{{end}}

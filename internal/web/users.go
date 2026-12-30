@@ -12,8 +12,9 @@ import (
 )
 
 // User management, for the administrator only (requireAdmin). The
-// administrator's own account is not managed here but on the profile page:
-// these handlers refuse it, so it can be neither deactivated nor deleted.
+// administrator's own account is not managed here: these handlers refuse it,
+// so it can be neither deactivated nor deleted. Only its name changes, by
+// changeUsername (account.go), from the same table of users.
 //
 // Nobody but the user ever knows how they sign in: a new user, and one who
 // is reset, sets that up with a one-time link, which the administrator
@@ -98,9 +99,26 @@ func userNotice(r *http.Request) string {
 	return ""
 }
 
-// usersPage lists all users; ?dialog=new opens the form for a new one.
+// usersPage lists all users; ?dialog=new opens the form for a new one, and
+// with ?row= the dialog of that user's row menu.
 func (s *Server) usersPage(w http.ResponseWriter, r *http.Request) {
-	s.renderUsers(w, r, http.StatusOK, map[string]any{"Dialog": r.URL.Query().Get("dialog")}, userNotice(r))
+	q := r.URL.Query()
+	data := map[string]any{"Dialog": q.Get("dialog")}
+	if u, ok := s.users.ByID(q.Get("row")); ok {
+		data["Row"] = s.userRow(u)
+	}
+	s.renderUsers(w, r, http.StatusOK, data, userNotice(r))
+}
+
+// userMenu is the row menu of a user in the table, with its dialogs.
+func (s *Server) userMenu(w http.ResponseWriter, r *http.Request) {
+	u, ok := s.users.ByID(r.PathValue("id"))
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	s.render(w, r, http.StatusOK, "userrowmenu", &page{Title: "users.title",
+		Data: map[string]any{"Row": s.userRow(u), "MaxUsername": auth.MaxUsername}})
 }
 
 func (s *Server) renderUsers(w http.ResponseWriter, r *http.Request, status int, data map[string]any, notice string) {
@@ -110,6 +128,9 @@ func (s *Server) renderUsers(w http.ResponseWriter, r *http.Request, status int,
 	}
 	data["Users"], data["MaxUsername"], data["Confirm"] = rows, auth.MaxUsername, s.confirmDialog(r)
 	data["Approval"] = r.URL.Query().Get("approval")
+	if s.webauthn != nil {
+		data["UserSignal"] = s.userSignal(s.currentUser(r)) // it may be new
+	}
 	s.render(w, r, status, "users", &page{Title: "users.title", Notice: notice, Data: data})
 }
 
@@ -149,7 +170,7 @@ func (s *Server) userCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.log.Info("user created", "username", u.Username, "ip", clientIP(r))
-	s.renderUser(w, r, http.StatusOK, u.ID, map[string]any{"Link": newUserLink(r, token, u.InviteUntil)}, "")
+	s.renderUsers(w, r, http.StatusOK, map[string]any{"Row": s.userRow(u), "Link": newUserLink(r, token, u.InviteUntil)}, "")
 }
 
 // nameTaken reports whether somebody but the user id has this name.
@@ -182,7 +203,8 @@ func (s *Server) managedUser(w http.ResponseWriter, r *http.Request) (auth.User,
 	return u, true
 }
 
-// userPage shows one user; ?dialog= opens one of its dialogs.
+// userPage shows one user; ?dialog=passkeys opens the dialog that removes
+// passkeys.
 func (s *Server) userPage(w http.ResponseWriter, r *http.Request) {
 	if u, ok := s.managedUser(w, r); ok {
 		s.renderUser(w, r, http.StatusOK, u.ID, map[string]any{"Dialog": r.URL.Query().Get("dialog")}, userNotice(r))
@@ -195,26 +217,50 @@ func (s *Server) renderUser(w http.ResponseWriter, r *http.Request, status int, 
 		http.Redirect(w, r, "/users", http.StatusSeeOther)
 		return
 	}
-	data["User"] = s.userRow(u)
-	if data["Username"] == nil {
-		data["Username"] = u.Username
-	}
+	data["User"], data["Managed"] = s.userRow(u), true
 	data["Methods"] = s.accountRows(r, u)
 	data["Sessions"] = s.sessionRows(r, u.ID)
-	data["MaxUsername"], data["Confirm"] = auth.MaxUsername, s.confirmDialog(r)
-	data["Approval"] = r.URL.Query().Get("approval")
+	data["Confirm"], data["Approval"] = s.confirmDialog(r), r.URL.Query().Get("approval")
 	s.render(w, r, status, "user", &page{Title: "users.detail.title", Notice: notice, Data: data})
 }
 
-// userRefused shows the user again after a change that was refused: its
-// dialog is open and says why.
-func (s *Server) userRefused(w http.ResponseWriter, r *http.Request, status int, u auth.User, dialog, key string) {
-	s.renderUser(w, r, status, u.ID, map[string]any{"Dialog": dialog, "DialogError": key}, "")
+// dlgPasskeys is the only dialog on a user's page; the others belong to the
+// row menu in the table of users.
+const dlgPasskeys = "passkeys"
+
+// userDialogPage is the page with the dialog of a change to a user.
+func userDialogPage(id, dialog string) string {
+	if dialog == dlgPasskeys {
+		return "/users/" + id
+	}
+	return "/users?row=" + id
 }
 
-// userDone goes back to the user's page with a notice.
+// userRefused shows the page of a change that was refused again: its dialog
+// is open and says why.
+func (s *Server) userRefused(w http.ResponseWriter, r *http.Request, status int, u auth.User, dialog, key string) {
+	data := map[string]any{"Dialog": dialog, "DialogError": key}
+	if dialog == dlgPasskeys {
+		s.renderUser(w, r, status, u.ID, data, "")
+		return
+	}
+	data["Row"] = s.userRow(u)
+	s.renderUsers(w, r, status, data, "")
+}
+
+// renameRefused is userRefused for a new username, which stays in the form.
+func (s *Server) renameRefused(w http.ResponseWriter, r *http.Request, status int, u auth.User, typed, key string) {
+	s.renderUsers(w, r, status, map[string]any{"Row": s.userRow(u), "Dialog": "rename", "DialogError": key, "Rename": typed}, "")
+}
+
+// userDone goes back to the user's page with a notice, usersDone to the
+// table of users.
 func userDone(w http.ResponseWriter, r *http.Request, u auth.User, notice string) {
 	http.Redirect(w, r, "/users/"+u.ID+"?notice="+notice, http.StatusSeeOther)
+}
+
+func usersDone(w http.ResponseWriter, r *http.Request, notice string) {
+	http.Redirect(w, r, "/users?notice="+notice, http.StatusSeeOther)
 }
 
 // userChange is a confirmed change to a user: action is what the
@@ -222,7 +268,7 @@ func userDone(w http.ResponseWriter, r *http.Request, u auth.User, notice string
 // run changes anything, and a failure after it. It returns false when it
 // answered the request.
 func (s *Server) userChange(w http.ResponseWriter, r *http.Request, u auth.User, action, dialog, event, detail string, run func() error) bool {
-	if action != "" && !s.accountApproved(w, r, action+u.ID, "/users/"+u.ID) {
+	if action != "" && !s.accountApproved(w, r, action+u.ID, userDialogPage(u.ID, dialog)) {
 		return false
 	}
 	if err := s.auditServer(r.Context(), event, detail); err != nil {
@@ -253,9 +299,7 @@ func (s *Server) userRename(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	typed := strings.TrimSpace(r.PostFormValue("username"))
-	refuse := func(status int, key string) {
-		s.renderUser(w, r, status, u.ID, map[string]any{"Dialog": "rename", "DialogError": key, "Username": typed}, "")
-	}
+	refuse := func(status int, key string) { s.renameRefused(w, r, status, u, typed, key) }
 	name, valid := auth.ValidUsername(typed)
 	switch {
 	case !valid:
@@ -265,12 +309,12 @@ func (s *Server) userRename(w http.ResponseWriter, r *http.Request) {
 		refuse(http.StatusConflict, "users.error.taken")
 		return
 	case name == u.Username:
-		userDone(w, r, u, "renamed")
+		usersDone(w, r, "renamed")
 		return
 	}
 	if s.userChange(w, r, u, actUserRename, "rename", "server.user_rename", u.Username+" → "+name,
 		func() error { return s.users.SetUsername(u.ID, name) }) {
-		userDone(w, r, u, "renamed")
+		usersDone(w, r, "renamed")
 	}
 }
 
@@ -282,7 +326,7 @@ func (s *Server) userReset(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if u.Disabled {
-		s.userRefused(w, r, http.StatusConflict, u, "reset", "users.error.disabled")
+		s.userRefused(w, r, http.StatusConflict, u, "activate", "users.error.disabled")
 		return
 	}
 	var link *userLink
@@ -292,7 +336,8 @@ func (s *Server) userReset(w http.ResponseWriter, r *http.Request) {
 		return err
 	}) {
 		s.endUser(u.ID, "sign-in reset")
-		s.renderUser(w, r, http.StatusOK, u.ID, map[string]any{"Link": link}, "")
+		u, _ = s.users.ByID(u.ID)
+		s.renderUsers(w, r, http.StatusOK, map[string]any{"Row": s.userRow(u), "Link": link}, "")
 	}
 }
 
@@ -312,10 +357,10 @@ func (s *Server) userPasskeysRemove(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if len(ids) == 0 {
-		s.userRefused(w, r, http.StatusUnprocessableEntity, u, "passkeys", "users.error.nokey")
+		s.userRefused(w, r, http.StatusUnprocessableEntity, u, dlgPasskeys, "users.error.nokey")
 		return
 	}
-	if s.userChange(w, r, u, actUserPasskeys, "passkeys", "server.user_passkeys_remove", u.Username+": "+strings.Join(labels, ", "), func() error {
+	if s.userChange(w, r, u, actUserPasskeys, dlgPasskeys, "server.user_passkeys_remove", u.Username+": "+strings.Join(labels, ", "), func() error {
 		removed, err := s.passkeys.Remove(u.ID, ids...)
 		for _, k := range removed {
 			s.endPasskey(k, "")
@@ -355,7 +400,7 @@ func (s *Server) userDeactivate(w http.ResponseWriter, r *http.Request) {
 	}
 	if s.userChange(w, r, u, "", "", "server.user_deactivate", u.Username, func() error { return s.users.SetDisabled(u.ID, true) }) {
 		s.endUser(u.ID, "user deactivated")
-		userDone(w, r, u, "deactivated")
+		usersDone(w, r, "deactivated")
 	}
 }
 
@@ -365,7 +410,7 @@ func (s *Server) userActivate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if s.userChange(w, r, u, actUserActivate, "activate", "server.user_activate", u.Username, func() error { return s.users.SetDisabled(u.ID, false) }) {
-		userDone(w, r, u, "activated")
+		usersDone(w, r, "activated")
 	}
 }
 
@@ -384,7 +429,7 @@ func (s *Server) userDelete(w http.ResponseWriter, r *http.Request) {
 	}) {
 		return
 	}
-	http.Redirect(w, r, "/users?notice=deleted", http.StatusSeeOther)
+	usersDone(w, r, "deleted")
 }
 
 // welcomePage is where a one-time link leads: app.js posts the token in

@@ -94,22 +94,22 @@ func TestProfileUsernameAndPassword(t *testing.T) {
 	}
 
 	post("/profile/username", url.Values{"username": {"a b"}}, 422, "without spaces")
-	post("/profile/username", url.Values{"username": {"sven"}}, 303, "/profile?reauth=1&approve=username")
+	post("/profile/username", url.Values{"username": {"sven"}}, 303, "/users?row=administrator&reauth=1&approve=username")
 	post("/profile/username", url.Values{"username": {"sven"}, "approval": {"made up"}}, 303, "reauth=1")
 	if _, st, out := approveAccount(t, ts.URL, c, csrf, "username", "wrong"); st != 401 || out["error"] != "Wrong password." {
 		t.Fatalf("approved with a wrong password: %d %v", st, out)
 	}
 	// Without JavaScript the page asks, and returns with the approval.
-	r := form("/profile/auth", url.Values{"approve": {"username"}, "password": {"wrong"}, "back": {"/profile?dialog=username"}})
-	if l := r.Header.Get("Location"); !strings.HasPrefix(l, "/profile?dialog=username&reauth=1&approve=username&reauth_error=") {
+	r := form("/profile/auth", url.Values{"approve": {"username"}, "password": {"wrong"}, "back": {"/users?row=administrator&dialog=rename"}})
+	if l := r.Header.Get("Location"); !strings.HasPrefix(l, "/users?row=administrator&dialog=rename&reauth=1&approve=username&reauth_error=") {
 		t.Fatalf("refused without JavaScript: %s", l)
 	}
-	r = form("/profile/auth", url.Values{"approve": {"username"}, "password": {serverPassword}, "back": {"/profile?dialog=username"}})
-	_, tok, ok := strings.Cut(r.Header.Get("Location"), "/profile?dialog=username&approval=")
+	r = form("/profile/auth", url.Values{"approve": {"username"}, "password": {serverPassword}, "back": {"/users?row=administrator&dialog=rename"}})
+	_, tok, ok := strings.Cut(r.Header.Get("Location"), "/users?row=administrator&dialog=rename&approval=")
 	if !ok {
 		t.Fatalf("approved without JavaScript: %s", r.Header.Get("Location"))
 	}
-	post("/profile/username", url.Values{"username": {"sven"}, "approval": {tok}}, 303, "notice=username")
+	post("/profile/username", url.Values{"username": {"sven"}, "approval": {tok}}, 303, "/users?notice=renamed")
 	if b := homePage(t, ts.URL, c); !strings.Contains(b, `<span class="user-name">sven</span>`) {
 		t.Error("the menu does not show the new username")
 	}

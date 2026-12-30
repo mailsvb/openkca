@@ -1,11 +1,13 @@
-{{/* users: everybody who can sign in, for the administrator (users.go). */}}
+{{/* users: everybody who can sign in, for the administrator (users.go). What
+     changes an account is in its row menu. Row is the user whose dialog is
+     open, of whom Link, a new one-time link, is shown once. */}}
 {{template "head" .}}
 {{$d := .Data}}{{$dlg := or .Data.Dialog ""}}{{$derr := or .Data.DialogError ""}}
 <div class="section-head"><h1>{{T "users.heading"}}</h1>
   <a class="button" href="/users?dialog=new" data-open-dialog="dlg-newuser">{{template "icon" "plus"}}{{T "users.new"}}</a></div>
 <p class="muted">{{T "users.intro"}}</p>
-<div class="tablewrap"><table class="list" id="tbl-users">
-  <thead><tr><th>{{T "login.username"}}</th><th>{{T "users.col.role"}}</th><th>{{T "users.col.status"}}</th><th>{{T "users.col.login"}}</th><th>{{T "users.col.passkeys"}}</th><th>{{T "users.col.sessions"}}</th></tr></thead>
+<div class="tablewrap"{{with $d.UserSignal}} data-passkey-user="{{.}}"{{end}}><table class="list" id="tbl-users">
+  <thead><tr><th>{{T "login.username"}}</th><th>{{T "users.col.role"}}</th><th>{{T "users.col.status"}}</th><th>{{T "users.col.login"}}</th><th>{{T "users.col.passkeys"}}</th><th>{{T "users.col.sessions"}}</th>{{template "rowmenuth"}}</tr></thead>
   <tbody>
   {{range $d.Users}}
     <tr>
@@ -15,6 +17,7 @@
       <td>{{if .LastLogin.IsZero}}<span class="muted">{{T "methods.never"}}</span>{{else}}{{time .LastLogin}}{{end}}</td>
       <td>{{.Passkeys}}</td>
       <td>{{.Sessions}}</td>
+      {{template "rowmenuhead" (dict "ID" .ID "Name" .Username "Src" (print "/users/" .ID "/menu"))}}{{template "useractions" (dict "User" . "CSRF" $.CSRF)}}{{template "rowmenufoot"}}
     </tr>
   {{end}}
   </tbody>
@@ -31,7 +34,86 @@
         <div class="dialog-actions"><button type="button" class="secondary" data-close-dialog>{{T "dialog.cancel"}}</button><button type="submit">{{T "users.new.submit"}}</button></div>
       </form>
 {{template "dialogfoot"}}
+{{with $d.Row}}<div id="rowdialogs">
+{{with $d.Link}}
+{{template "dlg" (dict "ID" "dlg-link" "Open" true "Error" "" "Icon" "lock" "Title" "users.link.heading" "Sub" $d.Row.Username)}}
+      <p>{{T "users.link.text" $d.Row.Username (time .Until)}}</p>
+      <label for="user-link">{{T "users.link.label"}}</label>
+      <input type="text" id="user-link" class="mono" value="{{.URL}}" readonly autofocus>
+      <p class="muted small">{{T "users.link.help"}}</p>
+      <div class="dialog-actions"><button type="button" class="secondary" data-close-dialog>{{T "dialog.close"}}</button><button type="button" data-copy="user-link" data-copied="{{T "export.copied"}}">{{T "users.link.copy"}}</button></div>
+{{template "dialogfoot"}}
+{{end}}
+{{template "userdialogs" $}}
+</div>{{end}}
 {{template "accountreauth" .}}
 {{template "foot" .}}
+
+{{/* userrowmenu: the row menu of a user (Data.Row). useractions takes User
+     and CSRF; its links work without JavaScript too, where the page shows
+     the dialog. The administrator's own account has nothing but its name to
+     change. Deactivating works at once, the rest asks in its dialog. */}}
+{{define "userrowmenu"}}
+<div data-rowmenu-items>{{template "useractions" (dict "User" .Data.Row "CSRF" .CSRF)}}</div>
+<div data-rowmenu-dialogs>{{template "userdialogs" .}}</div>
+{{end}}
+
+{{define "useractions"}}{{$u := .User}}{{$href := print "/users?row=" $u.ID "&dialog="}}
+        <a class="menu-item" href="{{$href}}rename" data-open-dialog="dlg-rename-{{$u.ID}}">{{template "icon" "account"}}{{T "users.rename"}}</a>
+        {{if not $u.Admin}}
+        {{if $u.Disabled}}<a class="menu-item" href="{{$href}}activate" data-open-dialog="dlg-activate-{{$u.ID}}">{{template "icon" "unlock"}}{{T "users.activate"}}</a>
+        {{else}}<a class="menu-item" href="{{$href}}reset" data-open-dialog="dlg-reset-{{$u.ID}}">{{template "icon" "password"}}{{if $u.Logins}}{{T "users.reset"}}{{else}}{{T "users.newlink"}}{{end}}</a>
+        <form method="post" action="/users/{{$u.ID}}/deactivate"><input type="hidden" name="csrf" value="{{.CSRF}}"><button type="submit" class="menu-item">{{template "icon" "lock"}}{{T "users.deactivate"}}</button></form>{{end}}
+        <hr class="menu-sep">
+        <a class="menu-item danger" href="{{$href}}delete" data-open-dialog="dlg-delete-{{$u.ID}}">{{template "icon" "trash"}}{{T "users.delete"}}</a>
+        {{end}}
+{{end}}
+
+{{define "userdialogs"}}{{$csrf := .CSRF}}{{$d := .Data}}{{$u := .Data.Row}}{{$base := print "/users/" $u.ID}}{{$dlg := or $d.Dialog ""}}{{$derr := or $d.DialogError ""}}
+{{template "dlg" (dict "ID" (print "dlg-rename-" $u.ID) "Open" (eq $dlg "rename") "Error" $derr "Icon" "account" "Title" "users.rename" "Sub" $u.Username)}}
+      <form method="post" action="{{if $u.Admin}}/profile/username{{else}}{{$base}}/rename{{end}}" data-approve="{{if $u.Admin}}username{{else}}{{print "user-rename:" $u.ID}}{{end}}">
+        <input type="hidden" name="approval" value="{{$d.Approval}}">
+        <input type="hidden" name="dialog" value="rename">
+        <input type="hidden" name="csrf" value="{{$csrf}}">
+        <label for="ur-name-{{$u.ID}}">{{T "account.username.new"}}</label>
+        <input type="text" id="ur-name-{{$u.ID}}" name="username" value="{{or $d.Rename $u.Username}}" maxlength="{{$d.MaxUsername}}" autocomplete="{{if $u.Admin}}username{{else}}off{{end}}" spellcheck="false" autocapitalize="off" autofocus required>
+        <p class="muted small">{{if $u.Admin}}{{T "account.username.help"}}{{else}}{{T "users.rename.help"}}{{end}}</p>
+        <div class="dialog-actions"><button type="button" class="secondary" data-close-dialog>{{T "dialog.cancel"}}</button><button type="submit">{{T "users.rename"}}</button></div>
+      </form>
+{{template "dialogfoot"}}
+{{if not $u.Admin}}
+{{if $u.Disabled}}
+{{template "dlg" (dict "ID" (print "dlg-activate-" $u.ID) "Open" (eq $dlg "activate") "Error" $derr "Icon" "unlock" "Title" "users.activate" "Sub" $u.Username)}}
+      <form method="post" action="{{$base}}/activate" data-approve="{{print "user-activate:" $u.ID}}">
+        <input type="hidden" name="approval" value="{{$d.Approval}}">
+        <input type="hidden" name="dialog" value="activate">
+        <input type="hidden" name="csrf" value="{{$csrf}}">
+        <p>{{T "users.activate.text"}}</p>
+        <div class="dialog-actions"><button type="button" class="secondary" data-close-dialog>{{T "dialog.cancel"}}</button><button type="submit" autofocus>{{T "users.activate"}}</button></div>
+      </form>
+{{template "dialogfoot"}}
+{{else}}
+{{template "dlg" (dict "ID" (print "dlg-reset-" $u.ID) "Open" (eq $dlg "reset") "Error" $derr "Icon" "password" "Title" (or (and $u.Logins "users.reset") "users.newlink") "Sub" $u.Username)}}
+      <form method="post" action="{{$base}}/reset" data-approve="{{print "user-reset:" $u.ID}}">
+        <input type="hidden" name="approval" value="{{$d.Approval}}">
+        <input type="hidden" name="dialog" value="reset">
+        <input type="hidden" name="csrf" value="{{$csrf}}">
+        <p>{{if $u.Logins}}{{T "users.reset.text"}}{{else}}{{T "users.newlink.text"}}{{end}}</p>
+        <div class="dialog-actions"><button type="button" class="secondary" data-close-dialog>{{T "dialog.cancel"}}</button><button type="submit" autofocus>{{T "users.newlink"}}</button></div>
+      </form>
+{{template "dialogfoot"}}
+{{end}}
+{{template "dlg" (dict "ID" (print "dlg-delete-" $u.ID) "Open" (eq $dlg "delete") "Error" $derr "Icon" "trash" "Danger" true "Title" "users.delete" "Sub" $u.Username)}}
+      <form method="post" action="{{$base}}/delete" data-approve="{{print "user-delete:" $u.ID}}">
+        <input type="hidden" name="approval" value="{{$d.Approval}}">
+        <input type="hidden" name="dialog" value="delete">
+        <input type="hidden" name="csrf" value="{{$csrf}}">
+        <p>{{T "users.delete.text"}}</p>
+        <p class="warn small">{{T "users.delete.passwords"}}</p>
+        <div class="dialog-actions"><button type="button" class="secondary" data-close-dialog>{{T "dialog.cancel"}}</button><button type="submit" class="danger" autofocus>{{T "users.delete"}}</button></div>
+      </form>
+{{template "dialogfoot"}}
+{{end}}
+{{end}}
 
 {{define "userstatus"}}<span class="badge{{if eq .Status "active"}} badge-supported{{else if eq .Status "invited"}} badge-warn{{else}} badge-invalid{{end}}">{{T (print "users.status." .Status)}}</span>{{end}}

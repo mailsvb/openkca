@@ -18,11 +18,11 @@ import (
 	"github.com/mailsvb/openkca/internal/vault"
 )
 
-// The profile of who is signed in: username, sign-in methods and sessions.
+// The profile of who is signed in: account, sign-in methods and sessions.
 // The methods are listed and changed as the unlock methods of a database
 // are (methods.go, with the same templates and scripts): a password,
 // passkeys, security keys and a backup code. Only the administrator changes
-// usernames, their own here. A signed-in browser alone changes none of
+// usernames, their own too, in the table of users. A signed-in browser alone changes none of
 // this: each change needs an approval of its own (package approval), given
 // with the password, a passkey or a security key of the account.
 
@@ -43,7 +43,6 @@ const actUsername = "username"
 
 // profileNotices are the messages of /profile?notice=.
 var profileNotices = map[string]string{
-	"username": "account.notice.username",
 	"password": "account.notice.password",
 	"added":    "logins.notice.added",
 	"removed":  "logins.notice.removed",
@@ -141,8 +140,7 @@ func (s *Server) methodsOfAccount(r *http.Request, u auth.User) map[string]any {
 
 // profile shows the profile; ?dialog= opens one of its dialogs.
 func (s *Server) profile(w http.ResponseWriter, r *http.Request) {
-	q := r.URL.Query()
-	s.renderProfile(w, r, http.StatusOK, map[string]any{"Dialog": q.Get("dialog")}, profileNotices[q.Get("notice")])
+	s.renderProfile(w, r, http.StatusOK, map[string]any{}, profileNotices[r.URL.Query().Get("notice")])
 }
 
 func (s *Server) renderProfile(w http.ResponseWriter, r *http.Request, status int, data map[string]any, notice string) {
@@ -152,24 +150,24 @@ func (s *Server) renderProfile(w http.ResponseWriter, r *http.Request, status in
 			data[k] = v
 		}
 	}
-	data["Account"] = a
-	if data["Username"] == nil {
-		data["Username"] = a.Username
-	}
-	data["MaxUsername"] = auth.MaxUsername
+	data["User"] = s.userRow(a)
 	data["Confirm"] = s.confirmDialog(r)
 	if s.webauthn != nil {
 		// Every view brings the password manager up to date: which
 		// passkeys there still are, and what the account is called.
 		data["Signal"] = signalJSON(s.serverSignal(a))
-		if b, err := json.Marshal(protocol.NewSignalCurrentUserDetails(s.cfg.WebAuthn.RPID, s.serverUser(a))); err == nil {
-			data["UserSignal"] = string(b)
-		}
+		data["UserSignal"] = s.userSignal(a)
 	}
 	rows := s.sessionRows(r, a.ID)
 	data["Sessions"], data["Others"] = rows, len(rows)-1
 	data["Idle"], data["Max"] = shortDuration(s.cfg.IdleTimeout), shortDuration(s.cfg.MaxSession)
 	s.render(w, r, status, "account", &page{Title: "account.title", Notice: notice, Data: data})
+}
+
+// userSignal tells the browser's Signal API what an account is called.
+func (s *Server) userSignal(u auth.User) string {
+	b, _ := json.Marshal(protocol.NewSignalCurrentUserDetails(s.cfg.WebAuthn.RPID, s.serverUser(u)))
+	return string(b)
 }
 
 // profileBack returns to the profile with a notice, or with an error and
@@ -226,7 +224,7 @@ func (s *Server) confirmDialog(r *http.Request) *confirmDialog {
 	d := &confirmDialog{Base: profileBase, Here: r.URL.EscapedPath(), HereURI: hereURI(r),
 		Password: u.PasswordHash != "", Keys: s.hasPasskey(r)}
 	if r.Method != http.MethodGet {
-		if d.Here = profileBase; strings.HasPrefix(r.URL.Path, "/users") {
+		if d.Here = profileBase; strings.HasPrefix(r.URL.Path, "/users") || r.URL.Path == profileBase+"/username" {
 			d.Here = "/users"
 		}
 		d.HereURI = d.Here
@@ -239,9 +237,15 @@ func (s *Server) confirmDialog(r *http.Request) *confirmDialog {
 		if e := q.Get("reauth_error"); strings.HasPrefix(e, "login.error.") {
 			d.Error = e
 		}
-		d.HereURI = r.URL.EscapedPath()
-		if dlg := q.Get("dialog"); dlg != "" {
-			d.HereURI += "?dialog=" + url.QueryEscape(dlg)
+		// The dialog that waits for the approval, with its row, opens again.
+		back := url.Values{}
+		for _, k := range []string{"row", "dialog"} {
+			if v := q.Get(k); v != "" {
+				back.Set(k, v)
+			}
+		}
+		if d.HereURI = r.URL.EscapedPath(); len(back) > 0 {
+			d.HereURI += "?" + back.Encode()
 		}
 	}
 	return d
@@ -321,23 +325,22 @@ func (s *Server) approveChange(r *http.Request, action, detail string) (token st
 	return serverSession(r).Approve(action), true
 }
 
-// changeUsername changes the name the administrator signs in with.
+// changeUsername changes the name the administrator signs in with, from the
+// row menu of their account in the table of users.
 func (s *Server) changeUsername(w http.ResponseWriter, r *http.Request) {
 	typed := strings.TrimSpace(r.PostFormValue("username"))
-	refuse := func(status int, key string) {
-		s.renderProfile(w, r, status, map[string]any{"Username": typed, "Dialog": "username", "DialogError": key}, "")
-	}
+	u := s.currentUser(r)
+	refuse := func(status int, key string) { s.renameRefused(w, r, status, u, typed, key) }
 	name, ok := auth.ValidUsername(typed)
 	if !ok {
 		refuse(http.StatusUnprocessableEntity, "account.error.username")
 		return
 	}
-	u := s.currentUser(r)
 	if name != u.Username && s.nameTaken(name, u.ID) {
 		refuse(http.StatusConflict, "users.error.taken")
 		return
 	}
-	if !s.accountApproved(w, r, actUsername, profileBase) {
+	if !s.accountApproved(w, r, actUsername, userDialogPage(u.ID, "rename")) {
 		return
 	}
 	old := u.Username
@@ -354,7 +357,7 @@ func (s *Server) changeUsername(w http.ResponseWriter, r *http.Request) {
 		}
 		s.log.Info("administrator's username changed", "from", old, "to", name, "ip", clientIP(r))
 	}
-	profileBack(w, r, "notice=username")
+	usersDone(w, r, "renamed")
 }
 
 // newAccountPassword reads the two new-password fields and hashes the
