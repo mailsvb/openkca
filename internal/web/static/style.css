@@ -705,7 +705,8 @@ main { padding: 1.6rem 1.75rem 3rem; width: 100%; max-width: 1680px; }
    Dark Blue to deep navy with soft glows and a faint grid; the card is
    frosted glass over it. Same in both themes. */
 body.public {
-  min-height: 100vh;
+  display: flow-root; /* keeps the card's top margin in: outside, it made every page scroll */
+  min-height: 100vh; min-height: 100dvh;
   background:
     radial-gradient(900px 520px at 12% -8%, rgb(0 161 224 / .38), transparent 62%),
     radial-gradient(820px 520px at 105% 108%, rgb(0 115 208 / .5), transparent 60%),
@@ -738,10 +739,14 @@ body.public main > :is(.error, .notice, .warn) { max-width: 480px; margin: 2rem 
 .login .field-label { font-weight: 650; font-size: .88rem; color: var(--heading); }
 .login input { width: 100%; }
 .login .error, .login .warn { margin: 0 0 1rem; }
-/* The built-in terms of service (tos.html) on the sign-in card. */
-.login.terms { max-width: 720px; margin-top: 8vh; }
+/* The built-in terms of service (tos.html) on the sign-in card, centred: the
+   page scrolls only when the card is higher than the window. Where the card
+   reaches below the theme switch, it stays clear of it. */
+body.public main:has(> .terms) { display: grid; align-content: center; min-height: 100vh; min-height: 100dvh; padding-block: 1.5rem; }
+.login.terms { width: 100%; max-width: 720px; margin-block: 0; }
 .login.terms h2 { font-size: 1.05rem; margin: 1.3rem 0 .3rem; }
 .login.terms p:not(.subtitle) { margin: 0; line-height: 1.55; }
+@media (max-width: 1000px) { body.public main:has(> .terms) { padding-top: 4.5rem; } }
 .warn[hidden] { display: none; }
 /* The first-start wizard (setup.html) on the sign-in card. */
 .login.setup { max-width: 460px; margin-top: 8vh; }
