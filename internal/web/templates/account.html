@@ -54,8 +54,10 @@
      another's (user, with Data.Managed): the name and the Account section,
      which tells more about somebody else. */}}
 {{define "accounthead"}}{{$u := .Data.User}}
-{{if .Admin}}<p class="small"><a href="/users">← {{T "users.heading"}}</a></p>{{end}}
-<div class="section-head"><h1>{{$u.Username}}</h1>{{if .Data.Managed}}{{template "userstatus" $u}}{{end}}</div>
+<div class="page-head page-head-back item-head">
+  {{if .Admin}}<a class="back-button" href="/users" aria-label="{{T "nav.backto.users"}}" title="{{T "nav.backto.users"}}">{{template "icon" "back"}}</a>{{end}}
+  <h1 title="{{$u.Username}}">{{$u.Username}}</h1>{{if .Data.Managed}}{{template "userstatus" $u}}{{end}}
+</div>
 <section class="card" id="account" aria-labelledby="account-h">
   <h2 id="account-h">{{T "account.account"}}</h2>
   <dl class="account-list">

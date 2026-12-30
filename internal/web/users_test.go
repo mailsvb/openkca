@@ -416,7 +416,7 @@ func TestAccountPages(t *testing.T) {
 	ts, srv := newTestServer(t)
 	admin := adminBrowser(t, ts)
 	u, anna := newManager(t, srv, admin, "anna")
-	const back = `<a href="/users">←`
+	const back = `<a class="back-button" href="/users"`
 	for _, c := range []struct {
 		who         as
 		path, name  string
@@ -429,7 +429,7 @@ func TestAccountPages(t *testing.T) {
 	} {
 		_, page := c.who.get(c.path)
 		section := between(page, `<section class="card" id="account"`, "</section>")
-		if !strings.Contains(page, "<h1>"+c.name+"</h1>") || !strings.Contains(section, ">Account</h2>") ||
+		if !strings.Contains(page, ">"+c.name+"</h1>") || !strings.Contains(section, ">Account</h2>") ||
 			!strings.Contains(section, "<dd>"+c.name+"</dd>") || !strings.Contains(section, "<dd>"+c.role+"</dd>") {
 			t.Errorf("%s of %s: %s", c.path, c.name, section)
 		}
