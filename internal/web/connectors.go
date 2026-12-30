@@ -822,14 +822,8 @@ func (s *Server) renderConnector(w http.ResponseWriter, r *http.Request, id int6
 		http.NotFound(w, r)
 		return
 	}
-	issued := store.IssuedBy(snap, c.ID)
-	slices.Reverse(issued)
-	if len(issued) > 50 {
-		issued = issued[:50]
-	}
-	ca := certByID(snap, c.CAID)
 	data := map[string]any{
-		"C": c, "CA": ca, "Problem": s.connectorProblem(r, snap, c), "Issued": issued, "Password": password,
+		"C": c, "CA": certByID(snap, c.CAID), "Problem": s.connectorProblem(r, snap, c), "Password": password,
 		"URL": "https://" + r.Host + connectorURLPath(c), "P": "",
 	}
 	data["Proxy"], data["ProxyAddr"] = s.proxyProblem(r)
@@ -839,10 +833,10 @@ func (s *Server) renderConnector(w http.ResponseWriter, r *http.Request, id int6
 			return
 		}
 		cfg, _ := acme.Parse([]byte(c.Config))
-		data["ACME"], data["PublicDNS"] = cfg, cfg.InternalNamesPublicDNS()
-		data["URL"], data["Terms"] = s.acme.BaseURL(r)+connectorURLPath(c), s.acme.TermsURL(r, cfg)
-	} else {
-		data["Cfg"], _ = est.Parse([]byte(c.Config))
+		data["PublicDNS"], data["URL"] = cfg.InternalNamesPublicDNS(), s.acme.BaseURL(r)+connectorURLPath(c)
+	} else if password != "" {
+		cfg, _ := est.Parse([]byte(c.Config))
+		data["User"] = cfg.Auth.User
 	}
 	// ?dialog=delete shows the delete dialog open, with the error of a
 	// failed attempt inside it.
@@ -855,11 +849,11 @@ func (s *Server) renderConnector(w http.ResponseWriter, r *http.Request, id int6
 	s.render(w, r, http.StatusOK, "connector", &page{Title: "connector.title", Tab: "connectors", Data: data})
 }
 
-// acmeCounts adds how many accounts and orders an ACME connector has, which
-// go with it when it is deleted.
+// acmeCounts adds how many accounts, orders and binding keys an ACME
+// connector has, which go with it when it is deleted.
 func (s *Server) acmeCounts(r *http.Request, c *db.Connector, data map[string]any) error {
-	accounts, orders, err := dbSession(r).Handle.DB.ACME().Counts(r.Context(), c.ID)
-	data["Accounts"], data["Orders"] = accounts, orders
+	accounts, orders, keys, err := dbSession(r).Handle.DB.ACME().Counts(r.Context(), c.ID)
+	data["Accounts"], data["Orders"], data["EABKeys"] = accounts, orders, keys
 	return err
 }
 
@@ -982,90 +976,4 @@ func (s *Server) connectorDelete(w http.ResponseWriter, r *http.Request) {
 	if !s.afterRow(w, r, c.ID, "notice=deleted&n=1") {
 		s.redirect(w, r, s.connectorPath(r, ""))
 	}
-}
-
-// connectorTest evaluates a pasted CSR against the connector's rules
-// without signing anything.
-func (s *Server) connectorTest(w http.ResponseWriter, r *http.Request) {
-	snap, err := dbSession(r).Handle.Snapshot(r.Context())
-	if err != nil {
-		s.fail(w, r, err)
-		return
-	}
-	c := estConnectorID(r, snap)
-	if c == nil {
-		http.NotFound(w, r)
-		return
-	}
-	cfg, err := est.Parse([]byte(c.Config))
-	if err != nil {
-		s.fail(w, r, err)
-		return
-	}
-	ca := certByID(snap, c.CAID)
-	if ca == nil {
-		s.renderConnectorTest(w, r, c, nil, nil, "connector.err.ca")
-		return
-	}
-	cc, err := pki.ParseCertificate(ca.DER)
-	if err != nil {
-		s.fail(w, r, err)
-		return
-	}
-	der := decodeCSR(r.PostFormValue("csr"))
-	if der == nil {
-		s.renderConnectorTest(w, r, c, nil, nil, "connector.err.csr")
-		return
-	}
-	d, violations := issuance.Evaluate(cfg.Rules, cc, der, time.Now())
-	s.renderConnectorTest(w, r, c, &d, violations, "")
-}
-
-// decodeCSR reads a pasted CSR: PEM or bare base64.
-func decodeCSR(v string) []byte {
-	v = strings.TrimSpace(v)
-	if strings.HasPrefix(v, "-----BEGIN") {
-		lines := strings.Split(v, "\n")
-		var body []string
-		for _, l := range lines {
-			if l = strings.TrimSpace(l); l != "" && !strings.HasPrefix(l, "-----") {
-				body = append(body, l)
-			}
-		}
-		v = strings.Join(body, "")
-	}
-	b, err := base64.StdEncoding.DecodeString(strings.Join(strings.Fields(v), ""))
-	if err != nil || len(b) == 0 {
-		return nil
-	}
-	return b
-}
-
-func (s *Server) renderConnectorTest(w http.ResponseWriter, r *http.Request, c *db.Connector, d *issuance.Decision,
-	violations []issuance.Violation, errKey string) {
-	data := map[string]any{"C": c, "D": d, "Violations": violations, "fragment": "connectortest"}
-	if d != nil && len(violations) == 0 {
-		var parts []string
-		for _, a := range d.Subject {
-			parts = append(parts, a.Name+"="+a.Value)
-		}
-		data["Subject"] = strings.Join(parts, ", ")
-		data["Validity"] = d.NotBefore.UTC().Format("2006-01-02") + " – " + d.NotAfter.UTC().Format("2006-01-02")
-	}
-	status := http.StatusOK
-	if errKey != "" {
-		status = http.StatusBadRequest
-	}
-	if !isHTMX(r) {
-		// without htmx: show the result on the connector page
-		snap, _ := dbSession(r).Handle.Snapshot(r.Context())
-		cfg, _ := est.Parse([]byte(c.Config))
-		data["Cfg"], data["CA"], data["Problem"] = cfg, certByID(snap, c.CAID), s.connectorProblem(r, snap, c)
-		data["Issued"] = store.IssuedBy(snap, c.ID)
-		data["P"] = ""
-		data["Proxy"], data["ProxyAddr"] = s.proxyProblem(r)
-		data["URL"] = "https://" + r.Host + estserver.PathPrefix + c.Label + "/"
-		delete(data, "fragment")
-	}
-	s.render(w, r, status, "connector", &page{Title: "connector.title", Tab: "connectors", Error: errKey, Data: data})
 }

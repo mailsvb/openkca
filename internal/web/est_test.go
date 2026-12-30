@@ -954,7 +954,7 @@ func TestConnectorOtherType(t *testing.T) {
 			t.Errorf("GET %s: %d", p, s)
 		}
 	}
-	for _, p := range []string{"/edit", "/password", "/test"} {
+	for _, p := range []string{"/edit", "/password"} {
 		if r := post(page+p, url.Values{}); r.StatusCode != http.StatusNotFound {
 			t.Errorf("POST %s: %d", p, r.StatusCode)
 		}

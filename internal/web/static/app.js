@@ -539,9 +539,12 @@
     };
     // Plain HTTP has no clipboard API: copy the selection instead.
     var fallback = function () {
-      if (!src.select) { return; }
-      src.focus();
-      src.select();
+      if (src.select) {
+        src.focus();
+        src.select();
+      } else {
+        window.getSelection().selectAllChildren(src);
+      }
       var ok = false;
       try { ok = document.execCommand("copy"); } catch (e) { ok = false; }
       if (ok) { btn.focus(); done(); }

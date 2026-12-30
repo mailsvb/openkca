@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"crypto/x509"
 	"encoding/base64"
+	"fmt"
 	"html"
 	"io"
 	"net/http"
@@ -23,6 +24,7 @@ import (
 	"github.com/mailsvb/openkca/internal/acme"
 	"github.com/mailsvb/openkca/internal/db"
 	"github.com/mailsvb/openkca/internal/issuance"
+	"github.com/mailsvb/openkca/internal/pki"
 )
 
 // acmeFixture is an estFixture with a browser that has the database open.
@@ -115,6 +117,83 @@ func (fx *acmeFixture) client() *acmeclient.Client {
 	return &acmeclient.Client{Key: key, HTTPClient: fx.ts.Client(), DirectoryURL: fx.ts.URL + "/acme/web/directory"}
 }
 
+// TestConnectorPage: the page of every connector shows the same about its
+// endpoint and nothing more; an ACME connector's has its figures there too.
+func TestConnectorPage(t *testing.T) {
+	ctx := context.Background()
+	fx := newACMEFixture(t)
+	page := fx.create(nil)
+	acmeC, _ := fx.connector()
+	password := fx.createConnector(t, nil)
+	fx.csrf = csrfRE.FindStringSubmatch(fx.get(page))[1] // it signed in anew
+	snap, err := fx.bg.Get("dev").Handle.Snapshot(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	estC := snap.ConnectorByLabel(db.ConnectorEST, "devices")
+	// Each connector issues one certificate, which the page does not list.
+	csr, _ := newCSR(t, pki.KeySpec{Type: "EC", Curve: "P-256"}, "dev1.example.com")
+	if r := estPost(t, fx.ts.Client(), fx.ts.URL+"/.well-known/est/devices/simpleenroll", "est", password, csr); r.StatusCode != http.StatusOK {
+		t.Fatalf("enroll: %d", r.StatusCode)
+	}
+	estPage := fmt.Sprintf("/db/dev/connectors/%d", estC.ID)
+	terms := regexp.MustCompile(`<dt>([^<]*)</dt>`)
+	fields := func(b string) (out []string) {
+		for _, m := range terms.FindAllStringSubmatch(between(b, `<section class="card" id="endpoint"`, "</section>"), -1) {
+			out = append(out, m[1])
+		}
+		return out
+	}
+	want := []string{"URL", "Issuing CA", "Status", "Last used"}
+	for path, url := range map[string]string{page: "/acme/web/directory", estPage: "/.well-known/est/devices/"} {
+		b := fx.get(path)
+		if got := fields(b); !slices.Equal(got, want) {
+			t.Errorf("%s shows %q", path, got)
+		}
+		if !strings.Contains(b, url+`</span>`) || !strings.Contains(b, `data-copy="endpoint-url"`) {
+			t.Errorf("%s: no address to copy", path)
+		}
+		main := between(b, `<main`, "</main>")
+		if n := strings.Count(main, `<section class="card"`); n != 1 {
+			t.Errorf("%s has %d sections", path, n)
+		}
+		for _, not := range []string{"dev1.example.com", "<textarea", "Try it", "certbot", "curl "} {
+			if strings.Contains(main, not) {
+				t.Errorf("%s has %q", path, not)
+			}
+		}
+	}
+	if !strings.Contains(fx.get(page), `<span class="muted">never</span>`) || strings.Contains(fx.get(estPage), `<span class="muted">never</span>`) {
+		t.Error("when the connectors were last used")
+	}
+
+	// The figures, of this connector only.
+	if strings.Contains(fx.get(estPage), `class="stat"`) {
+		t.Error("an EST connector has figures")
+	}
+	fx.post(page+"/eab", url.Values{"keyname": {"one"}})
+	fx.post(page+"/eab", url.Values{"keyname": {"two"}})
+	cl := fx.client()
+	if _, err := cl.Register(ctx, &acmeclient.Account{}, acmeclient.AcceptTOS); err != nil {
+		t.Fatal(err)
+	}
+	b := fx.get(page)
+	for what, n := range map[string]string{"accounts": "1", "orders": "0", "eab": "2"} {
+		if !strings.Contains(between(b, `<a class="stat" href="`+page+`/`+what+`"`, "</a>"), `<span class="num">`+n+`</span>`) {
+			t.Errorf("%s: not %s", what, n)
+		}
+	}
+	if a, o, k, err := fx.bg.Get("dev").Handle.DB.ACME().Counts(ctx, estC.ID); err != nil || a+o+k != 0 {
+		t.Errorf("figures of connector %d: %d %d %d %v, not of %d", estC.ID, a, o, k, err, acmeC.ID)
+	}
+
+	// A generated password is shown once, with the user name it is for.
+	_, b = fx.post(estPage+"/password", url.Values{})
+	if m := passwordRE.FindStringSubmatch(b); m == nil || !strings.Contains(b, `<dd class="mono">est</dd>`) || strings.Contains(fx.get(estPage), m[1]) {
+		t.Error("the new password")
+	}
+}
+
 func TestACMEConnectorForm(t *testing.T) {
 	ctx := context.Background()
 	fx := newACMEFixture(t)
@@ -145,7 +224,7 @@ func TestACMEConnectorForm(t *testing.T) {
 		t.Errorf("connector %+v, settings %+v", c, cfg)
 	}
 	view := fx.get(page)
-	if !strings.Contains(view, "https://"+strings.TrimPrefix(fx.ts.URL, "https://")+"/acme/web/directory") || !strings.Contains(view, "certbot") {
+	if !strings.Contains(view, "https://"+strings.TrimPrefix(fx.ts.URL, "https://")+"/acme/web/directory</span>") {
 		t.Error("the page does not show the directory URL")
 	}
 	if strings.Contains(view, "simpleenroll") || strings.Contains(view, page+"/password") {
@@ -399,7 +478,7 @@ func TestACMEPages(t *testing.T) {
 	}
 	stored := fx.order()
 	fx.wants("finished order", fx.get(order), "/db/dev/item/"+strconv.FormatInt(stored.CertID, 10), stored.Serial)
-	fx.wants("connector", fx.get(page), "/db/dev/item/"+strconv.FormatInt(stored.CertID, 10))
+	fx.wants("connector", between(fx.get(page), `<a class="stat" href="`+page+`/orders"`, "</a>"), `<span class="num">1</span>`)
 	if strings.Contains(fx.get(order), "dlg-reject") {
 		t.Error("a finished order can be rejected")
 	}

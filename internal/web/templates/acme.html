@@ -1,4 +1,5 @@
-{{/* The parts of the connector form and page only ACME connectors have. */}}
+{{/* The parts of the connector form only ACME connectors have, and the pages of
+     their accounts, orders and binding keys. */}}
 
 {{define "acmefields"}}{{$cf := .Data.CF}}{{$a := $cf.ACME}}
 <section class="card">
@@ -77,39 +78,6 @@
     {{template "rulerow" (dict "I" (len $cf.Rules) "R" .Data.NewRule "Keys" .Data.Keys "FixedOnly" true "Off" true)}}
     </tbody>
   </table>
-</section>
-{{end}}
-
-{{/* acmeendpoint: the first section of an ACME connector's page. */}}
-{{define "acmeendpoint"}}{{$db := .DB.Name}}{{$c := .Data.C}}{{$a := .Data.ACME}}
-{{if .Data.PublicDNS}}<p class="warn small" role="note">{{T "connector.acme.publicdns"}}</p>{{end}}
-<section class="card">
-  <h2>{{T "connector.endpoint"}}</h2>
-  <dl class="props">
-    <dt>{{T "connector.acme.directory"}}</dt><dd class="mono">{{.Data.URL}}</dd>
-    <dt>{{T "connector.col.ca"}}</dt><dd>{{with .Data.CA}}<a href="/db/{{$db}}/item/{{.ID}}">{{.Name}}</a>{{end}}</dd>
-    <dt>{{T "connector.col.status"}}</dt><dd>{{if $c.Enabled}}{{T "connector.enabled"}}{{else}}{{T "connector.disabled"}}{{end}}</dd>
-    <dt>{{T "connector.col.lastused"}}</dt><dd>{{time $c.LastUsed}}</dd>
-    <dt>{{T "connector.acme.eab"}}</dt><dd>{{if $a.EAB}}{{T "val.yes"}}{{else}}{{T "val.no"}}{{end}}</dd>
-    <dt>{{T "connector.acme.terms"}}</dt><dd><a href="{{.Data.Terms}}" target="_blank" rel="noopener noreferrer">{{.Data.Terms}}</a></dd>
-    <dt>{{T "connector.acme.termsreq"}}</dt><dd>{{if $a.TermsRequired}}{{T "val.yes"}}{{else}}{{T "val.no"}}{{end}}</dd>
-    <dt>{{T "connector.acme.challenges"}}</dt><dd>{{join $a.Challenges ", "}}</dd>
-    <dt>{{T "connector.acme.dns"}}</dt><dd>{{if $a.SystemDNS}}{{T "connector.acme.dns.system"}}{{if $a.DNS}}, {{end}}{{end}}<span class="mono">{{join $a.DNS ", "}}</span></dd>
-    <dt>{{T "connector.acme.networks"}}</dt><dd>{{if $a.Networks}}<span class="mono">{{join $a.Networks ", "}}</span>{{else}}{{T "connector.acme.networks.ph"}}{{end}}</dd>
-    <dt>{{T "connector.acme.names"}}</dt><dd class="mono">{{if $a.SAN.DNS.Enabled}}{{join $a.SAN.DNS.Patterns ", "}}{{end}}{{if and $a.SAN.DNS.Enabled $a.SAN.IP.Enabled}}, {{end}}{{if $a.SAN.IP.Enabled}}{{join $a.SAN.IP.CIDRs ", "}}{{end}}</dd>
-  </dl>
-  <h3>{{T "connector.example"}}</h3>
-  <pre class="mono small cmd">{{if $a.EAB}}{{T "connector.acme.example.eab" .Data.URL}}{{else}}{{T "connector.acme.example.cmd" .Data.URL}}{{end}}</pre>
-  <p class="muted small">{{T "connector.acme.example.help"}}</p>
-</section>
-<section class="card">
-  <h2>{{T "acme.manage"}}</h2>
-  {{$u := print "/db/" $db "/connectors/" $c.ID}}
-  <dl class="props">
-    <dt><a href="{{$u}}/accounts">{{T "acme.accounts.title"}}</a></dt><dd>{{.Data.Accounts}}</dd>
-    <dt><a href="{{$u}}/orders">{{T "acme.orders.title"}}</a></dt><dd>{{.Data.Orders}}</dd>
-    <dt><a href="{{$u}}/eab">{{T "acme.eab.title"}}</a></dt><dd>{{T "acme.eab.short"}}</dd>
-  </dl>
 </section>
 {{end}}
 

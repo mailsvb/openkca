@@ -285,8 +285,7 @@
   patterns, IP ranges, e-mail domains, URI prefixes, a limit, the CN as
   DNS name) and the properties of the certificates, edited as in the
   certificate editor. Requests cannot change key usage, extended key usage,
-  basic constraints or validity. A CSR can be checked against the rules on
-  the connector's page without signing. Issued certificates are stored
+  basic constraints or validity. Issued certificates are stored
   without a key and linked to their connector; every issue and refusal is
   in the audit log. Connectors work for databases kept open in the
   background ([details](CONFIGURATION.md#est-connectors)).

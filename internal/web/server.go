@@ -338,7 +338,6 @@ func (s *Server) routes() {
 	m.HandleFunc("POST /db/{name}/connectors/{id}/toggle", s.requireServer(s.requireDB(s.connectorToggle)))
 	m.HandleFunc("POST /db/{name}/connectors/{id}/password", s.requireServer(s.requireDB(s.connectorPassword)))
 	m.HandleFunc("POST /db/{name}/connectors/{id}/delete", s.requireServer(s.requireDB(s.connectorDelete)))
-	m.HandleFunc("POST /db/{name}/connectors/{id}/test", s.requireServer(s.requireDB(s.connectorTest)))
 	m.HandleFunc("GET /db/{name}/{tab}", s.requireServer(s.requireDB(s.list)))
 	m.HandleFunc("GET /db/{name}/export", s.requireServer(s.requireDB(s.exportPage)))
 	m.HandleFunc("POST /db/{name}/export", s.requireServer(s.requireDB(s.exportSubmit)))

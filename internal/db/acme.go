@@ -393,11 +393,12 @@ func (a ACME) DeleteAccount(ctx context.Context, id int64) (bool, error) {
 	return a.changed(ctx, "DELETE FROM acme_accounts WHERE id=?", id)
 }
 
-// Counts returns how many accounts and orders a connector has.
-func (a ACME) Counts(ctx context.Context, connectorID int64) (accounts, orders int, err error) {
+// Counts returns how many accounts, orders and binding keys a connector has.
+func (a ACME) Counts(ctx context.Context, connectorID int64) (accounts, orders, keys int, err error) {
 	err = a.q.QueryRowContext(ctx, `SELECT (SELECT COUNT(*) FROM acme_accounts WHERE connector=?1),
-		(SELECT COUNT(*) FROM acme_orders WHERE connector=?1)`, connectorID).Scan(&accounts, &orders)
-	return accounts, orders, err
+		(SELECT COUNT(*) FROM acme_orders WHERE connector=?1),
+		(SELECT COUNT(*) FROM acme_eab_keys WHERE connector=?1)`, connectorID).Scan(&accounts, &orders, &keys)
+	return accounts, orders, keys, err
 }
 
 // --- Orders ---

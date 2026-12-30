@@ -617,6 +617,13 @@ main { padding: 1.6rem 1.75rem 3rem; width: 100%; max-width: 1680px; }
 .stat .num { font-size: 2.05rem; font-weight: 750; line-height: 1.1; color: var(--heading); font-variant-numeric: tabular-nums; letter-spacing: -.02em; padding-right: 3rem; }
 .stat .label { color: var(--muted); }
 .stat.alert .num { color: var(--bad); }
+/* Figures inside a card, each leading to its list. */
+.card > .stats { margin: 1.3rem 0 0; }
+.card > .stats .stat { background: var(--soft); box-shadow: none; }
+.card > .stats .stat-icon { background: var(--surface); }
+a.stat { text-decoration: none; transition: border-color var(--dur) var(--ease); }
+a.stat:hover { border-color: var(--accent); text-decoration: none; }
+a.stat:focus-visible { outline: none; box-shadow: var(--ring); }
 
 /* Start page: certificate charts. Slice colours: status steps for the
    certificate states, a fixed categorical order for the key types (a key
@@ -911,6 +918,9 @@ html:not(.js) button.twisty { visibility: hidden; }
 dl.props { display: grid; grid-template-columns: minmax(120px, max-content) 1fr; gap: 6px 16px; margin: 0; }
 dl.props dt { color: var(--muted); }
 dl.props dd { margin: 0; overflow-wrap: anywhere; }
+/* A value with its Copy button. */
+.copyline { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .8rem; }
+.copyline button { min-height: 0; padding: .2rem .7rem; font-size: .85rem; }
 dl.exts dt { font-weight: 600; margin-top: 10px; }
 dl.exts dd { margin: 2px 0 0 0; }
 .crumbs { margin: 0; }

@@ -511,7 +511,7 @@ names and e-mail addresses allow them. The (i) next to each section of the
 form explains its fields. If a connector is saved without a password,
 OpenKCA asks whether to generate one and then shows it once; when editing,
 an empty password keeps the current one. Issued certificates are stored like any other,
-without a private key, and are listed on the connector's page.
+without a private key; the list of connectors counts them.
 
 A connector is served at `/.well-known/est/<label>/` on the web UI's
 address, with these operations:
@@ -645,7 +645,7 @@ again.
 
 ### Accounts, orders and binding keys
 
-The connector's page and its row menu lead to them:
+The connector's page counts them and leads to them, as does its row menu:
 
 - **Accounts**: every client registers one. A disabled account can do
   nothing until it is enabled again. Deleting one deletes its orders too;
