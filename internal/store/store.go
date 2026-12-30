@@ -29,6 +29,7 @@ import (
 	"github.com/mailsvb/openkca/internal/cadir"
 	"github.com/mailsvb/openkca/internal/db"
 	"github.com/mailsvb/openkca/internal/index"
+	"github.com/mailsvb/openkca/internal/keyprovider"
 	"github.com/mailsvb/openkca/internal/publish"
 	"github.com/mailsvb/openkca/internal/xcaimport"
 )
@@ -217,6 +218,10 @@ type Store struct {
 	// OnAudit, if set, gets every entry of the databases' audit logs once
 	// it is written (sending it to syslog); set before the store is used.
 	OnAudit audit.Sink
+
+	// databaseKeys, if set, replaces the provider of the databases' own
+	// keys (tests).
+	databaseKeys func(*Handle) keyprovider.Provider
 }
 
 // Configured is a database listed in the configuration file.

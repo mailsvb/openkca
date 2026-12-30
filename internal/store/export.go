@@ -245,13 +245,6 @@ func (h *Handle) privateDER(ctx context.Context, k *db.Key, kr *vault.Keyring, k
 	return h.keyDER(ctx, k.ID, k.KeyType, kr, kp)
 }
 
-func (h *Handle) signer(ctx context.Context, k *db.Key, kr *vault.Keyring, kp KeyPasswords) (crypto.Signer, error) {
-	if k == nil || !k.HasPrivate {
-		return nil, ErrNoPrivateKey
-	}
-	return h.unlock(ctx, k.ID, k.KeyType, kr, kp)
-}
-
 // chain returns a certificate followed by its issuers up to the root.
 func chain(snap *db.Snapshot, c *db.Cert) []*db.Cert {
 	out := []*db.Cert{c}
@@ -453,7 +446,7 @@ func (e *exporter) certs() error {
 				e.out.Write(e.keyComment(k))
 				e.out.Write(b)
 			} else {
-				s, err := e.h.signer(e.ctx, k, e.req.Keyring, e.req.Keys)
+				s, err := e.h.rawKey(e.ctx, k, e.req.Keyring, e.req.Keys)
 				if err != nil {
 					return err
 				}
@@ -471,7 +464,7 @@ func (e *exporter) certs() error {
 	case f&codec.FOVPN != 0:
 		var ca, extra, cert, key []byte
 		if k := keyOf(e.snap, first); k != nil && k.HasPrivate {
-			s, err := e.h.signer(e.ctx, k, e.req.Keyring, e.req.Keys)
+			s, err := e.h.rawKey(e.ctx, k, e.req.Keyring, e.req.Keys)
 			if err != nil {
 				return err
 			}
@@ -613,7 +606,7 @@ func (e *exporter) keys() error {
 		var err error
 		needSigner := f&codec.FPrivate != 0 && f&codec.FPKCS8 == 0
 		if needSigner {
-			if s, err = e.h.signer(e.ctx, k, e.req.Keyring, e.req.Keys); err != nil {
+			if s, err = e.h.rawKey(e.ctx, k, e.req.Keyring, e.req.Keys); err != nil {
 				return err
 			}
 		}
@@ -706,7 +699,7 @@ func (e *exporter) keys() error {
 			var s crypto.Signer
 			if f&codec.FPrivate != 0 {
 				var err error
-				if s, err = e.h.signer(e.ctx, r.key, e.req.Keyring, e.req.Keys); err != nil {
+				if s, err = e.h.rawKey(e.ctx, r.key, e.req.Keyring, e.req.Keys); err != nil {
 					return err
 				}
 			}

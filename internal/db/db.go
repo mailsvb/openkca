@@ -608,12 +608,12 @@ type StoredKey struct {
 }
 
 // StoredPrivateKey returns the stored private key of a key item, also of
-// one in the trash.
+// one in the trash. A key on a security token has no Blob.
 func (d *DB) StoredPrivateKey(ctx context.Context, keyID int64) (*StoredKey, error) {
 	var k StoredKey
 	var prot sql.NullString
 	err := d.SQL.QueryRowContext(ctx, `SELECT private, protection, spki, algorithm FROM keys
-		WHERE item=? AND private IS NOT NULL`, keyID).Scan(&k.Blob, &prot, &k.Public, &k.KeyType)
+		WHERE item=? AND protection IS NOT NULL`, keyID).Scan(&k.Blob, &prot, &k.Public, &k.KeyType)
 	if err != nil {
 		return nil, err
 	}

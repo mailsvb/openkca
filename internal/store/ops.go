@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/mailsvb/openkca/internal/db"
+	"github.com/mailsvb/openkca/internal/keyprovider"
 	"github.com/mailsvb/openkca/internal/pki"
 	"github.com/mailsvb/openkca/internal/vault"
 )
@@ -56,32 +57,18 @@ func findRequest(snap *db.Snapshot, id int64) *db.Request {
 // GenerateKey creates a key with a comment, sealed with the database's DEK.
 func (h *Handle) GenerateKey(ctx context.Context, name, comment string, spec pki.KeySpec, kr *vault.Keyring) (id int64, err error) {
 	defer h.failed(ctx, &err, "key.generate", 0)
-	key, err := pki.GenerateKey(spec)
+	key, err := h.generateKey(ctx, spec, kr)
 	if err != nil {
 		return 0, err
 	}
 	err = h.DB.Write(ctx, func(tx *db.Tx) error {
-		if id, err = insertGenerated(ctx, tx, name, comment, key, kr); err != nil {
+		if id, err = insertCreated(ctx, tx, name, comment, key); err != nil {
 			return err
 		}
 		return tx.Audit(ctx, "key.generate", id, keySpecText(spec))
 	})
 	h.changed(ctx)
 	return id, err
-}
-
-func insertGenerated(ctx context.Context, tx *db.Tx, name, comment string, key crypto.Signer, kr *vault.Keyring) (int64, error) {
-	spki, err := pki.MarshalPublicKey(key.Public())
-	if err != nil {
-		return 0, err
-	}
-	blob, err := sealKey(kr, key, spki)
-	if err != nil {
-		return 0, err
-	}
-	typ, bits := keyAlgorithm(spki)
-	return tx.InsertKey(ctx, db.NewKey{Name: name, Comment: comment, Source: db.SourceGenerated, KeyType: typ, Len: bits,
-		SPKI: spki, Private: blob, Protection: db.ProtDEK})
 }
 
 // IssueParams is the certificate editor's input.
@@ -132,7 +119,7 @@ func (h *Handle) Preview(ctx context.Context, p IssueParams) ([]pkix.Extension, 
 
 // subjectAndKey resolves the subject name and public key. With newKey
 // non-nil and p.NewKey set, a placeholder is used for previews.
-func subjectAndKey(snap *db.Snapshot, p IssueParams, generated crypto.Signer) (subject, spki []byte, req *x509.CertificateRequest, err error) {
+func subjectAndKey(snap *db.Snapshot, p IssueParams, generated *keyprovider.Created) (subject, spki []byte, req *x509.CertificateRequest, err error) {
 	settings := snap.Settings
 	if p.FromReqID != 0 && !p.Request {
 		r := findRequest(snap, p.FromReqID)
@@ -155,7 +142,7 @@ func subjectAndKey(snap *db.Snapshot, p IssueParams, generated crypto.Signer) (s
 	if spki == nil {
 		switch {
 		case generated != nil:
-			spki, err = pki.MarshalPublicKey(generated.Public())
+			spki = generated.SPKI
 		case p.KeyID != 0:
 			k := findKey(snap, p.KeyID)
 			if k == nil {
@@ -252,9 +239,9 @@ func (h *Handle) Issue(ctx context.Context, p IssueParams, kr *vault.Keyring) (i
 	if p.Name == "" {
 		return 0, errors.New("the internal name must not be empty")
 	}
-	var generated crypto.Signer
+	var generated *keyprovider.Created
 	if p.NewKey != nil && p.KeyID == 0 && (p.FromReqID == 0 || p.Request) {
-		if generated, err = pki.GenerateKey(*p.NewKey); err != nil {
+		if generated, err = h.generateKey(ctx, *p.NewKey, kr); err != nil {
 			return 0, err
 		}
 	}
@@ -274,8 +261,10 @@ func (h *Handle) Issue(ctx context.Context, p IssueParams, kr *vault.Keyring) (i
 		return 0, err
 	}
 	// The subject's own private key (self-signed certificates and CSRs).
-	var subjectKey crypto.Signer = generated
-	if subjectKey == nil && (p.Request || p.SignerID == 0) {
+	var subjectKey crypto.Signer
+	if generated != nil {
+		subjectKey = generated.Signer
+	} else if p.Request || p.SignerID == 0 {
 		keyID := p.KeyID
 		if csr != nil { // self-signed from a CSR: the CSR's key must be in the database
 			r := findRequest(snap, p.FromReqID)
@@ -322,7 +311,7 @@ func (h *Handle) Issue(ctx context.Context, p IssueParams, kr *vault.Keyring) (i
 	}
 	err = h.DB.Write(ctx, func(tx *db.Tx) error {
 		if generated != nil {
-			if _, err := insertGenerated(ctx, tx, p.Name, "", generated, kr); err != nil {
+			if _, err := insertCreated(ctx, tx, p.Name, "", generated); err != nil {
 				return err
 			}
 		}

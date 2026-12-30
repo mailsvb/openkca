@@ -5,11 +5,22 @@ import (
 	"crypto"
 	"errors"
 	"fmt"
-	"log/slog"
 
 	"github.com/mailsvb/openkca/internal/db"
+	"github.com/mailsvb/openkca/internal/keyprovider"
 	"github.com/mailsvb/openkca/internal/pki"
 	"github.com/mailsvb/openkca/internal/vault"
+)
+
+// Private keys are reached through key providers (package keyprovider). All
+// that signs certificates, requests and CRLs asks unlock for a signer, which
+// may be of any type. Only what needs the key itself (exports, SSH and
+// OpenPGP keys, a new password for the key) asks keyDER or rawKey, and that
+// works only for keys whose provider gives them away.
+
+var (
+	errTokenKey      = errors.New("the key is on a security token, which OpenKCA does not access")
+	errNotExportable = errors.New("the private key cannot be taken out of where it is stored")
 )
 
 // keyAlgorithm names the algorithm of a public key as stored, and its size.
@@ -18,88 +29,61 @@ func keyAlgorithm(spki []byte) (string, int) {
 	return pki.KeyTypeText(code), bits
 }
 
-// legacyDER decrypts a key in an imported form (encrypted PKCS#8 or the
-// legacy 3DES form) to an unencrypted PKCS#8 PrivateKeyInfo. Encrypted
-// PKCS#8 is decrypted without parsing the key, so keys of algorithms OpenKCA
-// cannot compute with survive.
-func legacyDER(blob []byte, keyType string, password []byte) ([]byte, error) {
-	if pki.IsEncryptedPKCS8(blob) {
-		return pki.DecryptPKCS8(blob, password)
+// databaseProvider returns the provider of the database's own keys.
+func (h *Handle) databaseProvider() keyprovider.Provider {
+	if h.store.databaseKeys != nil {
+		return h.store.databaseKeys(h)
 	}
-	key, _, err := pki.DecryptPrivateKey(blob, keyType, password)
+	return databaseKeys{h}
+}
+
+// storedKey reads a key and finds its provider.
+func (h *Handle) storedKey(ctx context.Context, keyID int64, keyType string) (keyprovider.Provider, keyprovider.Key, error) {
+	sk, err := h.DB.StoredPrivateKey(ctx, keyID)
+	if err != nil {
+		return nil, keyprovider.Key{}, fmt.Errorf("%w: %v", ErrNoPrivateKey, err)
+	}
+	k := keyprovider.Key{ID: keyID, Algorithm: keyType, SPKI: sk.Public, Protection: sk.Protection, Material: sk.Blob}
+	switch sk.Protection {
+	case db.ProtDEK, db.ProtPassword:
+		return h.databaseProvider(), k, nil
+	case db.ProtToken:
+		return nil, k, errTokenKey
+	}
+	return nil, k, ErrNoPrivateKey
+}
+
+// unlock returns a signer for the private key of item keyID. Its Go type
+// says nothing about the key.
+func (h *Handle) unlock(ctx context.Context, keyID int64, keyType string, kr *vault.Keyring, kp KeyPasswords) (crypto.Signer, error) {
+	p, k, err := h.storedKey(ctx, keyID, keyType)
 	if err != nil {
 		return nil, err
 	}
-	return pki.MarshalPKCS8(key)
+	return p.Signer(ctx, k, keyprovider.Credentials{Keyring: kr, Password: kp[keyID]})
 }
 
 // keyDER returns the unencrypted PKCS#8 PrivateKeyInfo of a stored key.
-// The caller clears it. A key with its own password still in its imported form
-// is re-sealed in OpenKCA's form once its password has opened it.
+// The caller clears it.
 func (h *Handle) keyDER(ctx context.Context, keyID int64, keyType string, kr *vault.Keyring, kp KeyPasswords) ([]byte, error) {
-	sk, err := h.DB.StoredPrivateKey(ctx, keyID)
+	p, k, err := h.storedKey(ctx, keyID, keyType)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrNoPrivateKey, err)
+		return nil, err
 	}
-	switch sk.Protection {
-	case db.ProtToken:
-		return nil, errors.New("the key is on a security token, which OpenKCA does not access")
-	case db.ProtPassword:
-		pw := kp[keyID]
-		if len(pw) == 0 {
-			return nil, ErrNeedKeyPassword
-		}
-		if vault.Mode(sk.Blob) == vault.ModePassword {
-			der, err := vault.OpenWithPassword(sk.Blob, sk.Public, pw)
-			if errors.Is(err, vault.ErrWrongPassword) {
-				h.AuditFailure(ctx, "key.unlock_failed", keyID, "wrong key password")
-				return nil, ErrNeedKeyPassword
-			}
-			return der, err
-		}
-		der, err := legacyDER(sk.Blob, keyType, pw)
-		if errors.Is(err, pki.ErrWrongPassword) {
-			h.AuditFailure(ctx, "key.unlock_failed", keyID, "wrong key password")
-			return nil, ErrNeedKeyPassword
-		}
-		if err != nil {
-			return nil, err
-		}
-		h.upgradeOwnPassword(ctx, keyID, sk.Public, der, pw, kr)
-		return der, nil
+	e, ok := p.(keyprovider.Exporter)
+	if !ok {
+		return nil, errNotExportable
 	}
-	if kr == nil {
-		return nil, vault.ErrLocked
-	}
-	if vault.Mode(sk.Blob) != vault.ModeDEK {
-		return nil, fmt.Errorf("key %d is not stored in OpenKCA's format", keyID)
-	}
-	return kr.Open(sk.Blob, sk.Public)
+	return e.PKCS8(ctx, k, keyprovider.Credentials{Keyring: kr, Password: kp[keyID]})
 }
 
-// upgradeOwnPassword re-seals a key with its own password from its imported form
-// into OpenKCA's form. Failure only costs the upgrade, so it is logged.
-func (h *Handle) upgradeOwnPassword(ctx context.Context, keyID int64, spki, der, pw []byte, kr *vault.Keyring) {
-	blob, err := vault.SealWithPassword(der, spki, pw, cost(ctx, h.DB))
-	if err == nil {
-		err = h.DB.Write(ctx, func(tx *db.Tx) error {
-			if err := tx.UpdatePrivateKey(ctx, keyID, blob, db.ProtPassword); err != nil {
-				return err
-			}
-			return tx.Audit(ctx, "key.upgrade", keyID, "own password, from the imported encryption")
-		})
+// rawKey returns a stored private key itself, as the type pki.ParsePKCS8
+// gives it.
+func (h *Handle) rawKey(ctx context.Context, k *db.Key, kr *vault.Keyring, kp KeyPasswords) (crypto.Signer, error) {
+	if k == nil || !k.HasPrivate {
+		return nil, ErrNoPrivateKey
 	}
-	if err != nil {
-		slog.Warn("upgrading a key with its own password failed", "db", h.Name, "id", keyID, "err", err)
-		return
-	}
-	slog.Info("key with its own password upgraded to OpenKCA's format", "db", h.Name, "id", keyID)
-	h.changed(ctx)
-}
-
-// unlock decrypts and parses the private key of item keyID.
-func (h *Handle) unlock(ctx context.Context, keyID int64, keyType string, kr *vault.Keyring, kp KeyPasswords) (crypto.Signer, error) {
-	der, err := h.keyDER(ctx, keyID, keyType, kr, kp)
+	der, err := h.keyDER(ctx, k.ID, k.KeyType, kr, kp)
 	if err != nil {
 		return nil, err
 	}
@@ -107,19 +91,36 @@ func (h *Handle) unlock(ctx context.Context, keyID int64, keyType string, kr *va
 	return pki.ParsePKCS8(der)
 }
 
-// sealKey encodes key and seals it with the DEK.
-func sealKey(kr *vault.Keyring, key crypto.Signer, spki []byte) ([]byte, error) {
-	der, err := pki.MarshalPKCS8(key)
-	if err != nil {
-		return nil, fmt.Errorf("pkcs8: %w", err)
+// generateKey makes a key that insertCreated stores. It must not run inside
+// a database transaction.
+func (h *Handle) generateKey(ctx context.Context, spec pki.KeySpec, kr *vault.Keyring) (*keyprovider.Created, error) {
+	g, ok := h.databaseProvider().(keyprovider.Generator)
+	if !ok {
+		return nil, errors.New("keys cannot be generated here")
 	}
-	defer clear(der)
-	return kr.Seal(der, spki)
+	return g.Generate(ctx, spec, keyprovider.Credentials{Keyring: kr})
 }
 
-// CheckKey decrypts a key and reports its algorithm and whether it
-// matches its public key. password is the key's own password (ignored for
-// other keys); a wrong one returns ErrNeedKeyPassword.
+// importKey takes over an unencrypted PKCS#8 PrivateKeyInfo. It must not run
+// inside a database transaction.
+func (h *Handle) importKey(ctx context.Context, pkcs8, spki []byte, kr *vault.Keyring) (*keyprovider.Created, error) {
+	i, ok := h.databaseProvider().(keyprovider.Importer)
+	if !ok {
+		return nil, errors.New("keys cannot be imported here")
+	}
+	return i.Import(ctx, pkcs8, spki, keyprovider.Credentials{Keyring: kr})
+}
+
+// insertCreated stores a generated key as a new item.
+func insertCreated(ctx context.Context, tx *db.Tx, name, comment string, c *keyprovider.Created) (int64, error) {
+	typ, bits := keyAlgorithm(c.SPKI)
+	return tx.InsertKey(ctx, db.NewKey{Name: name, Comment: comment, Source: db.SourceGenerated, KeyType: typ, Len: bits,
+		SPKI: c.SPKI, Private: c.Material, Protection: c.Protection})
+}
+
+// CheckKey signs nothing: it opens a key and reports its algorithm and
+// whether it matches its public key. password is the key's own password
+// (ignored for other keys); a wrong one returns ErrNeedKeyPassword.
 func (h *Handle) CheckKey(ctx context.Context, k *db.Key, kr *vault.Keyring, password []byte) (algorithm string, ok bool, err error) {
 	var kp KeyPasswords
 	if len(password) > 0 {
