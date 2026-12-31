@@ -42,7 +42,7 @@ func healthcheck(args []string) error {
 
 // healthURL returns the health check URL of the server with the
 // configuration file at path, or of the first start's setup wizard while
-// there is none.
+// there is none or no administrator.
 func healthURL(path string) (string, error) {
 	listen, https := config.DefaultListen, true
 	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
@@ -50,7 +50,7 @@ func healthURL(path string) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		listen, https = cfg.General.Listen, cfg.General.TLS()
+		listen, https = cfg.General.Listen, cfg.General.TLS() || noAccount(cfg)
 	}
 	host, port, err := net.SplitHostPort(listen)
 	if err != nil {

@@ -132,7 +132,6 @@ func TestParseErrors(t *testing.T) {
 	db := func(s string) string { return gen + "databases:\n" + s }
 	for _, tc := range []struct{ yaml, want string }{
 		{"general:\n  listn: x\n", "field listn not found"},
-		{"general:\n  tls_cert: c\n", "go together"},
 		{"general:\n  idle_timeout: 10s\n", "at least 1m"},
 		{"general:\n  idle_timeout: soon\n", "time.Duration"},
 		{"general:\n  max_session: 1m\n", "at least 5m"},
@@ -313,5 +312,36 @@ func TestDeviceBoundSessions(t *testing.T) {
 		if c.General.NoDeviceBinding() != off {
 			t.Errorf("%q: off = %v", extra, !off)
 		}
+	}
+}
+
+func TestTLSFiles(t *testing.T) {
+	base := t.TempDir()
+	c, err := Parse([]byte(`general:
+  tls_cert: web.p12
+  tls_cert_pw: 0123
+  tls_ca: /abs/ca.pem
+  tls_pqc_cert: pq.pem
+  tls_pqc_key: ${CREDENTIALS_DIRECTORY}/pq.key
+  tls_pqc_key_pw_file: pq.pw
+  tls_pqc_without_cross: true
+`), base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := c.General
+	if got, want := g.Certificate(), (CertFiles{Prefix: "tls_", Cert: filepath.Join(base, "web.p12"), CA: "/abs/ca.pem", CertPW: Secret{Value: "0123"}}); got != want {
+		t.Errorf("%+v", got)
+	}
+	if got, want := g.PQCCertificate(), (CertFiles{Prefix: "tls_pqc_", Cert: filepath.Join(base, "pq.pem"), Key: "${CREDENTIALS_DIRECTORY}/pq.key",
+		KeyPW: Secret{File: filepath.Join(base, "pq.pw")}}); got != want {
+		t.Errorf("%+v", got)
+	}
+	if !g.TLSPQCWithoutCross || !c.HasPasswords() || !(General{}).Certificate().Empty() || !(General{}).PQCCertificate().Empty() || g.Certificate().Empty() {
+		t.Errorf("%+v", g)
+	}
+	t.Setenv("CREDENTIALS_DIRECTORY", "/run/cred")
+	if p, err := (Secret{File: g.TLSPQCKey}).Path(); err != nil || p != filepath.Join("/run/cred", "pq.key") {
+		t.Errorf("%q %v", p, err)
 	}
 }

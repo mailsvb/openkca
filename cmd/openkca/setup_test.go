@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -22,7 +23,7 @@ func writePair(t *testing.T, dir string) (string, string) {
 	t.Helper()
 	key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	tpl := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "t"},
-		NotBefore: time.Now(), NotAfter: time.Now().Add(time.Hour)}
+		NotBefore: time.Now(), NotAfter: time.Now().Add(time.Hour), DNSNames: []string{"localhost"}}
 	der, err := x509.CreateCertificate(rand.Reader, tpl, tpl, &key.PublicKey, key)
 	if err != nil {
 		t.Fatal(err)
@@ -112,6 +113,22 @@ func TestSetupUnattended(t *testing.T) {
 		t.Fatalf("again: %v %v", changed, err)
 	}
 
+	// tls_ca of another certificate does not stay behind unnoticed.
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	withCA, err := config.SetValues(b, []config.Edit{{Section: "general", Key: "tls_ca", Value: cert}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(path, withCA, 0o600)
+	f = flags("tls-cert", "tls-key")
+	if _, err := setupUnattended(path, f); err == nil || !strings.Contains(err.Error(), "tls_cert is missing") {
+		t.Errorf("self-issued with tls_ca: %v", err)
+	}
+	os.WriteFile(path, b, 0o600)
+
 	f = flags("tls-cert", "tls-key")
 	f.tlsCert, f.tlsKey = cert, cert
 	if _, err := setupUnattended(path, f); err == nil {
@@ -120,5 +137,21 @@ func TestSetupUnattended(t *testing.T) {
 	f.tlsCert, f.tlsKey = "", ""
 	if _, err := setupUnattended(path, f); err != nil || load().General.TLSCert != "" {
 		t.Fatalf("back to self-issued: %v", err)
+	}
+}
+
+// TestAskTLS: Enter keeps the certificate that is configured, whatever
+// protects it.
+func TestAskTLS(t *testing.T) {
+	cert, key := writePair(t, t.TempDir())
+	for name, tt := range map[string]struct{ in, cert, key, wantCert, wantKey string }{
+		"keep":        {"\n", "web.p12", "", "web.p12", ""},
+		"self-issued": {"-\n", "web.p12", "", "", ""},
+		"new":         {cert + "\n" + key + "\n", "web.p12", "", cert, key},
+		"wrong first": {cert + "\n" + cert + "\n" + cert + "\n" + key + "\n", "", "", cert, key},
+	} {
+		if c, k, err := askTLS(bufio.NewReader(strings.NewReader(tt.in)), tt.cert, tt.key); err != nil || c != tt.wantCert || k != tt.wantKey {
+			t.Errorf("%s: %q %q %v", name, c, k, err)
+		}
 	}
 }

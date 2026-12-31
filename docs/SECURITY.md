@@ -265,6 +265,14 @@
     erased when used.
 - HTTPS (`https: true`, off by default for a TLS proxy in front), HSTS, strict Content Security Policy without inline
   scripts, `SameSite=Strict` cookies plus CSRF tokens.
+- An ML-DSA certificate can stand next to the classic one
+  ([Post-quantum certificate](CONFIGURATION.md#post-quantum-certificate)).
+  A client that accepts both kinds is as safe as the weaker one: an attacker
+  who can forge classic signatures can still show it a classic certificate.
+  Only clients that trust the ML-DSA CA alone are out of their reach.
+- Faulty certificate settings never lead to plain HTTP: OpenKCA stops. In the
+  setup wizard HTTP is a choice, and what is wrong is shown only with the
+  setup token.
 - With `https: false` OpenKCA serves plain HTTP for a TLS proxy in front of
   it. A request counts as encrypted only when it came over TLS, or from a
   proxy in `trusted_proxies` with `X-Forwarded-Proto: https`; only then are

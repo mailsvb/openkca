@@ -51,6 +51,7 @@ import (
 	"github.com/mailsvb/openkca/internal/ocspserver"
 	"github.com/mailsvb/openkca/internal/pubserve"
 	"github.com/mailsvb/openkca/internal/store"
+	"github.com/mailsvb/openkca/internal/tlscert"
 	"github.com/mailsvb/openkca/internal/web"
 )
 
@@ -161,13 +162,21 @@ func serve(args []string) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	// The first start, without a configuration file, is finished in the
-	// browser: the setup wizard writes the file.
+	// The first start, without a configuration file or without an account,
+	// is finished in the browser: the setup wizard writes both.
+	first := false
 	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
 		dir := filepath.Dir(path)
 		if err := canWrite(dir); err != nil {
 			return fmt.Errorf("there is no configuration file %s and it cannot be written: %w", path, withAdminHint(err))
 		}
+		first = true
+	} else if cfg, err := config.Load(path); err != nil {
+		return err
+	} else {
+		first = noAccount(cfg)
+	}
+	if first {
 		if err := firstRun(ctx, path, log); err != nil {
 			if ctx.Err() != nil {
 				return nil
@@ -175,27 +184,22 @@ func serve(args []string) error {
 			return err
 		}
 	}
-	cfg, err := config.Load(path)
+	cfg, err := prepare(path, log)
 	if err != nil {
-		return err
-	}
-	if cfg.General.PasswordHash == "" && stdinIsTerminal() && !hasAccount(cfg) {
-		fmt.Fprintln(os.Stderr, "There is no administrator account yet.")
-		if _, err := firstSetup(cfg.File); err != nil {
-			return err
-		}
-	}
-	if cfg, err = prepare(cfg.File, log); err != nil {
 		return err
 	}
 	return run(ctx, cfg, log)
 }
 
-// hasAccount reports whether there is an administrator, or a file that
-// should hold one: prepare says what is wrong with it.
-func hasAccount(cfg *config.Config) bool {
+// noAccount reports whether there is no administrator yet, so that the setup
+// wizard has to make one. With a file that cannot be read there may be one:
+// run says what is wrong with it.
+func noAccount(cfg *config.Config) bool {
+	if cfg.General.PasswordHash != "" {
+		return false
+	}
 	accounts, err := auth.OpenUsers(cfg.General.DataDir)
-	return err != nil || accounts.Exists()
+	return err == nil && !accounts.Exists()
 }
 
 // prepare loads the configuration at path and checks that it can be served.
@@ -299,10 +303,10 @@ func run(ctx context.Context, cfg *config.Config, log *slog.Logger) error {
 	defer bg.Close()
 
 	// Without HTTPS a TLS proxy in front of OpenKCA has the certificate.
-	var certs *auth.CertManager
+	var certs *tlscert.Manager
 	if g.TLS() || cfg.EST.Listen != "" {
-		if certs, err = auth.NewCertManager(st.Dir, g.TLSCert, g.TLSKey); err != nil {
-			return err
+		if certs, err = tlscert.New(st.Dir, g); err != nil {
+			return fmt.Errorf("%s: the certificate for HTTPS: %w", cfg.File, err)
 		}
 	}
 	cat, err := i18n.Load()
@@ -368,8 +372,8 @@ func run(ctx context.Context, cfg *config.Config, log *slog.Logger) error {
 	if g.TLS() {
 		hs.TLSConfig = &tls.Config{MinVersion: tls.VersionTLS12, GetCertificate: certs.GetCertificate}
 		go func() { errc <- hs.ListenAndServeTLS("", "") }()
-		leaf := certs.Leaf()
-		attrs = append(attrs, "scheme", "https", "cert", leaf.Subject.CommonName, "expires", leaf.NotAfter.Format(time.DateOnly))
+		attrs = append(attrs, "scheme", "https")
+		attrs = append(attrs, certs.Describe()...)
 	} else {
 		go func() { errc <- hs.ListenAndServe() }()
 		attrs = append(attrs, "scheme", "http", "trusted_proxies", strings.Join(g.TrustedProxies, " "))

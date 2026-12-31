@@ -765,6 +765,10 @@ body.public main:has(> .terms) { display: grid; align-content: center; min-heigh
 .setup-choice > span { display: grid; gap: .1rem; }
 .setup-choice .small { line-height: 1.4; }
 .login.setup .notice { margin: 0 0 1rem; }
+.setup-faults { margin: 0; }
+.setup-faults p { margin: 0; overflow-wrap: anywhere; }
+.setup-faults p + p { margin-top: .4rem; }
+.setup-choice:has(input:disabled) { cursor: not-allowed; opacity: .6; }
 .passkey-login { display: grid; gap: 1rem; margin-top: 1.1rem; }
 .passkey-login[hidden] { display: none; }
 .passkey-login button { width: 100%; }

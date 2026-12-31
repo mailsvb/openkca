@@ -43,6 +43,10 @@
   its own, named "Added at sign-in" and the date.
 - Removed passkeys disappear from the password manager too (WebAuthn
   Signal API), for the server login and for databases.
+- HTTPS with your own certificate from PEM or PKCS#12 files, and a
+  post-quantum ML-DSA certificate next to it: each client gets the one it can
+  check, with a cross certificate also those that trust only the classic CA.
+  Renewed files are used without a restart.
 - New security keys and passkeys may use post-quantum ML-DSA signatures
   where the authenticator offers them.
 - One gesture for the server and the databases: a database can let a

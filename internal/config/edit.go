@@ -254,7 +254,9 @@ general:
   # true: OpenKCA serves HTTPS itself. false: plain HTTP, for a TLS proxy
   # (nginx, Cloudflare, ...) in front of OpenKCA.
   https: %t
-  # PEM certificate and key for HTTPS. Empty: a self-issued certificate.
+  # Certificate and key for HTTPS: PEM files, or a PKCS#12 file as tls_cert.
+  # Empty: a self-issued certificate. config.example.yaml has more, also for
+  # a post-quantum certificate.
   tls_cert: %q
   tls_key: %q
   # Reverse proxies (IP or CIDR) whose X-Forwarded-For header names the
