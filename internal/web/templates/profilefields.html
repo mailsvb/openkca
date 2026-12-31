@@ -19,6 +19,10 @@
         <option value="y"{{if eq $f.ValidUnit "y"}} selected{{end}}>{{T "unit.years"}}</option>
       </select>
     </div>
+    {{with .Data.CF}}
+    <label for="c-backdate">{{T "connector.backdate"}}</label>
+    <input type="number" id="c-backdate" name="c.backdate" value="{{.Cfg.Backdate}}" min="0" max="{{$.Data.MaxBackdate}}">
+    {{end}}
     {{if eq $f.Kind "cert"}}
     <label for="notafter">{{T "editor.notafter"}}</label>
     <input type="datetime-local" id="notafter" name="notafter" value="{{$f.NotAfter}}" step="1" data-midnight="end" data-expiry>

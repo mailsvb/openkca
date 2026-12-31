@@ -510,7 +510,11 @@ subject's common name and e-mail address as names, if the rules for DNS
 names and e-mail addresses allow them. The (i) next to each section of the
 form explains its fields. If a connector is saved without a password,
 OpenKCA asks whether to generate one and then shows it once; when editing,
-an empty password keeps the current one. Issued certificates are stored like any other,
+an empty password keeps the current one. Certificates start to be valid 60
+minutes before they are issued, so that devices whose clocks are behind
+accept them at once; the length counts from there, and never from before
+the CA's own start. The minutes are set with the validity in expert mode
+(0 to 1440, at most half the validity). Issued certificates are stored like any other,
 without a private key; the list of connectors counts them.
 
 A connector is served at `/.well-known/est/<label>/` on the web UI's
@@ -591,7 +595,8 @@ configuration, a valid CA whose key the database protects, a label no other
 database uses, and TLS. `est.listen` does not serve ACME.
 
 The preset rules suit a home or lab network: names under `.internal` and
-`.local`, wildcards, private IP addresses, certificates valid 90 days. For
+`.local`, wildcards, private IP addresses, certificates valid 90 days, which
+start an hour before they are issued, as with [EST](#est-connectors). For
 other names, change the DNS patterns of the connector.
 
 ### How clients prove a name
@@ -727,7 +732,10 @@ directory.
 Renewal information (ARI), certificate profiles, CAA records, and validity
 dates chosen by the client. An order with such dates is refused.
 
-### Connectors from 0.23
+### Connectors from earlier versions
+
+ACME and EST connectors made before certificates were backdated start them
+an hour earlier now. Set the minutes to 0 for the old behavior.
 
 Connectors made with 0.23 take on the defaults of the settings that are new:
 the system's DNS server is asked first, new clients must accept the terms of

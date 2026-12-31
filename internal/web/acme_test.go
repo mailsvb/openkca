@@ -194,6 +194,18 @@ func TestConnectorPage(t *testing.T) {
 	}
 }
 
+// formWith reads the connector form of a page and changes one field.
+func formWith(t *testing.T, page, field, value string) url.Values {
+	t.Helper()
+	v := formValues(t, page, "connector")
+	if !v.Has(field) {
+		t.Fatalf("the form has no %s", field)
+	}
+	v.Set(field, value)
+	v.Set("action", "save")
+	return v
+}
+
 func TestACMEConnectorForm(t *testing.T) {
 	ctx := context.Background()
 	fx := newACMEFixture(t)
@@ -220,8 +232,15 @@ func TestACMEConnectorForm(t *testing.T) {
 	want := acme.Default()
 	if c.Label != "web" || !slices.Equal(cfg.DNS, want.DNS) || cfg.OrderHours != 24 || cfg.RetrySeconds != 15 || cfg.RecheckSeconds != 90 || cfg.ProofHours != 24 || !cfg.TermsRequired || !cfg.SystemDNS || cfg.CleanCerts != 30 ||
 		cfg.CleanOrders != 90 || cfg.SAN.Max != 100 || cfg.EAB || len(cfg.Challenges) != 3 || !cfg.SAN.CopySANToCN || cfg.SAN.CopyCN ||
-		cfg.Profile.Validity != want.Profile.Validity || !slices.Equal(cfg.Profile.Ext.EKU, want.Profile.Ext.EKU) {
+		cfg.Profile.Validity != want.Profile.Validity || cfg.Backdate != 60 || !slices.Equal(cfg.Profile.Ext.EKU, want.Profile.Ext.EKU) {
 		t.Errorf("connector %+v, settings %+v", c, cfg)
+	}
+	fx.post(page+"/edit", formWith(t, fx.get(page+"/edit"), "c.backdate", "15"))
+	if _, cfg := fx.connector(); cfg.Backdate != 15 {
+		t.Errorf("validity starts %d minutes earlier, want 15", cfg.Backdate)
+	}
+	if _, b := fx.post(page+"/edit", formWith(t, fx.get(page+"/edit"), "c.backdate", "1441")); !strings.Contains(b, "between 0 and 1440") {
+		t.Error("backdating by more than a day is not refused")
 	}
 	view := fx.get(page)
 	if !strings.Contains(view, "https://"+strings.TrimPrefix(fx.ts.URL, "https://")+"/acme/web/directory</span>") {

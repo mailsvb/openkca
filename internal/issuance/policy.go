@@ -136,8 +136,8 @@ func evaluate(cfg Rules, ca *x509.Certificate, csrDER []byte, names []string, no
 	ext.SubAltName = strings.Join(sans, ", ")
 	ext.KeyUse = fitKeyUsage(ext.KeyUse, keyAlg)
 
-	// 7. Validity, capped at the CA's.
-	nb, na := validity(cfg.Profile.Validity, now)
+	// 7. Validity, inside the CA's.
+	nb, na := validity(cfg.Profile.Validity, time.Duration(cfg.Backdate)*time.Minute, ca.NotBefore, now)
 	if ca.NotAfter.Before(now) {
 		bad("validity", "the CA expired on %s", ca.NotAfter.UTC().Format(time.DateOnly))
 	} else if ca.NotBefore.After(now) {
@@ -632,24 +632,20 @@ func fitKeyUsage(ku int, keyAlg string) int {
 	return ku
 }
 
-// validity is the certificate's validity from now, as the certificate
-// editor computes it.
-// TODO: use tmpl.Validity.NotAfter
-func validity(v tmpl.Validity, now time.Time) (nb, na time.Time) {
-	nb = now.UTC().Truncate(time.Second)
-	switch {
-	case v.NoExpiry:
-		na = time.Date(9999, 12, 31, 23, 59, 59, 0, time.UTC)
-	case v.Unit == 2:
-		na = nb.AddDate(v.N, 0, 0)
-	case v.Unit == 1:
-		na = nb.AddDate(0, v.N, 0)
-	default:
-		na = nb.AddDate(0, 0, v.N)
+// validity is the validity of a certificate issued now: the profile's,
+// counted from backdate before now, but never from before the CA's own
+// start.
+func validity(v tmpl.Validity, backdate time.Duration, ca, now time.Time) (nb, na time.Time) {
+	from := now.Add(-backdate)
+	if from.Before(ca) {
+		from = ca
 	}
-	if v.Midnight && !v.NoExpiry { // from 00:00:00 to 23:59:59
-		nb = time.Date(nb.Year(), nb.Month(), nb.Day(), 0, 0, 0, 0, time.UTC)
-		na = time.Date(na.Year(), na.Month(), na.Day(), 23, 59, 59, 0, time.UTC)
+	from = from.UTC().Truncate(time.Second)
+	if v.NoExpiry {
+		return from, time.Date(9999, 12, 31, 23, 59, 59, 0, time.UTC)
+	}
+	if nb, na = v.Span(from); nb.Before(ca) { // midnight was before it
+		nb = from
 	}
 	return nb, na
 }

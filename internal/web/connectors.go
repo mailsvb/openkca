@@ -439,6 +439,7 @@ func parseConnectorForm(r *http.Request, snap *db.Snapshot, base *connectorForm)
 	d := ef.templateData()
 	d.Subject = nil
 	c.Profile = d
+	c.Backdate, _ = strconv.Atoi(strings.TrimSpace(g("c.backdate")))
 	// The purpose or template applied last stays while the properties it
 	// set are as it left them.
 	c.Preset = ""
@@ -583,7 +584,7 @@ func (s *Server) renderConnectorForm(w http.ResponseWriter, r *http.Request, sta
 		"Challenges": acme.ChallengeTypes, "Published": s.published(), "OCSP": len(s.store.OCSPURLs()) > 0, "BaseURLs": s.store.BaseURLs, "KU": pki.KeyUsageNames, "EKU": pki.EKUNames,
 		"NS": pki.NSCertTypeNames, "NoNetscape": snap.Settings["disable_netscape"] == "yes", "Expert": expert,
 		"Sum": ef.summaries(pr.T, snap), "ExpertUsed": ef.expertUsed(pr.T, snap), "Folds": foldState(r, expert),
-		"SANRows": sanRows, "NewRule": blank, "Keys": keys,
+		"SANRows": sanRows, "NewRule": blank, "Keys": keys, "MaxBackdate": issuance.MaxBackdate,
 		"PresetSig": presetSigV, "HideProfile": !expert,
 		"Help": append(connectorHelp(pr.T, f.Type), editorHelp(pr.T, helpOptions{Kind: "template", Published: s.published(), BaseURLs: s.store.BaseURLs,
 			NoNetscape: snap.Settings["disable_netscape"] == "yes", Connector: true})...),

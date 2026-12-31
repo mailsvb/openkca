@@ -99,6 +99,9 @@ func TestOrder(t *testing.T) {
 		leaf.IsCA || leaf.NotAfter.Sub(leaf.NotBefore) != 90*24*time.Hour {
 		t.Errorf("certificate: %v %v %v %v", leaf.Subject, leaf.DNSNames, leaf.IPAddresses, leaf.NotAfter)
 	}
+	if age := time.Since(leaf.NotBefore); age < 58*time.Minute || age > 62*time.Minute {
+		t.Errorf("the certificate starts %v before it was issued, want an hour", age)
+	}
 	if got, err := c.GetOrder(ctx, o.URI); err != nil || got.Status != client.StatusValid || got.CertURL != certURL {
 		t.Errorf("finished order: %+v %v", got, err)
 	}

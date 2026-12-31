@@ -432,12 +432,33 @@ func TestEvaluate(t *testing.T) {
 		// Validity.
 		{name: "validity from profile", key: ecP256, subject: cn("dev1"),
 			check: func(t *testing.T, d Decision) {
+				if nb := now.Add(-time.Hour); !d.NotBefore.Equal(nb) || !d.NotAfter.Equal(nb.AddDate(1, 0, 0)) {
+					t.Errorf("validity = %s .. %s", d.NotBefore, d.NotAfter)
+				}
+			}},
+		{name: "not backdated", key: ecP256, subject: cn("dev1"),
+			cfg: func(c *Rules) { c.Backdate = 0 },
+			check: func(t *testing.T, d Decision) {
 				if !d.NotBefore.Equal(now) || !d.NotAfter.Equal(now.AddDate(1, 0, 0)) {
 					t.Errorf("validity = %s .. %s", d.NotBefore, d.NotAfter)
 				}
 			}},
-		{name: "validity in days at midnight", key: ecP256, subject: cn("dev1"),
-			cfg: func(c *Rules) { c.Profile.Validity = tmpl.Validity{N: 30, Unit: 0, Midnight: true} },
+		{name: "not backdated before the CA", key: ecP256, subject: cn("dev1"), ca: testCA(t, now.Add(-10*time.Minute), now.AddDate(5, 0, 0)),
+			cfg: func(c *Rules) { c.Profile.Validity = tmpl.Validity{N: 7} },
+			check: func(t *testing.T, d Decision) {
+				if nb := now.Add(-10 * time.Minute); !d.NotBefore.Equal(nb) || !d.NotAfter.Equal(nb.AddDate(0, 0, 7)) {
+					t.Errorf("validity = %s .. %s", d.NotBefore, d.NotAfter)
+				}
+			}},
+		{name: "midnight before the CA", key: ecP256, subject: cn("dev1"), ca: testCA(t, now.Add(-time.Minute), now.AddDate(5, 0, 0)),
+			cfg: func(c *Rules) { c.Profile.Validity = tmpl.Validity{N: 7, Midnight: true} },
+			check: func(t *testing.T, d Decision) {
+				if d.NotBefore.Before(now.Add(-time.Minute)) || d.NotAfter.Hour() != 23 {
+					t.Errorf("validity = %s .. %s", d.NotBefore, d.NotAfter)
+				}
+			}},
+		{name: "validity in days at midnight", key: ecP256, subject: cn("dev1"), ca: testCA(t, now.AddDate(-1, 0, 0), now.AddDate(5, 0, 0)),
+			cfg: func(c *Rules) { c.Profile.Validity, c.Backdate = tmpl.Validity{N: 30, Unit: 0, Midnight: true}, 0 },
 			check: func(t *testing.T, d Decision) {
 				na := now.AddDate(0, 0, 30)
 				if d.NotBefore.Hour() != 0 || d.NotBefore.Minute() != 0 ||
@@ -634,6 +655,9 @@ func TestValidate(t *testing.T) {
 		{"CA profile", func(c *Rules) { c.Profile.Ext.CA = 1 }, "CA certificates"},
 		{"cert signing", func(c *Rules) { c.Profile.Ext.KeyUse |= kuKeyCertSign }, "signing certificates"},
 		{"copycn in profile", func(c *Rules) { c.Profile.Ext.SubAltName = "DNS:copycn" }, "copy the CN"},
+		{"negative backdating", func(c *Rules) { c.Backdate = -1 }, "between 0 and 1440"},
+		{"backdated too much", func(c *Rules) { c.Backdate = MaxBackdate + 1 }, "between 0 and 1440"},
+		{"backdated past half the validity", func(c *Rules) { c.Profile.Validity, c.Backdate = tmpl.Validity{N: 1}, 721 }, "more than half"},
 		{"no validity", func(c *Rules) { c.Profile.Validity = tmpl.Validity{} }, "no validity"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -650,5 +674,40 @@ func TestValidate(t *testing.T) {
 	c.Keys.ECCurves, c.Keys.EdDSA, c.Keys.MLDSA, c.Keys.SLHDSA, c.Keys.Composite = validCurves, validEdDSA, validMLDSA, validSLHDSA, validComposite
 	if r := c.Validate(); len(r) > 0 {
 		t.Errorf("all key names: %v", r)
+	}
+}
+
+func TestValidity(t *testing.T) {
+	at := func(s string) time.Time {
+		x, err := time.Parse(time.DateTime, s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return x
+	}
+	ca := at("2026-01-01 00:00:00")
+	for _, tt := range []struct {
+		name          string
+		v             tmpl.Validity
+		backdate      time.Duration
+		ca            time.Time
+		now, from, to string
+	}{
+		{"days", tmpl.Validity{N: 90}, time.Hour, ca, "2026-06-01 12:30:15", "2026-06-01 11:30:15", "2026-08-30 11:30:15"},
+		{"midnight", tmpl.Validity{N: 7, Midnight: true}, time.Hour, ca, "2026-06-10 12:00:00", "2026-06-10 00:00:00", "2026-06-17 23:59:59"},
+		{"just after midnight", tmpl.Validity{N: 7, Midnight: true}, time.Hour, ca, "2026-06-10 00:20:00", "2026-06-09 00:00:00", "2026-06-16 23:59:59"},
+		{"midnight, not backdated", tmpl.Validity{N: 7, Midnight: true}, 0, ca, "2026-06-10 00:20:00", "2026-06-10 00:00:00", "2026-06-17 23:59:59"},
+		{"no expiry", tmpl.Validity{NoExpiry: true, Midnight: true}, time.Hour, ca, "2026-06-10 12:00:00", "2026-06-10 11:00:00", "9999-12-31 23:59:59"},
+		{"young CA", tmpl.Validity{N: 1, Unit: 1}, 24 * time.Hour, at("2026-06-10 11:59:00"), "2026-06-10 12:00:00", "2026-06-10 11:59:00", "2026-07-10 11:59:00"},
+	} {
+		nb, na := validity(tt.v, tt.backdate, tt.ca, at(tt.now))
+		if !nb.Equal(at(tt.from)) || !na.Equal(at(tt.to)) {
+			t.Errorf("%s: %s .. %s, want %s .. %s", tt.name, nb.Format(time.DateTime), na.Format(time.DateTime), tt.from, tt.to)
+		}
+	}
+	c := testConfig()
+	c.Profile.Validity, c.Backdate = tmpl.Validity{N: 1}, 720
+	if r := c.Validate(); len(r) > 0 {
+		t.Errorf("backdated by half the validity: %v", r)
 	}
 }

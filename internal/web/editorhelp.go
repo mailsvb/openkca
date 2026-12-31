@@ -91,6 +91,9 @@ func editorHelp(t func(string, ...any) string, o helpOptions) []helpSection {
 		val.Items = append(val.Items, item(t("cert.notbefore"), "editor.info.validity.notbefore"))
 	}
 	val.Items = append(val.Items, item(t("editor.period"), "editor.info.validity.period"))
+	if o.Connector {
+		val.Items = append(val.Items, item(t("connector.backdate"), "connector.info.backdate"))
+	}
 	if cert {
 		val.Items = append(val.Items, item(t("editor.notafter"), "editor.info.validity.notafter"))
 	}
