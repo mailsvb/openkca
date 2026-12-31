@@ -58,7 +58,7 @@
   <td class="col-type">{{T (print "connector.type." .C.Type)}}</td>
   <td class="col-url mono">{{.URL}}</td>
   <td class="col-ca">{{.CA}}</td>
-  <td class="col-status">{{if .Problem}}<span class="warn">{{T (print "connector.problem." .Problem)}}</span>{{else}}{{T "connector.active"}}{{end}}</td>
+  <td class="col-status">{{if .Problem}}<span class="warn">{{T (print "connector.problem." .Problem)}}</span>{{else}}{{T "connector.active"}}{{with .Stopped}} <span class="warn">{{T "connector.profiles.stopped" .}}</span>{{end}}{{end}}</td>
   <td class="col-issued">{{.Issued}}</td>
   <td class="col-lastused">{{time .C.LastUsed}}</td>
   {{template "rowmenu" (dict "ID" .C.ID "Name" .C.Name "Href" .Page "Src" (print "/db/" $db "/connectors/" .C.ID "/menu"))}}

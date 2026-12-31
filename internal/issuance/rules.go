@@ -46,7 +46,20 @@ type Rules struct {
 	// was last filled from, while the profile still matches it; "" when
 	// none was applied or the profile was changed since.
 	Preset string `json:"preset,omitempty"`
+	// Backdate is how many minutes before it is issued a certificate starts
+	// to be valid, for clients whose clocks are behind, but at most half its
+	// validity, which counts from there.
+	Backdate int `json:"backdate"`
 }
+
+// maxPeriod is the largest number of units of a validity, as in the forms.
+const maxPeriod = 100_000
+
+// Backdating in minutes: the default, and the most that can be set.
+const (
+	DefaultBackdate = 60
+	MaxBackdate     = 24 * 60
+)
 
 // KeyRules are the public keys a CSR may carry. Names are those of the pki
 // lists the key picker offers (pki.ECCurves, pki.MLDSAParamSets, ...).
@@ -143,7 +156,8 @@ const (
 // attribute dropped; DNS names below .internal and .local (wildcards too)
 // and IP addresses from the private ranges, the CN copied to a DNS name
 // and the first SAN to an empty CN; EC P-256/P-384 and RSA from 2048 bits,
-// CSRs signed with at least SHA-256; a one-year TLS client profile.
+// CSRs signed with at least SHA-256; a one-year TLS client profile, valid
+// from an hour before the issuance.
 func Default() Rules {
 	return Rules{
 		Keys: KeyRules{
@@ -168,6 +182,7 @@ func Default() Rules {
 				KUCritical: true, EKU: []string{"clientAuth"}},
 			Validity: tmpl.Validity{N: 1, Unit: 2},
 		},
+		Backdate: DefaultBackdate,
 	}
 }
 
@@ -349,11 +364,16 @@ func (c Rules) Validate() []string {
 		}
 	}
 	v := c.Profile.Validity
-	if v.Unit < 0 || v.Unit > 2 {
+	if v.Unit < tmpl.Days || v.Unit > tmpl.Hours {
 		add("unknown validity unit %d", v.Unit)
 	}
 	if v.N <= 0 && !v.NoExpiry {
 		add("the profile has no validity")
+	} else if v.N > maxPeriod {
+		add("the validity is too long")
+	}
+	if c.Backdate < 0 || c.Backdate > MaxBackdate {
+		add("the minutes the validity starts earlier must be between 0 and %d", MaxBackdate)
 	}
 	return r
 }

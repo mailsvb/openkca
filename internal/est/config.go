@@ -12,8 +12,9 @@ import (
 	"github.com/mailsvb/openkca/internal/issuance"
 )
 
-// Version is the config format this package writes.
-const Version = 1
+// Version is the config format this package writes. Version 1 had no
+// backdating.
+const Version = 2
 
 // Config is an EST connector's configuration, stored as versioned JSON in
 // connectors.config.
@@ -36,11 +37,14 @@ func Default() Config {
 	return Config{Version: Version, Auth: Auth{Reenroll: true}, Rules: issuance.Default()}
 }
 
-// Parse reads a stored config.
+// Parse reads a stored config; one of version 1 gets the default backdating.
 func Parse(b []byte) (Config, error) {
 	var c Config
 	if err := json.Unmarshal(b, &c); err != nil {
 		return Config{}, fmt.Errorf("est: config: %w", err)
+	}
+	if c.Version == 1 {
+		c.Version, c.Backdate = Version, issuance.DefaultBackdate
 	}
 	if c.Version != Version {
 		return Config{}, fmt.Errorf("est: config version %d is not supported", c.Version)

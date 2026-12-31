@@ -186,7 +186,7 @@ func TestMessageKeys(t *testing.T) {
 		"connector.password", "est.enroll", "est.reenroll", "est.rejected",
 		"acme.account_create", "acme.account_bind", "acme.account_key", "acme.account_disable", "acme.account_enable",
 		"acme.account_deactivate", "acme.account_delete", "acme.eab_create", "acme.eab_delete", "acme.issue", "acme.revoke",
-		"acme.order_accept", "acme.order_reject", "acme.order_delete", "acme.authorization_deactivate",
+		"acme.order_accept", "acme.order_reject", "acme.order_delete", "acme.renew", "acme.authorization_deactivate",
 		"audit.key", "audit.verify", "audit.export", "crl.auto_failed", "key.unlock_failed", "database.background_on",
 		"database.background_off", "database.approve", "server.start", "server.stop", "server.login", "server.login_failed", "server.logout",
 		"server.passkey_add", "server.passkey_remove", "server.passkey_clone_warning", "server.passkey_rename", "server.password_change", "server.password_remove",

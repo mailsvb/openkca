@@ -21,8 +21,9 @@ import (
 
 // Version is the config format this package writes. Version 1 had no
 // switches for the terms of service and the system's DNS server, which was
-// an entry of the DNS list, and repeated failing checks only once.
-const Version = 2
+// an entry of the DNS list, and repeated failing checks only once. Version
+// 2 had no backdating.
+const Version = 3
 
 // Challenge types.
 const (
@@ -82,12 +83,14 @@ type Config struct {
 	CleanOrders int `json:"clean_orders"`
 	CleanCerts  int `json:"clean_certs"`
 	// Rules decide the keys, names and contents of the certificates.
-	// SAN.Max limits the names of an order.
+	// SAN.Max limits the names of an order. The lifetime in Profile.Validity
+	// is not used: the connector's profiles (db.ACMEProfile) have theirs,
+	// see For.
 	issuance.Rules
 }
 
 // Default is a new connector's configuration: the default rules for names
-// and keys, a 90-day TLS server profile, every challenge type, the
+// and keys, a TLS server profile, every challenge type, the
 // system's DNS server and, after it, public ones.
 func Default() Config {
 	r := issuance.Default()
@@ -112,13 +115,23 @@ func Default() Config {
 	}
 }
 
-// upgrade makes a version 1 config a current one. What version 1 did not
-// have, and the time to repeat a check, get the defaults.
+// For returns the rules for certificates with a profile's lifetime.
+func (c Config) For(lifetime tmpl.Validity) issuance.Rules {
+	r := c.Rules
+	r.Profile.Validity = tmpl.Validity{N: lifetime.N, Unit: lifetime.Unit}
+	return r
+}
+
+// upgrade makes a version 1 or 2 config a current one. What the version did
+// not have, and for version 1 the time to repeat a check, get the defaults.
 func (c *Config) upgrade() {
 	d := Default()
-	c.Version, c.TermsRequired, c.SystemDNS = Version, d.TermsRequired, d.SystemDNS
-	c.RetrySeconds, c.RecheckSeconds, c.ProofHours = d.RetrySeconds, d.RecheckSeconds, d.ProofHours
-	c.DNS = slices.DeleteFunc(c.DNS, isSystemDNS)
+	if c.Version == 1 {
+		c.TermsRequired, c.SystemDNS = d.TermsRequired, d.SystemDNS
+		c.RetrySeconds, c.RecheckSeconds, c.ProofHours = d.RetrySeconds, d.RecheckSeconds, d.ProofHours
+		c.DNS = slices.DeleteFunc(c.DNS, isSystemDNS)
+	}
+	c.Version, c.Backdate = Version, d.Backdate
 }
 
 // Parse reads a stored config; one of an older version is upgraded.
@@ -127,7 +140,7 @@ func Parse(b []byte) (Config, error) {
 	if err := json.Unmarshal(b, &c); err != nil {
 		return Config{}, fmt.Errorf("acme: config: %w", err)
 	}
-	if c.Version == 1 {
+	if c.Version == 1 || c.Version == 2 {
 		c.upgrade()
 	}
 	if c.Version != Version {

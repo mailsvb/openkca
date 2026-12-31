@@ -10,6 +10,7 @@ import (
 
 	"github.com/mailsvb/openkca/internal/db"
 	"github.com/mailsvb/openkca/internal/pki"
+	"github.com/mailsvb/openkca/internal/tmpl"
 	"github.com/mailsvb/openkca/internal/vault"
 )
 
@@ -34,7 +35,7 @@ func newACME(t *testing.T) *acmeFixture {
 	if f.root, err = h.Issue(ctx, params("Root", 0), f.kr); err != nil {
 		t.Fatal(err)
 	}
-	f.c = &db.Connector{Type: db.ConnectorACME, Name: "Web", Label: "web", CAID: f.root, Enabled: true, Config: "{}"}
+	f.c = &db.Connector{Type: db.ConnectorACME, Name: "Web", Label: "web", Profiles: []db.ACMEProfile{{Name: "default", Default: true, CAID: f.root, Validity: tmpl.Validity{N: 90}}}, Enabled: true, Config: "{}"}
 	if err := h.SaveConnector(ctx, f.c, ""); err != nil {
 		t.Fatal(err)
 	}

@@ -171,7 +171,7 @@ var certKeys = pickerSpec{
 		certFamily("edwards", "Ed25519", false),
 		certFamily("rsapss", "RSA-PSS:3072", false),
 		certFamily("slhdsa", "SLH-DSA:SLH-DSA-SHA2-256s", false),
-		certFamily("composite", "Composite:MLDSA65-ECDSA-P384-SHA512", true),
+		certFamily("composite", "Composite:MLDSA65-ECDSA-P384-SHA512", false),
 		certFamily("ecdh", "X25519", false),
 		certFamily("mlkem", "ML-KEM:ML-KEM-768", false),
 		certFamily("compositekem", "CompositeKEM:MLKEM768-ECDH-P384-SHA3-256", true),

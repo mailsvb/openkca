@@ -223,6 +223,20 @@
   administrator accepts the order by hand, which the audit log records. The
   names in the request must be exactly those of the order, and an order
   yields one certificate at most.
+  - Accounts with ML-DSA keys sign their requests in a way that withstands
+    quantum computers; external account bindings (HMAC-SHA-256 with 256-bit
+    keys) do in any case. OpenKCA does not require ML-DSA of clients.
+  - Every account can use every profile. The descriptions in the directory
+    show the names of the CAs and the lifetimes to anyone who can reach it.
+  - Renewal information needs no signature, as RFC 9773 has it: whoever has
+    a certificate, or its key identifier and serial number, can see when it
+    should be renewed, and so guess that it was revoked. It is a request to
+    the client only; a certificate that must not be used has to be revoked.
+  - Nonces are valid for an hour. Each carries a MAC made with a key that
+    exists only while OpenKCA runs, so handing them out takes no memory and
+    a flood of requests for them does not void those of others. Only used
+    ones are kept, up to 200 000; beyond that the oldest are refused
+    unseen, never accepted twice.
   - The checks make OpenKCA connect to hosts that clients name. Loopback,
     link-local and multicast addresses are refused unless a connector lists
     them; the address that was checked is the one connected to, redirects
@@ -242,9 +256,10 @@
     a host can prove its names. Use DNS servers you trust. The preset
     asks public servers for names the system's DNS server does not know.
   - Without binding keys, anyone who reaches OpenKCA can register an
-    account. New accounts (30 per hour) and refused signatures (20 per
-    minute) are limited per client address, and open orders per account,
-    pending pre-authorizations included.
+    account. All ACME requests (600 per minute), new accounts (30 per hour)
+    and refused signatures (20 per minute) are limited per client address
+    (per /64 with IPv6), and open orders per account, pending
+    pre-authorizations included.
     Failures of unknown clients go to the server log, not to the audit log.
   - Binding keys are sealed with the database's data key, shown once and
     erased when used.

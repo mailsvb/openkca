@@ -178,6 +178,6 @@ func (p *profile) summary(pr func(string, ...any) string, settings map[string]st
 }
 
 func validityText(pr func(string, ...any) string, v validity) string {
-	unit := map[string]string{"d": "profile.days", "m": "profile.months", "y": "profile.years"}[v.Unit]
+	unit := map[string]string{"h": "profile.hours", "d": "profile.days", "m": "profile.months", "y": "profile.years"}[v.Unit]
 	return pr(unit, v.N)
 }

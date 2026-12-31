@@ -27,7 +27,7 @@ func TestConfig(t *testing.T) {
 		mod  func(c *Config)
 		want string
 	}{
-		{"version", func(c *Config) { c.Version = 3 }, "version 3"},
+		{"version", func(c *Config) { c.Version = 4 }, "version 4"},
 		{"terms", func(c *Config) { c.Terms = "javascript:alert(1)" }, "not a web address"},
 		{"no challenge", func(c *Config) { c.Challenges = nil }, "no challenge type"},
 		{"unknown challenge", func(c *Config) { c.Challenges = []string{"tls-sni-01"} }, "unknown challenge"},
@@ -93,7 +93,7 @@ func TestDNSServers(t *testing.T) {
 	}
 }
 
-// TestUpgrade reads a config as version 1 stored it.
+// TestUpgrade reads a config as version 1 and version 2 stored it.
 func TestUpgrade(t *testing.T) {
 	c := Default()
 	b, err := c.Marshal()
@@ -103,6 +103,14 @@ func TestUpgrade(t *testing.T) {
 	var m map[string]any
 	if err := json.Unmarshal(b, &m); err != nil {
 		t.Fatal(err)
+	}
+	delete(m, "backdate")
+	m["version"], m["proof_hours"], m["system_dns"] = 2, 5, false
+	b, _ = json.Marshal(m)
+	v2 := c
+	v2.ProofHours, v2.SystemDNS = 5, false
+	if got, err := Parse(b); err != nil || !reflect.DeepEqual(got, v2) || got.Backdate != issuance.DefaultBackdate {
+		t.Errorf("version 2: %v\n got %+v\nwant %+v", err, got, v2)
 	}
 	for _, k := range []string{"terms_required", "system_dns", "recheck_seconds", "proof_hours"} {
 		if _, ok := m[k]; !ok {

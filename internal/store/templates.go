@@ -134,7 +134,9 @@ func (h *Handle) TemplateFromItem(ctx context.Context, id int64) (int64, error) 
 			d.Validity.NoExpiry = true
 		} else {
 			d.Validity.Midnight = cc.NotBefore.UTC().Format("150405") == "000000" && cc.NotAfter.UTC().Format("150405") == "235959"
-			d.Validity.N, d.Validity.Unit = tmpl.ValidityFromDates(int(cc.NotAfter.Sub(cc.NotBefore).Hours() / 24))
+			if d.Validity.N, d.Validity.Unit = tmpl.PeriodOf(cc.NotBefore, cc.NotAfter); d.Validity.Unit != tmpl.Hours {
+				d.Validity.N, d.Validity.Unit = tmpl.ValidityFromDates(int(cc.NotAfter.Sub(cc.NotBefore).Hours() / 24))
+			}
 		}
 	} else if r := findRequest(snap, id); r != nil {
 		rr, err := pki.ParseCertificateRequest(r.DER)

@@ -18,11 +18,10 @@ import (
 	"github.com/cloudflare/circl/sign/ed448"
 )
 
-// Composite ML-DSA (draft-ietf-lamps-pq-composite-sigs) and Composite
-// ML-KEM (draft-ietf-lamps-pq-composite-kem): an ML-DSA or ML-KEM key
-// paired with a traditional key under one algorithm identifier. Keys,
-// signatures and private keys are the concatenations of the components'
-// encodings.
+// Composite ML-DSA (RFC 10073) and Composite ML-KEM
+// (draft-ietf-lamps-pq-composite-kem): an ML-DSA or ML-KEM key paired with
+// a traditional key under one algorithm identifier. Keys, signatures and
+// private keys are the concatenations of the components' encodings.
 
 // Traditional components.
 const (

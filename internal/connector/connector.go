@@ -15,7 +15,7 @@ import (
 )
 
 // Reasons a connector cannot serve requests, besides those of
-// store.ConnectorCAProblem.
+// store.CAProblem.
 const (
 	Unsupported   = "unsupported"    // a connector of another type
 	Disabled      = "disabled"       // switched off
@@ -46,7 +46,8 @@ type Target struct {
 	C    *db.Connector
 }
 
-// CA returns the connector's CA certificate item.
+// CA returns the connector's CA certificate item, nil for an ACME
+// connector, whose profiles have theirs.
 func (t *Target) CA() *db.Cert {
 	for _, c := range t.Snap.Certs {
 		if c.ID == t.C.CAID {

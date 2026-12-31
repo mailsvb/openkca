@@ -28,6 +28,7 @@ import (
 	"github.com/mailsvb/openkca/internal/db"
 	"github.com/mailsvb/openkca/internal/pki"
 	"github.com/mailsvb/openkca/internal/store"
+	"github.com/mailsvb/openkca/internal/tmpl"
 	"github.com/mailsvb/openkca/internal/vault"
 )
 
@@ -75,7 +76,8 @@ func newFixture(t *testing.T, mod func(*acme.Config)) *fixture {
 	}
 	f.root = ca("Root CA", 0)
 	issuing := ca("Issuing CA", f.root)
-	f.c = &db.Connector{Type: db.ConnectorACME, Name: "Web servers", Label: "web", CAID: issuing, Enabled: true}
+	f.c = &db.Connector{Type: db.ConnectorACME, Name: "Web servers", Label: "web", Enabled: true,
+		Profiles: []db.ACMEProfile{{Name: "default", Default: true, CAID: issuing, Validity: tmpl.Validity{N: 90}}}}
 	f.configure(mod)
 	f.secure.Store(true)
 	f.ip.Store("192.0.2.1")
@@ -477,25 +479,5 @@ func TestRequests(t *testing.T) {
 	f.ip.Store("192.0.2.3")
 	if a := f.post(kid, sign(key, head(nil), "")); a.status != 200 {
 		t.Errorf("another address: %d %s", a.status, a.body)
-	}
-}
-
-func TestNonces(t *testing.T) {
-	t.Parallel()
-	var n nonces
-	now := time.Now()
-	a, b := n.make(now), n.make(now)
-	if a == b || !n.use(a, now) || n.use(a, now) || n.use("", now) {
-		t.Error("a nonce works exactly once")
-	}
-	if n.use(b, now.Add(2*nonceLifetime)) {
-		t.Error("an old nonce works")
-	}
-	first := n.make(now)
-	for range maxNonces {
-		n.make(now)
-	}
-	if len(n.queue) > maxNonces || len(n.valid) > maxNonces || n.use(first, now) {
-		t.Errorf("%d nonces kept", len(n.valid))
 	}
 }

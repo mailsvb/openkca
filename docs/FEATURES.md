@@ -180,7 +180,7 @@
   brainpool and more; the signature hash, issuer alternative names, name
   constraints, OCSP must-staple, further extensions and Netscape
   extensions show too (values they hold are kept and pointed out while
-  hidden). Composite keys are marked as drafts.
+  hidden). Composite ML-KEM keys are marked as drafts.
 - The signature hash follows the signing key by default (SHA-256 for
   P-256 and RSA up to 4096 bit, SHA-384 for P-384, SHA-512 for P-521);
   serial numbers are 128 bit random. Imported databases with the
@@ -189,8 +189,8 @@
   (P-256/384/521, brainpoolP256r1/384r1/512r1, secp256k1), Ed25519, Ed448,
   X25519 and X448 keys, and the post-quantum ML-DSA (FIPS 204), SLH-DSA
   (FIPS 205, all twelve parameter sets), ML-KEM (FIPS 203), Composite
-  ML-DSA and Composite ML-KEM keys (draft-ietf-lamps-pq-composite-sigs and
-  -kem); give keys their own password or reset it; check that a private
+  ML-DSA (RFC 10073) and Composite ML-KEM keys
+  (draft-ietf-lamps-pq-composite-kem); give keys their own password or reset it; check that a private
   key matches its public key. Brainpool and secp256k1 keys are computed
   with Go's generic, not constant-time elliptic curve code.
 - Every key that can sign signs certificates, requests and CRLs; RSA keys
@@ -203,7 +203,8 @@
   starts from a purpose or template, folds key, validity and extensions
   into one-line summaries and lists where the form differs from its
   purpose:
-  self-signed or signed by a CA, from a request, with subject, validity,
+  self-signed or signed by a CA, from a request, with subject, validity
+  (in hours, days, months or years, or two dates),
   basic constraints, key identifiers, key usage, extended key usage,
   alternative names (including `DNS:copycn` and `email:copy`), CRL
   distribution points, AIA, name constraints, OCSP must-staple and Netscape
@@ -291,18 +292,24 @@
   patterns, IP ranges, e-mail domains, URI prefixes, a limit, the CN as
   DNS name) and the properties of the certificates, edited as in the
   certificate editor. Requests cannot change key usage, extended key usage,
-  basic constraints or validity. Issued certificates are stored
+  basic constraints or validity, which starts an hour before the issuance
+  (changeable) for clients whose clocks are behind. Issued certificates are stored
   without a key and linked to their connector; every issue and refusal is
   in the audit log. Connectors work for databases kept open in the
   background ([details](CONFIGURATION.md#est-connectors)).
-- ACME connectors (RFC 8555): each is an ACMEv2 server for one CA at
+- ACME connectors (RFC 8555): each is an ACMEv2 server for one CA, or
+  several with profiles that clients choose from by name (CA and lifetime,
+  also in hours; draft-ietf-acme-profiles), at
   `/acme/<label>/directory`, for certbot, Caddy, Traefik and other clients.
-  Accounts with contact update, key change and deactivation; optional
+  Accounts with contact update, key change and deactivation, with RSA,
+  ECDSA, Ed25519 or post-quantum ML-DSA keys (RFC 9964); optional
   external account binding (EAB) with one key per account; `http-01`,
   `dns-01` and `tls-alpn-01` with configurable DNS servers and networks,
   repeated until the order expires; host names, wildcards and IP addresses;
   pre-authorization (`newAuthz`); revocation; terms of service, built in at
-  `/tos` or your own, which clients must accept unless you make it optional. The rules for keys,
+  `/tos` or your own, which clients must accept unless you make it optional;
+  renewal information (ARI, RFC 9773), which has clients renew early when a
+  certificate or its CA is revoked, a profile changes or you ask for it. The rules for keys,
   names, fixed subject attributes and certificate properties are those of
   EST connectors. Accounts can be disabled or deleted, orders accepted,
   rejected or deleted in the web UI, and an order's page shows every
@@ -314,7 +321,9 @@
 
 - Create, edit and duplicate templates, apply them (all,
   subject only or extensions only), turn certificates and requests into
-  templates; a CA's default template applies when issuing with it.
+  templates; a CA's default template applies when issuing with it. XCA's
+  template format has no hours: a validity in hours is exported in days,
+  rounded up.
 
 **Import and export**
 
@@ -388,8 +397,8 @@
 
 | Database                                | OpenKCA                                       |
 | --------------------------------------- | --------------------------------------------- |
-| OpenKCA `.okca` (schema 9)              | supported                                     |
-| older OpenKCA `.okca` schema (1 to 8)   | upgraded in place when opened, after a backup |
+| OpenKCA `.okca` (schema 11)             | supported                                     |
+| older OpenKCA `.okca` schema (1 to 10)  | upgraded in place when opened, after a backup |
 | XCA schema 5 to 8 (XCA 2.x and later)   | imported into a new `.okca` on first login    |
 | XCA schema below 5, pre-2.0 format      | refused                                       |
 | newer XCA or OpenKCA schema             | refused until supported                       |
@@ -403,7 +412,8 @@ connectors with their accounts and orders; schema 6 pre-authorizations and
 repeated checks of ACME clients; schema 7 the audit log's result, actor,
 data and chain of hashes (older entries are taken over); schema 8 the OCSP
 responders and each CA's OCSP setting; schema 9 indexes for databases with
-many certificates. An older OpenKCA refuses a database migrated
+many certificates; schema 10 the profiles of ACME connectors; schema 11
+when their certificates should be renewed. An older OpenKCA refuses a database migrated
 to a newer schema; the backup taken before the migration still opens with it.
 
 An OpenKCA database is an SQLite file with its own schema (`internal/db`)

@@ -63,16 +63,15 @@ func TestConfigJSON(t *testing.T) {
 	if !reflect.DeepEqual(got, c) {
 		t.Errorf("round trip:\n got %+v\nwant %+v", got, c)
 	}
-	if _, err := Parse([]byte(`{"version":2}`)); err == nil {
-		t.Error("version 2 accepted")
+	if _, err := Parse([]byte(`{"version":3}`)); err == nil {
+		t.Error("version 3 accepted")
 	}
 	if _, err := Parse([]byte(`{`)); err == nil {
 		t.Error("bad JSON accepted")
 	}
 }
 
-// TestStoredFormat keeps the stored JSON as it was when the rules were part
-// of this package: databases hold it.
+// TestStoredFormat keeps the stored JSON as it is: databases hold it.
 func TestStoredFormat(t *testing.T) {
 	b, err := testConfig().Marshal()
 	if err != nil {
@@ -83,4 +82,22 @@ func TestStoredFormat(t *testing.T) {
 	}
 }
 
-const storedDefault = `{"version":1,"auth":{"user":"device","pass_hash":"$argon2id$placeholder","reenroll":false},"keys":{"rsa_min_bits":2048,"rsa_max_bits":0,"ec_curves":["P-256","P-384"],"eddsa":null,"mldsa":null,"slhdsa":null,"composite":null,"min_csr_hash":"SHA-256"},"subject":{"rules":[{"attr":"CN","mode":"optional"}],"unlisted":"drop"},"san":{"dns":{"enabled":true,"patterns":["*.internal","*.local"]},"ip":{"enabled":true,"cidrs":["10.0.0.0/8","172.16.0.0/12","192.168.0.0/16"]},"email":{"enabled":false,"domains":null},"uri":{"enabled":false,"prefixes":null},"wildcards":true,"max":10,"copy_cn":true,"copy_email":false,"copy_san_cn":true},"profile":{"ID":0,"Name":"","Comment":"","Subject":null,"Ext":{"CA":2,"BCCritical":false,"PathLen":"","SubKey":true,"AuthKey":true,"KeyUse":21,"KUCritical":true,"EKU":["clientAuth"],"EKUCrit":false,"NameCons":"","SubAltName":"","IssAltName":"","CRLDist":"","AuthInfAcc":"","OCSPStaple":false,"NSCertType":0,"NSComment":"","NSBaseURL":"","NSRevocationURL":"","NSCARevocationURL":"","NSRenewalURL":"","NSCAPolicyURL":"","NSSSLServerName":"","AdvExt":"","PubCDP":false,"PubAIA":false,"CRLMirrors":null,"CAIssuers":null},"Validity":{"N":1,"Unit":2,"Midnight":false,"NoExpiry":false},"Source":0}}`
+// TestUpgrade reads a config as version 1 stored it.
+func TestUpgrade(t *testing.T) {
+	old := strings.NewReplacer(`"version":2`, `"version":1`, `,"backdate":60`, "").Replace(storedDefault)
+	if strings.Contains(old, "backdate") {
+		t.Fatal(old)
+	}
+	c, err := Parse([]byte(old))
+	if err != nil || !reflect.DeepEqual(c, testConfig()) {
+		t.Errorf("%v\n got %+v\nwant %+v", err, c, testConfig())
+	}
+	// 0 is a choice, which stays.
+	c.Backdate = 0
+	b, _ := c.Marshal()
+	if c, err = Parse(b); err != nil || c.Backdate != 0 {
+		t.Errorf("backdating switched off: %d %v", c.Backdate, err)
+	}
+}
+
+const storedDefault = `{"version":2,"auth":{"user":"device","pass_hash":"$argon2id$placeholder","reenroll":false},"keys":{"rsa_min_bits":2048,"rsa_max_bits":0,"ec_curves":["P-256","P-384"],"eddsa":null,"mldsa":null,"slhdsa":null,"composite":null,"min_csr_hash":"SHA-256"},"subject":{"rules":[{"attr":"CN","mode":"optional"}],"unlisted":"drop"},"san":{"dns":{"enabled":true,"patterns":["*.internal","*.local"]},"ip":{"enabled":true,"cidrs":["10.0.0.0/8","172.16.0.0/12","192.168.0.0/16"]},"email":{"enabled":false,"domains":null},"uri":{"enabled":false,"prefixes":null},"wildcards":true,"max":10,"copy_cn":true,"copy_email":false,"copy_san_cn":true},"profile":{"ID":0,"Name":"","Comment":"","Subject":null,"Ext":{"CA":2,"BCCritical":false,"PathLen":"","SubKey":true,"AuthKey":true,"KeyUse":21,"KUCritical":true,"EKU":["clientAuth"],"EKUCrit":false,"NameCons":"","SubAltName":"","IssAltName":"","CRLDist":"","AuthInfAcc":"","OCSPStaple":false,"NSCertType":0,"NSComment":"","NSBaseURL":"","NSRevocationURL":"","NSCARevocationURL":"","NSRenewalURL":"","NSCAPolicyURL":"","NSSSLServerName":"","AdvExt":"","PubCDP":false,"PubAIA":false,"CRLMirrors":null,"CAIssuers":null},"Validity":{"N":1,"Unit":2,"Midnight":false,"NoExpiry":false},"Source":0},"backdate":60}`

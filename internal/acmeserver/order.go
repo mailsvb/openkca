@@ -46,6 +46,12 @@ func (q *request) writeOrder(status int, o *db.ACMEOrder) error {
 	if o.Error != nil {
 		v["error"] = o.Error
 	}
+	if q.hasProfiles() && o.Profile != "" {
+		v["profile"] = o.Profile
+	}
+	if o.Replaces != "" {
+		v["replaces"] = o.Replaces
+	}
 	if o.Status == db.ACMEValid {
 		v["certificate"] = q.url("cert", o.UUID)
 	}
@@ -154,12 +160,15 @@ func (q *request) proof(proofs []*db.ACMEAuthorization, n db.ACMEName) *db.ACMEA
 // newOrder starts an order (RFC 8555, 7.4). The connector's rules for names
 // apply here already, so that a client does not prove names in vain. Names
 // the account has proven in advance need no other proof; the order ends
-// with the first of those proofs.
+// with the first of those proofs. The order keeps the CA and lifetime of
+// its profile, whatever becomes of that.
 func (q *request) newOrder(string, string) error {
 	var m struct {
 		Identifiers []db.ACMEName `json:"identifiers"`
 		NotBefore   string        `json:"notBefore"`
 		NotAfter    string        `json:"notAfter"`
+		Profile     string        `json:"profile"`
+		Replaces    string        `json:"replaces"`
 	}
 	if ro, err := q.payload(&m); err != nil {
 		return err
@@ -172,7 +181,12 @@ func (q *request) newOrder(string, string) error {
 	if limit := q.cfg.SAN.Max; limit > 0 && len(m.Identifiers) > limit {
 		return malformed("the order has %d identifiers, at most %d are allowed", len(m.Identifiers), limit)
 	}
-	o := &db.ACMEOrder{ConnectorID: q.c.ID, AccountID: q.account.ID, Expires: q.h.now().Add(time.Duration(q.cfg.OrderHours) * time.Hour)}
+	profile, err := q.profile(m.Profile)
+	if err != nil {
+		return err
+	}
+	o := &db.ACMEOrder{ConnectorID: q.c.ID, AccountID: q.account.ID, Profile: profile.Name, CAID: profile.CAID, Validity: profile.Validity,
+		Asked: m.Profile != "" && q.hasProfiles(), Replaces: m.Replaces, Expires: q.h.now().Add(time.Duration(q.cfg.OrderHours) * time.Hour)}
 	proofs, err := q.acme().Proofs(q.Context(), q.account.ID, q.h.now().Add(minProof))
 	if err != nil {
 		return err
@@ -205,7 +219,15 @@ func (q *request) newOrder(string, string) error {
 		p.Subproblems = refused
 		return p
 	}
+	if o.Replaces != "" {
+		if err := q.checkReplaces(o); err != nil {
+			return err
+		}
+	}
 	err = q.store.CreateACMEOrder(q.Context(), o, q.cfg.MaxOrders)
+	if errors.Is(err, store.ErrACMEReplaced) {
+		return fail(http.StatusConflict, "alreadyReplaced", "another order replaces the certificate %q already", o.Replaces)
+	}
 	if errors.Is(err, store.ErrACMEOrders) {
 		return openLimit()
 	}
@@ -349,7 +371,13 @@ func (q *request) finalize(o *db.ACMEOrder) error {
 	if bytes.Equal(spki, q.key.SPKI()) {
 		return badCSR("the certificate's key must not be the account's key")
 	}
-	ca := q.cert(q.c.CAID)
+	if !q.usable(o.CAID) {
+		if q.hasProfiles() {
+			return invalidProfile("the CA of the profile %q cannot issue certificates any more", o.Profile)
+		}
+		return unavailable()
+	}
+	ca := q.cert(o.CAID)
 	kr := q.bg.Keyring()
 	if ca == nil || kr == nil {
 		return unavailable()
@@ -362,7 +390,7 @@ func (q *request) finalize(o *db.ACMEOrder) error {
 	for i, n := range o.Names {
 		sans[i] = strings.ToUpper(n.Type) + ":" + n.Value
 	}
-	d, violations := issuance.EvaluateNames(q.cfg.Rules, caCert, csr, sans, q.h.now())
+	d, violations := issuance.EvaluateNames(q.cfg.For(o.Validity), caCert, csr, sans, q.h.now())
 	if len(violations) > 0 {
 		reasons := make([]string, len(violations))
 		for i, v := range violations {
@@ -372,7 +400,7 @@ func (q *request) finalize(o *db.ACMEOrder) error {
 	}
 	_, _, err = q.store.IssueCSR(ctx, store.CSRIssue{Name: o.Names[0].Value, Comment: "ACME: " + q.c.Name, CSR: csr,
 		Subject: d.Subject, Ext: d.Ext, SignerID: ca.ID, NotBefore: d.NotBefore, NotAfter: d.NotAfter, Hash: d.Hash,
-		ConnectorID: q.c.ID, Action: "acme.issue", Detail: "connector " + q.c.Label + ", account " + q.account.UUID + ", order " + o.UUID,
+		ConnectorID: q.c.ID, Action: "acme.issue", Detail: "connector " + q.c.Label + ", profile " + o.Profile + ", account " + q.account.UUID + ", order " + o.UUID,
 		Stored: store.FinishACMEOrder(o)}, kr)
 	if errors.Is(err, store.ErrACMEState) {
 		return fail(http.StatusForbidden, "orderNotReady", "the order was completed or closed meanwhile")
@@ -380,7 +408,7 @@ func (q *request) finalize(o *db.ACMEOrder) error {
 	if err != nil {
 		return err
 	}
-	q.h.opt.Log.Info("ACME certificate issued", "db", q.bg.Name, "label", q.c.Label, "names", store.ACMENames(o.Names),
+	q.h.opt.Log.Info("ACME certificate issued", "db", q.bg.Name, "label", q.c.Label, "names", store.ACMENames(o.Names), "profile", o.Profile,
 		"account", q.account.UUID, "client", q.h.opt.ClientIP(q.Request))
 	if o, err = q.acme().OrderByID(ctx, o.ID); err != nil {
 		return err

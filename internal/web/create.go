@@ -15,6 +15,7 @@ import (
 	"github.com/mailsvb/openkca/internal/db"
 	"github.com/mailsvb/openkca/internal/pki"
 	"github.com/mailsvb/openkca/internal/store"
+	"github.com/mailsvb/openkca/internal/tmpl"
 )
 
 var (
@@ -376,11 +377,13 @@ func (s *Server) certSummary(r *http.Request, snap *db.Snapshot, f *editorForm) 
 	return out
 }
 
-// durationText names the time between two instants in whole years,
-// months or days.
+// durationText names the time between two instants in whole years, days or,
+// if it is short, hours.
 func durationText(t func(string, ...any) string, from, to time.Time) string {
-	days := int(to.Sub(from).Hours()/24 + 0.5)
+	days, unit := tmpl.PeriodOf(from, to)
 	switch {
+	case unit == tmpl.Hours:
+		return validityText(t, validity{days, "h"})
 	case days >= 365 && days%365 == 0:
 		return validityText(t, validity{days / 365, "y"})
 	case days >= 365 && to.Equal(from.AddDate(days/365, 0, 0)):

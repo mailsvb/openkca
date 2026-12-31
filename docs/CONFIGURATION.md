@@ -510,7 +510,11 @@ subject's common name and e-mail address as names, if the rules for DNS
 names and e-mail addresses allow them. The (i) next to each section of the
 form explains its fields. If a connector is saved without a password,
 OpenKCA asks whether to generate one and then shows it once; when editing,
-an empty password keeps the current one. Issued certificates are stored like any other,
+an empty password keeps the current one. Certificates start to be valid 60
+minutes before they are issued, so that devices whose clocks are behind
+accept them at once; the length counts from there, and never from before
+the CA's own start or by more than half the validity. The minutes are set
+with the validity in expert mode (0 to 1440). Issued certificates are stored like any other,
 without a private key; the list of connectors counts them.
 
 A connector is served at `/.well-known/est/<label>/` on the web UI's
@@ -531,8 +535,8 @@ A connector is active only when
 
 - its database has a `password` in the `databases` section, so that
   OpenKCA keeps it open with its keys unlocked;
-- its CA is valid and its key is protected by the database, not by a
-  password of its own;
+- its CA is valid, neither it nor a CA above it is revoked, and its key is
+  protected by the database, not by a password of its own;
 - its label is used by no other database; and
 - the request reached OpenKCA, or a trusted proxy in front of it, over TLS.
 
@@ -574,7 +578,8 @@ curl -u est:<password> -H 'Content-Type: application/pkcs10' --data-binary @csr.
 
 ## ACME connectors
 
-An ACME connector (RFC 8555) is an ACMEv2 server for one CA of a database.
+An ACME connector (RFC 8555) is an ACMEv2 server for one CA of a database,
+or for several with [profiles](#profiles).
 certbot, Caddy, Traefik, acme.sh, cert-manager and other ACME clients get
 and renew certificates from it on their own, once they have proven that
 they control the names. Create one on the database's **Connectors** tab
@@ -587,12 +592,80 @@ https://<this server>/acme/<label>/directory
 
 on the web UI's address. A connector is active under the same conditions as
 an [EST connector](#est-connectors): a database with a `password` in the
-configuration, a valid CA whose key the database protects, a label no other
+configuration, at least one profile with a valid CA whose key the database protects, a label no other
 database uses, and TLS. `est.listen` does not serve ACME.
 
 The preset rules suit a home or lab network: names under `.internal` and
-`.local`, wildcards, private IP addresses, certificates valid 90 days. For
+`.local`, wildcards, private IP addresses, certificates valid 90 days, which
+start an hour before they are issued, as with [EST](#est-connectors). For
 other names, change the DNS patterns of the connector.
+
+### Profiles
+
+The section **Issuing CA** of the form has a tab for each profile: a name, a
+CA and a lifetime in hours, days, months or years. Key types, names and
+extensions are the same for all of them. A new connector has one profile,
+`default`; **+** adds more, up to 20.
+
+- **One profile**: clients see no profiles at all, whatever its name, and a
+  profile a client asks for is ignored.
+- **More than one**: the directory lists them
+  (draft-ietf-acme-profiles-03), each with a text such as "Valid for 90
+  days, issued by Home CA", which has the name in the CA's certificate. A
+  client asks for one by name, for instance with certbot's
+  `--preferred-profile pq`. A name that is not offered is refused with
+  `invalidProfile`.
+- **The default** is for clients that name no profile, as most do. Exactly
+  one profile is the default.
+- **Open orders** keep the CA and lifetime their profile had when the client
+  made them, also when the profile is changed or removed. Reject an order to
+  stop that.
+- **A CA that cannot issue** (expired, revoked, in the trash, its key not
+  protected by the database) takes only its profiles out of the directory; the
+  connector's page names them. If it is the default's, orders without a
+  profile are refused: no other CA takes its place.
+
+So one address can serve classic and post-quantum clients: a profile with an
+ECDSA CA as the default, and one with an ML-DSA CA. Allow ML-DSA keys under
+*Key requirements* for the latter.
+
+Removing or renaming a profile, or giving it another CA or a shorter
+lifetime, has clients [renew](#renewal) its certificates early.
+
+CRL, OCSP and CA addresses that OpenKCA publishes are those of the CA that
+signs. Addresses typed by hand into the certificate properties go into the
+certificates of every profile; the form warns when the CAs differ.
+
+### Renewal
+
+A client that supports renewal information (ARI, RFC 9773), such as newer
+versions of certbot, Caddy and lego, asks OpenKCA when to renew a certificate
+and picks a moment in the window it is given. Other clients renew at the
+time they are configured for.
+
+- **Normally** the window starts after two thirds of the lifetime, or after
+  half of it for certificates that live less than ten days. *Clients renew
+  after* in a profile's tab sets another share, from 10 to 90 percent; it
+  also applies to certificates issued before.
+- **Within a day** clients are asked to renew when a profile gets another CA,
+  when its lifetime becomes shorter than what a certificate has left, when it
+  is removed or renamed, and when the CA or one above it is revoked. Undoing
+  the change takes this back. Clients that chose no profile follow the
+  default one, whatever its name; a client that chose one that is gone has to
+  be configured for another.
+- **At once** when the certificate itself is revoked.
+- **By hand** with **Renew early** in the Options menu of the connector, for
+  all certificates or those of a profile, or of an order, for its
+  certificate. This cannot be taken back.
+
+Except for a revoked certificate, clients are not asked early while the
+profile's CA cannot issue. They ask about every 6 hours, more often for
+certificates that live less than six days, so give a change that long to
+reach them. An order's page shows the window, why it is early, and which
+orders replace each other.
+
+The certificates need the extension *Authority key identifier*, which is on
+by default: clients name a certificate by it. The form warns when it is off.
 
 ### How clients prove a name
 
@@ -651,7 +724,11 @@ The connector's page counts them and leads to them, as does its row menu:
   nothing until it is enabled again. Deleting one deletes its orders too;
   its certificates stay, and are revoked only if you ask for it. An
   account's page lists its pre-authorizations; deactivating one closes the
-  open orders that use it.
+  open orders that use it. Account keys can be RSA from 2048 bits, ECDSA on
+  P-256, P-384 or P-521, Ed25519, or post-quantum ML-DSA-44, -65 or -87
+  (RFC 9964), if the client can make them. An existing account changes to
+  another type with the client's key change. A certificate with an ML-DSA
+  key can be revoked with that key, too.
 - **Orders**: accept a pending order to issue without a proof (this is
   logged), reject it, or delete it.
 - **Binding keys (EAB)**: with *Accounts need a binding key* on, a client
@@ -662,6 +739,11 @@ The connector's page counts them and leads to them, as does its row menu:
 Orders and expired pre-authorizations are deleted after 90 days, orders not
 before their certificate has expired, and expired certificates go to the trash after 30 days. Both can be
 changed or switched off for each connector.
+
+A client address can make 600 requests per minute, far more than clients
+need (about ten to twenty per certificate). Beyond that they are answered
+with `rateLimited` and the time to wait. Behind a proxy that is not in
+`general.trusted_proxies` all clients would share one address.
 
 ### Trusting OpenKCA's own HTTPS certificate
 
@@ -719,10 +801,17 @@ directory.
 
 ### Not supported
 
-Renewal information (ARI), certificate profiles, CAA records, and validity
-dates chosen by the client. An order with such dates is refused.
+CAA records, and validity dates chosen by the client. An order with such dates is refused.
 
-### Connectors from 0.23
+### Connectors from earlier versions
+
+ACME and EST connectors made before certificates were backdated start them
+an hour earlier now. Set the minutes to 0 for the old behavior.
+
+The CA and lifetime of an ACME connector become its profile `default`, which
+clients do not notice; open orders go on. *Midnight* is not available for
+ACME any more, and *No well-defined expiration* becomes 100 years, which end
+with the CA.
 
 Connectors made with 0.23 take on the defaults of the settings that are new:
 the system's DNS server is asked first, new clients must accept the terms of

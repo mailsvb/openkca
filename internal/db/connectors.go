@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/mailsvb/openkca/internal/tmpl"
 )
 
 // Connector types.
@@ -27,12 +29,51 @@ type Connector struct {
 	Type     string // ConnectorEST or ConnectorACME
 	Name     string
 	Label    string // URL path segment, unique
-	CAID     int64  // issuing CA certificate, 0 = missing or in the trash
+	CAID     int64  // issuing CA certificate, 0 = missing or in the trash; not for ACME
 	Enabled  bool
 	Config   string // the type's settings as JSON
 	Created  time.Time
 	Modified time.Time
 	LastUsed time.Time // zero = never
+
+	Profiles []ACMEProfile // of an ACME connector, in order
+}
+
+// ACMEProfile is what the clients of an ACME connector can choose from: a CA
+// and a lifetime.
+type ACMEProfile struct {
+	Name     string // unique in the connector, whatever the case
+	Default  bool   // for clients that name none; one of the connector's is
+	CAID     int64  // issuing CA certificate, also while in the trash, 0 = missing
+	Validity tmpl.Validity
+	// RenewPercent is after which share of its lifetime clients should
+	// renew a certificate, 0 for the default.
+	RenewPercent int
+}
+
+// DefaultProfile returns the profile for clients that name none, nil for a
+// connector without profiles.
+func (c *Connector) DefaultProfile() *ACMEProfile {
+	for i := range c.Profiles {
+		if c.Profiles[i].Default {
+			return &c.Profiles[i]
+		}
+	}
+	return nil
+}
+
+// ProfileOf returns the profile of an order that asked for name, nil when
+// that is gone, or the default for one that did not ask.
+func (c *Connector) ProfileOf(name string, asked bool) *ACMEProfile {
+	if !asked {
+		return c.DefaultProfile()
+	}
+	for i := range c.Profiles {
+		if c.Profiles[i].Name == name {
+			return &c.Profiles[i]
+		}
+	}
+	return nil
 }
 
 // Connector returns the connector with the given ID, nil when there is none.
@@ -75,7 +116,42 @@ func loadConnectors(ctx context.Context, tx *sql.Tx, s *Snapshot) error {
 		c.Created, c.Modified, c.LastUsed = parseTime(created), parseTime(modified), parseTime(used)
 		s.Connectors = append(s.Connectors, c)
 	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	rows.Close()
+	rows, err = tx.QueryContext(ctx, `SELECT connector, name, is_default, ca, valid_n, valid_unit, renew_percent FROM acme_profiles ORDER BY connector, position`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var p ACMEProfile
+		var id int64
+		var ca sql.NullInt64
+		if err := rows.Scan(&id, &p.Name, &p.Default, &ca, &p.Validity.N, &p.Validity.Unit, &p.RenewPercent); err != nil {
+			return err
+		}
+		p.CAID = ca.Int64
+		if c := s.Connector(id); c != nil {
+			c.Profiles = append(c.Profiles, p)
+		}
+	}
 	return rows.Err()
+}
+
+// setProfiles replaces a connector's profiles.
+func (t *Tx) setProfiles(ctx context.Context, c *Connector) error {
+	if _, err := t.ExecContext(ctx, "DELETE FROM acme_profiles WHERE connector=?", c.ID); err != nil {
+		return err
+	}
+	for i, p := range c.Profiles {
+		if _, err := t.ExecContext(ctx, `INSERT INTO acme_profiles (connector, position, name, is_default, ca, valid_n, valid_unit, renew_percent)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, c.ID, i, p.Name, p.Default, nullID(p.CAID), p.Validity.N, p.Validity.Unit, p.RenewPercent); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func nullID(id int64) sql.NullInt64 { return sql.NullInt64{Int64: id, Valid: id != 0} }
@@ -104,10 +180,11 @@ func (t *Tx) InsertConnector(ctx context.Context, c *Connector) error {
 		return err
 	}
 	c.UUID, c.Created, c.Modified = u, now, now
-	return nil
+	return t.setProfiles(ctx, c)
 }
 
-// UpdateConnector writes a connector's name, label, CA, state and settings.
+// UpdateConnector writes a connector's name, label, CA, state, settings and
+// profiles.
 func (t *Tx) UpdateConnector(ctx context.Context, c *Connector) error {
 	c.Modified = time.Now()
 	res, err := t.ExecContext(ctx, `UPDATE connectors SET name=?, label=?, ca=?, enabled=?, config=?, modified=? WHERE id=?`,
@@ -115,7 +192,10 @@ func (t *Tx) UpdateConnector(ctx context.Context, c *Connector) error {
 	if err != nil {
 		return labelErr(err)
 	}
-	return oneRow(res, c.ID)
+	if err := oneRow(res, c.ID); err != nil {
+		return err
+	}
+	return t.setProfiles(ctx, c)
 }
 
 // DeleteConnector removes a connector; the certificates it issued stay

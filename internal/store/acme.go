@@ -19,6 +19,8 @@ var (
 	// ErrEABUsed: the external account binding key registered an account
 	// already.
 	ErrEABUsed = errors.New("the external account binding key has been used")
+	// ErrACMEReplaced: another order replaces the certificate already.
+	ErrACMEReplaced = errors.New("the certificate is replaced by another order")
 	// ErrACMEOrders: the account has too many open orders.
 	ErrACMEOrders = errors.New("the account has too many open orders")
 )
@@ -267,11 +269,19 @@ func (h *Handle) DeleteACMEAccount(ctx context.Context, c *db.Connector, a *db.A
 
 // CreateACMEOrder stores a new order of an account that may have at most
 // maxOpen open ones (0: any number). It fails with ErrACMEState when a
-// proof the order uses is not valid any more.
+// proof the order uses is not valid any more, and with ErrACMEReplaced when
+// another order replaces the same certificate.
 func (h *Handle) CreateACMEOrder(ctx context.Context, o *db.ACMEOrder, maxOpen int) error {
 	return h.DB.Write(ctx, func(tx *db.Tx) error {
 		if err := acmeRoom(ctx, tx, o.AccountID, maxOpen); err != nil {
 			return err
+		}
+		if o.Replaces != "" {
+			if by, err := tx.ACME().ReplacedBy(ctx, o.ConnectorID, o.Replaces, time.Now()); err != nil {
+				return err
+			} else if by != nil {
+				return ErrACMEReplaced
+			}
 		}
 		ok, err := tx.ACME().InsertOrder(ctx, o)
 		if err == nil && !ok {
@@ -279,6 +289,72 @@ func (h *Handle) CreateACMEOrder(ctx context.Context, o *db.ACMEOrder, maxOpen i
 		}
 		return err
 	})
+}
+
+// RequestACMERenewal asks clients to renew certificates early: all of the
+// connector's, those whose clients get the profile p, or that of an order,
+// unless they are nil. It returns how many there are.
+func (h *Handle) RequestACMERenewal(ctx context.Context, c *db.Connector, p *db.ACMEProfile, o *db.ACMEOrder) (n int, err error) {
+	what, id := "connector "+c.Label, int64(0)
+	if p != nil {
+		what += ", profile " + p.Name
+	}
+	if o != nil {
+		what, id = acmeText(c, "order", o.UUID)+": "+ACMENames(o.Names), o.ID
+	}
+	err = h.DB.Write(ctx, func(tx *db.Tx) error {
+		if n, err = tx.ACME().RequestRenewal(ctx, c.ID, p, id, time.Now()); err != nil {
+			return err
+		}
+		return tx.Audit(ctx, "acme.renew", 0, fmt.Sprintf("%s, %d certificate(s)", what, n))
+	})
+	return n, err
+}
+
+// markRenewals records which certificates of a connector should be renewed
+// early because its profiles change from those of old to those of c, and
+// takes that back where it no longer holds. What the administrator asked for
+// stays.
+func markRenewals(ctx context.Context, tx *db.Tx, old, c *db.Connector) error {
+	now := time.Now()
+	l, err := tx.ACME().IssuedOrders(ctx, c.ID, now)
+	if err != nil {
+		return err
+	}
+	for _, o := range l {
+		if o.RenewReason == db.RenewManual {
+			continue
+		}
+		was, is := old.ProfileOf(o.Profile, o.Asked), c.ProfileOf(o.Profile, o.Asked)
+		reason := ""
+		if is == nil {
+			if reason = o.RenewReason; was != nil {
+				reason = db.RenewRemoved
+			}
+		} else {
+			// Outlives what is issued now.
+			_, end := is.Validity.Span(now)
+			longer := o.NotAfter.After(end)
+			switch {
+			case is.CAID != o.IssuerID && (was == nil || is.CAID != was.CAID || o.RenewReason == db.RenewCA):
+				reason = db.RenewCA
+			case longer && (was == nil || is.Validity != was.Validity || o.RenewReason == db.RenewLifetime):
+				reason = db.RenewLifetime
+			}
+		}
+		switch {
+		case reason == o.RenewReason:
+			continue
+		case reason == "":
+			err = tx.ACME().SetRenewal(ctx, o.ID, time.Time{}, "")
+		default:
+			err = tx.ACME().SetRenewal(ctx, o.ID, now, reason)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // acmeRoom fails with ErrACMEOrders when an account has maxOpen open orders

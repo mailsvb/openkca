@@ -1,6 +1,53 @@
 {{/* The parts of the connector form only ACME connectors have, and the pages of
      their accounts, orders and binding keys. */}}
 
+{{/* acmeprofiles: the profiles, a tab each. The buttons work without
+     JavaScript; app.js ([data-tabs]) changes tabs on its own. */}}
+{{define "acmeprofiles"}}{{$cf := .Data.CF}}{{$many := gt (len .Data.Tabs) 1}}
+<section class="card" id="profiles" data-tabs>
+  <h2>{{T "connector.col.ca"}}{{template "infobtn" "c-acme_profiles"}}</h2>
+  <input type="hidden" name="p.count" value="{{len .Data.Tabs}}">
+  <input type="hidden" name="p.tab" value="{{$cf.Tab}}" data-tab-open>
+  <div class="tabbar">
+    <div class="tablist" role="tablist" aria-label="{{T "connector.profiles"}}">
+      {{range .Data.Tabs}}<button type="submit" role="tab" id="ptab-{{.Index}}" aria-controls="ppanel-{{.Index}}" aria-selected="{{.Active}}"{{if not .Active}} tabindex="-1"{{end}} name="action" value="tab-{{.Index}}" formnovalidate data-inplace{{if and .Active (eq $cf.Focus "tab")}} data-swap-focus{{end}}><span data-tab-name data-empty="{{T "connector.profiles.new"}}">{{if .P.Name}}{{.P.Name}}{{else}}{{T "connector.profiles.new"}}{{end}}</span><span class="tab-default" title="{{T "connector.profiles.isdefault"}}"{{if not (and $many .P.Default)}} hidden{{end}}>{{template "icon" "check-circle"}}<span class="sr-only">{{T "connector.profiles.isdefault"}}</span></span></button>
+      {{end}}
+    </div>
+    {{if lt (len .Data.Tabs) .Data.MaxProfiles}}<button type="submit" class="icon-button" name="action" value="addprofile" formnovalidate data-inplace aria-label="{{T "connector.profiles.add"}}" title="{{T "connector.profiles.add"}}">{{template "icon" "plus"}}</button>{{end}}
+  </div>
+  {{range .Data.Tabs}}{{$id := print "p-" .Index}}{{$unit := .Unit}}{{$ca := .P.CAID}}
+  <div role="tabpanel" id="ppanel-{{.Index}}" aria-labelledby="ptab-{{.Index}}"{{if not .Active}} hidden{{end}}>
+    <div class="grid-form">
+      <label for="{{$id}}-name">{{T "connector.profiles.name"}}</label>
+      <input type="text" id="{{$id}}-name" name="{{.Prefix}}name" value="{{.P.Name}}" maxlength="64" autocomplete="off" autocapitalize="off" spellcheck="false" data-tab-label{{if and .Active (eq $cf.Focus "name")}} data-swap-focus{{end}}>
+      <label for="{{$id}}-ca">{{T "connector.col.ca"}}</label>
+      <select id="{{$id}}-ca" name="{{.Prefix}}ca">
+        {{range .CAs}}<option value="{{.ID}}"{{if eq $ca .ID}} selected{{end}}>{{.Label}}{{if .Note}} · {{T "connector.ca.unusable"}}{{end}}</option>{{end}}
+      </select>
+      <label for="{{$id}}-n">{{T "connector.profiles.lifetime"}}</label>
+      <div class="inline-fields">
+        <input type="number" id="{{$id}}-n" name="{{.Prefix}}n" value="{{if .P.Validity.N}}{{.P.Validity.N}}{{end}}" min="1" max="100000">
+        <select name="{{.Prefix}}unit" aria-label="{{T "editor.unit"}}">
+          {{range $u := $.Data.Units}}<option value="{{$u.Value}}"{{if eq $unit $u.Value}} selected{{end}}>{{T $u.Label}}</option>{{end}}
+        </select>
+      </div>
+      <label for="{{$id}}-renew">{{T "connector.profiles.renew"}}</label>
+      <div class="inline-fields">
+        <input type="number" id="{{$id}}-renew" name="{{.Prefix}}renew" value="{{if gt .P.RenewPercent 0}}{{.P.RenewPercent}}{{end}}" min="{{$.Data.MinRenew}}" max="{{$.Data.MaxRenew}}" placeholder="{{T "connector.profiles.renew.auto"}}" aria-describedby="{{$id}}-renewunit">
+        <span id="{{$id}}-renewunit">{{T "connector.profiles.renew.unit"}}</span>
+      </div>
+      <span></span>
+      <label class="toggle"><input type="radio" name="p.default" value="{{.Index}}"{{if .P.Default}} checked{{end}}><span class="toggle-track" aria-hidden="true"></span><span>{{T "connector.profiles.default"}}</span></label>
+      {{if $many}}<span></span>
+      <div><button type="submit" class="secondary" name="action" value="rmprofile-{{.Index}}" formnovalidate data-inplace>{{template "icon" "trash"}}{{T "connector.profiles.remove"}}</button></div>{{end}}
+    </div>
+  </div>
+  {{end}}
+  <p class="muted small">{{if $many}}{{T "connector.profiles.many"}}{{else}}{{T "connector.profiles.single"}}{{end}}</p>
+  {{if .Data.NoKeyID}}<p class="warn small" role="note">{{T "connector.profiles.nokeyid"}}</p>{{end}}
+</section>
+{{end}}
+
 {{define "acmefields"}}{{$cf := .Data.CF}}{{$a := $cf.ACME}}
 <section class="card">
   <h2>{{T "connector.acme.accounts"}}{{template "infobtn" "c-acme_accounts"}}</h2>
@@ -128,6 +175,7 @@
     <dt>{{T "acme.col.id"}}</dt><dd class="mono">{{$a.UUID}}</dd>
     <dt>{{T "acme.account.contacts"}}</dt><dd>{{range $a.Contacts}}<div>{{.}}</div>{{else}}{{T "acme.none"}}{{end}}</dd>
     <dt>{{T "acme.col.status"}}</dt><dd>{{T (print "acme.account.status." $a.Status)}}</dd>
+    <dt>{{T "acme.account.keytype"}}</dt><dd>{{$a.KeyType}}</dd>
     <dt>{{T "acme.account.thumbprint"}}</dt><dd class="mono">{{$a.Thumbprint}}</dd>
     <dt>{{T "acme.col.eab"}}</dt><dd>{{if $a.EABName}}{{$a.EABName}}{{else if $a.Binding}}{{T "acme.account.eab.deleted"}}{{else}}{{T "acme.none"}}{{end}}</dd>
     <dt>{{T "acme.account.terms"}}</dt><dd>{{if $a.Terms}}{{T "val.yes"}}{{else}}{{T "val.no"}}{{end}}</dd>
@@ -140,7 +188,7 @@
 </section>
 <section class="card">
   <h2>{{T "acme.orders.title"}}</h2>
-  {{if .Data.Orders}}{{template "acmeordertable" (dict "Rows" .Data.Orders "Base" $base "DB" $db "NoAccount" true)}}{{else}}<p class="muted">{{T "acme.orders.none"}}</p>{{end}}
+  {{if .Data.Orders}}{{template "acmeordertable" (dict "Rows" .Data.Orders "Base" $base "DB" $db "NoAccount" true "Profiles" .Data.HasProfiles)}}{{else}}<p class="muted">{{T "acme.orders.none"}}</p>{{end}}
   {{if .Data.More}}<p><a href="{{$base}}/orders?account={{$a.UUID}}">{{T "acme.orders.all"}}</a></p>{{end}}
 </section>
 <section class="card" id="proofs">
@@ -210,21 +258,23 @@
   <a href="{{index .Data.Filters ""}}"{{if not .Data.Status}} aria-current="true"{{end}}>{{T "acme.orders.every"}}</a>
   {{range .Data.States}}<a href="{{index $.Data.Filters .}}"{{if eq . $.Data.Status}} aria-current="true"{{end}}>{{T (print "acme.status." .)}}</a>{{end}}
 </nav>
-{{template "acmeordertable" (dict "Rows" .Data.Rows "Base" .Data.Base "DB" .DB.Name)}}
+{{template "acmeordertable" (dict "Rows" .Data.Rows "Base" .Data.Base "DB" .DB.Name "Profiles" .Data.HasProfiles)}}
 {{with .Data.Next}}<p><a href="{{.}}">{{T "acme.orders.older"}}</a></p>{{end}}
 {{template "foot" .}}{{end}}
 
-{{/* acmeordertable: orders: Rows, Base (the connector's page), DB, and
-     NoAccount on an account's own page. */}}
-{{define "acmeordertable"}}{{$base := .Base}}{{$db := .DB}}{{$noacc := .NoAccount}}
+{{/* acmeordertable: orders: Rows, Base (the connector's page), DB,
+     NoAccount on an account's own page, and Profiles when the connector has
+     more than one. */}}
+{{define "acmeordertable"}}{{$base := .Base}}{{$db := .DB}}{{$noacc := .NoAccount}}{{$profiles := .Profiles}}
 <div class="tablewrap">
 <table class="list">
-  <thead><tr><th class="col-name">{{T "acme.col.names"}}</th>{{if not $noacc}}<th>{{T "acme.col.account"}}</th>{{end}}<th>{{T "acme.col.status"}}</th><th>{{T "acme.col.created"}}</th><th>{{T "acme.col.expires"}}</th><th>{{T "acme.col.cert"}}</th>{{template "rowmenuth"}}</tr></thead>
+  <thead><tr><th class="col-name">{{T "acme.col.names"}}</th>{{if not $noacc}}<th>{{T "acme.col.account"}}</th>{{end}}{{if $profiles}}<th>{{T "acme.col.profile"}}</th>{{end}}<th>{{T "acme.col.status"}}</th><th>{{T "acme.col.created"}}</th><th>{{T "acme.col.expires"}}</th><th>{{T "acme.col.cert"}}</th>{{template "rowmenuth"}}</tr></thead>
   <tbody>
   {{range .Rows}}
   <tr>
     <td class="col-name"><a href="{{$base}}/orders/{{.UUID}}">{{.Name}}</a></td>
     {{if not $noacc}}<td><a href="{{$base}}/accounts/{{.AccountUUID}}">{{.Account}}</a></td>{{end}}
+    {{if $profiles}}<td>{{.Profile}}</td>{{end}}
     <td>{{template "acmestatus" .Status}}</td>
     <td>{{time .Created}}</td>
     <td>{{time .Expires}}</td>
@@ -232,7 +282,7 @@
     {{template "rowmenu" (dict "ID" .ID "Name" .Name "Href" (print $base "/orders/" .UUID) "Src" (print $base "/orders/" .UUID "/menu"))}}
   </tr>
   {{else}}
-  <tr><td colspan="6" class="muted">{{T "acme.orders.none"}}</td><td></td></tr>
+  <tr><td colspan="{{if $profiles}}7{{else}}6{{end}}" class="muted">{{T "acme.orders.none"}}</td><td></td></tr>
   {{end}}
   </tbody>
 </table>
@@ -290,6 +340,7 @@
   <dl class="props">
     <dt>{{T "acme.col.id"}}</dt><dd class="mono">{{$o.UUID}}</dd>
     <dt>{{T "acme.col.names"}}</dt><dd>{{range $o.Names}}<div class="mono">{{.Value}}</div>{{end}}</dd>
+    {{if .Data.HasProfiles}}<dt>{{T "acme.col.profile"}}</dt><dd>{{$o.Profile}}{{if $o.Open}} <span class="muted small">{{$o.CA}} · {{$o.Lifetime}}</span>{{end}}</dd>{{end}}
     <dt>{{T "acme.col.account"}}</dt><dd><a href="{{$base}}/accounts/{{$o.AccountUUID}}">{{$o.Account}}</a></dd>
     <dt>{{T "acme.col.status"}}</dt><dd>{{T (print "acme.status." $o.Status)}} <span class="muted small">{{T (print "acme.order.help." $o.Status)}}</span></dd>
     {{with $o.Error}}<dt>{{T "acme.col.error"}}</dt><dd>{{.Detail}} <span class="muted small mono">{{.Type}}</span></dd>{{end}}
@@ -298,6 +349,9 @@
     {{if not $o.Finished.IsZero}}<dt>{{T "acme.col.finished"}}</dt><dd>{{time $o.Finished}}</dd>{{end}}
     {{if $o.Serial}}<dt>{{T "acme.col.cert"}}</dt><dd>{{template "acmecert" (dict "O" $o "DB" $db)}}</dd>
     <dt>{{T "cert.serial"}}</dt><dd class="mono">{{$o.Serial}}</dd>{{end}}
+    {{with $o.Renewal}}<dt>{{T "acme.renewal"}}</dt><dd>{{T "acme.renewal.window" (time .Start) (time .End)}}{{with .Reason}} <span class="muted small">{{T (print "acme.renewal." .)}}</span>{{end}}</dd>{{end}}
+    {{if $o.Replaces}}<dt>{{T "acme.order.replaces"}}</dt><dd>{{with $o.Replaced}}<a href="{{$base}}/orders/{{.UUID}}">{{T "acme.order.of" (time .Created)}}</a>{{else}}<span class="muted">{{T "acme.cert.deleted"}}</span>{{end}}</dd>{{end}}
+    {{with $o.ReplacedBy}}<dt>{{T "acme.order.replacedby"}}</dt><dd><a href="{{$base}}/orders/{{.UUID}}">{{T "acme.order.of" (time .Created)}}</a> {{template "acmestatus" .Status}}</dd>{{end}}
   </dl>
 </section>
 {{range .Data.Authorizations}}
@@ -319,6 +373,7 @@
 {{if .Data.P}}<a class="menu-item" href="{{$url}}">{{template "icon" "requests"}}{{T "rowmenu.details"}}</a>{{end}}
 {{if eq $o.Status "pending"}}<a class="menu-item" href="{{$url}}?dialog=accept" data-open-dialog="dlg-{{.Data.P}}accept">{{template "icon" "check-circle"}}{{T "acme.order.accept"}}</a>{{end}}
 {{if $o.Open}}<a class="menu-item" href="{{$url}}?dialog=reject" data-open-dialog="dlg-{{.Data.P}}reject">{{template "icon" "alert-circle"}}{{T "acme.order.reject"}}</a>
+{{end}}{{if $o.Renewable}}<a class="menu-item" href="{{$url}}?dialog=renew" data-open-dialog="dlg-{{.Data.P}}renew">{{template "icon" "refresh"}}{{T "acme.renew"}}</a>
 {{end}}<hr class="menu-sep">
 <a class="menu-item danger" href="{{$url}}?dialog=delete" data-open-dialog="dlg-{{.Data.P}}delete">{{template "icon" "trash"}}{{T "acme.order.delete"}}</a>
 {{end}}
@@ -341,6 +396,15 @@
         {{template "backhidden" .}}
         <p>{{T "acme.order.reject.help"}}</p>
         <div class="dialog-actions"><button type="submit" class="secondary" formmethod="dialog">{{T "dialog.cancel"}}</button><button type="submit" class="danger">{{T "acme.order.reject"}}</button></div>
+      </form>
+{{template "dialogfoot"}}
+{{end}}
+{{if $o.Renewable}}
+{{template "dialoghead" (dict "ID" "renew" "D" $d "Icon" "refresh" "Title" "acme.renew")}}
+      <form method="post" action="{{$url}}/renew">
+        {{template "backhidden" .}}
+        <p>{{T "acme.renew.help.one"}}</p>
+        <div class="dialog-actions"><button type="submit" class="secondary" formmethod="dialog">{{T "dialog.cancel"}}</button><button type="submit">{{T "acme.renew"}}</button></div>
       </form>
 {{template "dialogfoot"}}
 {{end}}

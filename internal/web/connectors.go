@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -30,10 +31,11 @@ import (
 // connectorRow is a connector in the list.
 type connectorRow struct {
 	C        *db.Connector
-	CA       string // the CA's name
+	CA       string // the CAs' names
 	URL      string // path of the connector
 	Page     string // path of its page, "" = none
 	Problem  string // reason code, "" = active
+	Stopped  string // names of the profiles that cannot issue, while others can
 	Issued   int
 	Selected bool // checked, when the delete dialog is shown without JavaScript
 }
@@ -48,7 +50,12 @@ type connectorForm struct {
 	Name    string
 	Label   string
 	Enabled bool
-	CAID    int64
+	CAID    int64 // EST only
+	// The profiles of an ACME connector, which of them is open, and what
+	// gets the focus after a change: "name" or "tab" of the open one.
+	Profiles []db.ACMEProfile
+	Tab      int
+	Focus    string
 	// Password is typed by hand and shown again with the form; "" keeps the
 	// current one (without one, OpenKCA offers to generate it).
 	Password string
@@ -162,6 +169,8 @@ func (s *Server) connectorList(w http.ResponseWriter, r *http.Request) {
 	switch r.URL.Query().Get("notice") {
 	case "deleted":
 		p.Notice, p.NoticeArg = "connector.notice.deleted", r.URL.Query().Get("n")
+	case "renew":
+		p.Notice, p.NoticeArg = "connector.notice.renew", r.URL.Query().Get("n")
 	}
 	if r.URL.Query().Get("error") == "connector.error.delete" {
 		p.Error, p.ErrorArg = "connector.error.delete", r.URL.Query().Get("n")
@@ -199,8 +208,9 @@ func (s *Server) connectorListData(w http.ResponseWriter, r *http.Request, dialo
 		}
 		row := connectorRow{C: c, URL: connectorURLPath(c), Page: detail, Problem: s.connectorProblem(r, snap, c),
 			Issued: len(store.IssuedBy(snap, c.ID)), Selected: slices.Contains(selected, c.ID)}
-		if ca := certByID(snap, c.CAID); ca != nil {
-			row.CA = ca.Name
+		row.CA = connectorCAs(snap, c)
+		if row.Problem == "" {
+			row.Stopped = stoppedProfiles(snap, c)
 		}
 		if !matches(q, c.Name, c.Label, row.URL, row.CA) {
 			continue
@@ -307,13 +317,17 @@ func (s *Server) connectorPage(r *http.Request, c *db.Connector) string {
 	return s.connectorPath(r, "/"+strconv.FormatInt(c.ID, 10))
 }
 
-// newConnectorForm starts a connector: the defaults, the newest usable CA
-// and its default template's extensions and validity, if it has one.
+// newConnectorForm starts a connector: the defaults and the newest usable
+// CA, for ACME in the profile "default".
 func newConnectorForm(snap *db.Snapshot, typ string) *connectorForm {
 	f := &connectorForm{Type: typ, Enabled: true}
 	if typ == db.ConnectorACME {
 		f.ACME = acme.Default()
 		f.Cfg = f.ACME.Rules
+		p := newProfile(snap, time.Now())
+		p.Name, p.Default = "default", true
+		f.Profiles = []db.ACMEProfile{p}
+		return f
 	} else {
 		c := est.Default()
 		c.Auth.User = "est"
@@ -331,7 +345,8 @@ func formFromConnector(c *db.Connector) (*connectorForm, error) {
 	f := &connectorForm{ID: c.ID, Type: c.Type, Name: c.Name, Label: c.Label, Enabled: c.Enabled, CAID: c.CAID}
 	if c.Type == db.ConnectorACME {
 		cfg, err := acme.Parse([]byte(c.Config))
-		f.ACME, f.Cfg = cfg, cfg.Rules
+		f.ACME, f.Cfg, f.Profiles = cfg, cfg.Rules, slices.Clone(c.Profiles)
+		f.fixProfiles()
 		return f, err
 	}
 	cfg, err := est.Parse([]byte(c.Config))
@@ -372,6 +387,7 @@ func parseConnectorForm(r *http.Request, snap *db.Snapshot, base *connectorForm)
 	isACME := f.Type == db.ConnectorACME
 	if isACME {
 		parseACMEFields(r, &f.ACME)
+		f.parseProfiles(r)
 	} else {
 		f.Auth.User, f.Auth.Reenroll = strings.TrimSpace(g("c.user")), on("c.reenroll")
 	}
@@ -438,7 +454,11 @@ func parseConnectorForm(r *http.Request, snap *db.Snapshot, base *connectorForm)
 	ef.Ext.SubAltName = strings.Join(sanRowItems(r), ", ")
 	d := ef.templateData()
 	d.Subject = nil
+	if isACME {
+		d.Validity = defaultACMELifetime // the profiles have theirs
+	}
 	c.Profile = d
+	c.Backdate, _ = strconv.Atoi(strings.TrimSpace(g("c.backdate")))
 	// The purpose or template applied last stays while the properties it
 	// set are as it left them.
 	c.Preset = ""
@@ -576,17 +596,22 @@ func (s *Server) renderConnectorForm(w http.ResponseWriter, r *http.Request, sta
 	if f.Cfg.Preset != "" {
 		presetSigV = presetSig(f.Cfg.Profile)
 	}
+	var tabs []profileTab
+	if isACME {
+		tabs = f.profileTabs(pr.T, snap)
+	}
 	s.render(w, r, status, "connectoredit", &page{Title: "connector.title.edit", Tab: tab, Error: errKey, ExpertForm: "connector", Data: map[string]any{
-		"CF": f, "F": ef, "Action": action, "CAs": cas, "Modes": ruleModes, "Templates": templates, "Profiles": profileIDs,
+		"CF": f, "Tabs": tabs, "MaxProfiles": store.MaxProfiles, "Units": periodUnits, "TypedURLs": typedURLs(f.Cfg, f.Profiles), "NoKeyID": isACME && noKeyID(f.Cfg),
+		"MinRenew": store.MinRenewPercent, "MaxRenew": store.MaxRenewPercent, "F": ef, "Action": action, "CAs": cas, "Modes": ruleModes, "Templates": templates, "Profiles": profileIDs,
 		"Curves": curveNames(), "EdDSA": []string{"Ed25519", "Ed448"}, "MLDSA": mldsaNames(), "SLHDSA": slhdsaNames(), "Composite": compositeNames(),
 		"Hashes": []string{"SHA-256", "SHA-384", "SHA-512"}, "Problems": problems, "Served": s.est.Served(dbSession(r).DBName),
 		"Challenges": acme.ChallengeTypes, "Published": s.published(), "OCSP": len(s.store.OCSPURLs()) > 0, "BaseURLs": s.store.BaseURLs, "KU": pki.KeyUsageNames, "EKU": pki.EKUNames,
 		"NS": pki.NSCertTypeNames, "NoNetscape": snap.Settings["disable_netscape"] == "yes", "Expert": expert,
 		"Sum": ef.summaries(pr.T, snap), "ExpertUsed": ef.expertUsed(pr.T, snap), "Folds": foldState(r, expert),
-		"SANRows": sanRows, "NewRule": blank, "Keys": keys,
+		"SANRows": sanRows, "NewRule": blank, "Keys": keys, "MaxBackdate": issuance.MaxBackdate,
 		"PresetSig": presetSigV, "HideProfile": !expert,
 		"Help": append(connectorHelp(pr.T, f.Type), editorHelp(pr.T, helpOptions{Kind: "template", Published: s.published(), BaseURLs: s.store.BaseURLs,
-			NoNetscape: snap.Settings["disable_netscape"] == "yes", Connector: true})...),
+			NoNetscape: snap.Settings["disable_netscape"] == "yes", Connector: true, ACME: isACME})...),
 	}})
 }
 
@@ -670,6 +695,10 @@ func (s *Server) saveConnector(w http.ResponseWriter, r *http.Request, typ strin
 		s.renderConnectorForm(w, r, http.StatusOK, f, snap, "", nil)
 		return
 	}
+	if f.profileAction(r.PostFormValue("action"), snap) {
+		s.renderConnectorForm(w, r, http.StatusOK, f, snap, "", nil)
+		return
+	}
 	if r.PostFormValue("action") == "summaries" {
 		s.writeJSON(w, http.StatusOK, f.editor(snap).summaries(s.printer(r).T, snap))
 		return
@@ -701,6 +730,9 @@ func (s *Server) saveConnector(w http.ResponseWriter, r *http.Request, typ strin
 		f.Cfg.Profile = ef.templateData()
 		f.Cfg.Profile.Subject, f.Cfg.Profile.Ext.SubAltName = nil, san
 		f.Cfg.Profile.Ext.CA = 2
+		if f.Type == db.ConnectorACME {
+			f.Cfg.Profile.Validity = defaultACMELifetime
+		}
 		f.Cfg.Preset = ""
 		if applied {
 			f.Cfg.Preset = sel
@@ -733,12 +765,13 @@ func (s *Server) saveConnector(w http.ResponseWriter, r *http.Request, typ strin
 	case !store.ValidConnectorLabel(f.Label):
 		s.renderConnectorForm(w, r, http.StatusBadRequest, f, snap, "connector.err.label", nil)
 		return
-	case f.CAID == 0 || store.ConnectorCAProblem(snap, &db.Connector{CAID: f.CAID}, time.Now()) != "":
+	case f.Type != db.ConnectorACME && store.CAProblem(snap, f.CAID, time.Now()) != "":
 		s.renderConnectorForm(w, r, http.StatusBadRequest, f, snap, "connector.err.ca", nil)
 		return
 	}
 	problems := f.validate()
 	if f.Type == db.ConnectorACME {
+		problems = append(f.checkProfiles(s.printer(r).T, snap), problems...)
 		for _, a := range unmetSubject(snap, f.Cfg.Subject.Rules) {
 			problems = append(problems, s.printer(r).T("connector.acme.err.mandatory", a))
 		}
@@ -775,6 +808,7 @@ func (s *Server) saveConnector(w http.ResponseWriter, r *http.Request, typ strin
 		c = &cc
 	}
 	c.Name, c.Label, c.CAID, c.Enabled, c.Config = f.Name, f.Label, f.CAID, f.Enabled, string(cfg)
+	c.Profiles = f.Profiles
 	action := ""
 	if existing != nil && (f.Password != "" || generated != "") {
 		action = "connector.password"
@@ -833,20 +867,39 @@ func (s *Server) renderConnector(w http.ResponseWriter, r *http.Request, id int6
 			return
 		}
 		cfg, _ := acme.Parse([]byte(c.Config))
+		data["Profiles"] = profileViews(s.printer(r).T, snap, c)
+		data["TypedURLs"], data["NoKeyID"] = typedURLs(cfg.Rules, c.Profiles), noKeyID(cfg.Rules)
+		if data["Problem"] == "" {
+			data["Stopped"] = stoppedProfiles(snap, c)
+		}
 		data["PublicDNS"], data["URL"] = cfg.InternalNamesPublicDNS(), s.acme.BaseURL(r)+connectorURLPath(c)
 	} else if password != "" {
 		cfg, _ := est.Parse([]byte(c.Config))
 		data["User"] = cfg.Auth.User
 	}
-	// ?dialog=delete shows the delete dialog open, with the error of a
-	// failed attempt inside it.
-	if r.Method == http.MethodGet && r.URL.Query().Get("dialog") == "delete" {
-		data["Dialog"] = "delete"
-		if e := r.URL.Query().Get("error"); e == "connector.err.confirm" {
-			data["DialogError"] = e
+	p := &page{Title: "connector.title", Tab: "connectors", Data: data}
+	if r.Method == http.MethodGet {
+		q := r.URL.Query()
+		connectorDialog(q, data)
+		if q.Get("notice") == "renew" {
+			p.Notice, p.NoticeArg = "connector.notice.renew", q.Get("n")
 		}
 	}
-	s.render(w, r, http.StatusOK, "connector", &page{Title: "connector.title", Tab: "connectors", Data: data})
+	s.render(w, r, http.StatusOK, "connector", p)
+}
+
+// connectorDialog opens the dialog the address names, that for deleting
+// with the error of a failed attempt inside it.
+func connectorDialog(q url.Values, data map[string]any) {
+	switch d := q.Get("dialog"); d {
+	case "delete":
+		if e := q.Get("error"); e == "connector.err.confirm" {
+			data["DialogError"] = e
+		}
+		data["Dialog"] = d
+	case "renew":
+		data["Dialog"] = d
+	}
 }
 
 // acmeCounts adds how many accounts, orders and binding keys an ACME
@@ -878,12 +931,7 @@ func (s *Server) connectorMenu(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if q.Get("dialog") == "delete" {
-		data["Dialog"] = "delete"
-		if e := q.Get("error"); e == "connector.err.confirm" {
-			data["DialogError"] = e
-		}
-	}
+	connectorDialog(q, data)
 	s.render(w, r, http.StatusOK, "connectorrowmenu", &page{Tab: "connectors", Data: data})
 }
 

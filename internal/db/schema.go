@@ -49,8 +49,11 @@ const ApplicationID = 0x6f6b6331
 // order (newAuthz) and the rounds in which challenges are checked; schema
 // 7 the audit log's outcome, actor, data and hash chain (package audit);
 // schema 8 the OCSP responders and what a CA answers about unknown
-// certificates; schema 9 indexes for databases with many certificates.
-const Schema = 9
+// certificates; schema 9 indexes for databases with many certificates;
+// schema 10 the profiles of ACME connectors, which hold their CAs, and what
+// an order was promised; schema 11 when ACME clients should renew and which
+// certificate an order replaces.
+const Schema = 11
 
 var ddl = []string{
 	`CREATE TABLE settings (
@@ -173,7 +176,7 @@ func Create(ctx context.Context, db *sql.DB, settings map[string]string, methods
 		return err
 	}
 	defer sqlTx.Rollback()
-	for _, stmt := range slices.Concat(ddl, audit.DDL, acmeDDL, acmeAuthzDDL, []string{ocspDDL, ocspIndexDDL}, indexDDL) {
+	for _, stmt := range slices.Concat(ddl, audit.DDL, acmeDDL, acmeAuthzDDL, []string{ocspDDL, ocspIndexDDL}, indexDDL, acmeProfilesDDL, acmeRenewalDDL) {
 		if _, err := sqlTx.ExecContext(ctx, stmt); err != nil {
 			return fmt.Errorf("db: create: %w", err)
 		}
@@ -553,6 +556,89 @@ func migrateIndexes(ctx context.Context, t *Tx) error {
 	return nil
 }
 
+// acmeProfilesDDL creates the profiles of the ACME connectors: the CA and the
+// lifetime of the certificates a client gets with each. An ACME connector
+// has at least one, and exactly one default; its own ca is not used. An
+// order keeps the name, CA and lifetime of its profile as they were when it
+// was made. valid_n and valid_unit are a tmpl.Validity.
+var acmeProfilesDDL = []string{
+	`CREATE TABLE acme_profiles (
+		connector  INTEGER NOT NULL REFERENCES connectors (id) ON DELETE CASCADE,
+		position   INTEGER NOT NULL,
+		name       TEXT NOT NULL COLLATE NOCASE,
+		is_default INTEGER NOT NULL DEFAULT 0,
+		ca         INTEGER REFERENCES items (id) ON DELETE SET NULL,
+		valid_n    INTEGER NOT NULL CHECK (valid_n > 0),
+		valid_unit INTEGER NOT NULL CHECK (valid_unit BETWEEN 0 AND 3),
+		PRIMARY KEY (connector, position),
+		UNIQUE (connector, name)
+	) WITHOUT ROWID`,
+	`CREATE UNIQUE INDEX acme_profiles_default ON acme_profiles (connector) WHERE is_default`,
+	`CREATE INDEX acme_profiles_ca ON acme_profiles (ca)`,
+	`ALTER TABLE acme_orders ADD COLUMN profile TEXT NOT NULL DEFAULT ''`,
+	`ALTER TABLE acme_orders ADD COLUMN ca INTEGER REFERENCES items (id) ON DELETE SET NULL`,
+	`ALTER TABLE acme_orders ADD COLUMN valid_n INTEGER NOT NULL DEFAULT 0`,
+	`ALTER TABLE acme_orders ADD COLUMN valid_unit INTEGER NOT NULL DEFAULT 0`,
+	`CREATE INDEX acme_orders_ca ON acme_orders (ca)`,
+}
+
+// migrateProfiles upgrades schema 9 to 10: every ACME connector gets the
+// profile "default" with its CA and lifetime, which its orders keep. No
+// expiry becomes 100 years, which end with the CA; the lifetime left in the
+// settings, which is not used any more, is that of new connectors.
+func migrateProfiles(ctx context.Context, t *Tx) error {
+	const setting = `(CASE WHEN json_valid(config) THEN json_extract(config, '$.profile.Validity.%s') END)`
+	n, unit, forever := fmt.Sprintf(setting, "N"), fmt.Sprintf(setting, "Unit"), fmt.Sprintf(setting, "NoExpiry")
+	for _, stmt := range slices.Concat(acmeProfilesDDL, []string{
+		`INSERT INTO acme_profiles (connector, position, name, is_default, ca, valid_n, valid_unit)
+			SELECT id, 0, 'default', 1, ca,
+				CASE WHEN ` + forever + ` THEN 100 WHEN ` + n + ` > 0 THEN ` + n + ` ELSE 90 END,
+				CASE WHEN ` + forever + ` THEN 2 WHEN ` + n + ` > 0 AND ` + unit + ` BETWEEN 0 AND 3 THEN ` + unit + ` ELSE 0 END
+			FROM connectors WHERE type='acme'`,
+		`UPDATE acme_orders SET profile='default'`,
+		`UPDATE acme_orders SET (ca, valid_n, valid_unit) =
+			(SELECT p.ca, p.valid_n, p.valid_unit FROM acme_profiles p WHERE p.connector = acme_orders.connector)
+			WHERE status IN ('pending', 'ready')`,
+		`UPDATE connectors SET ca=NULL, config=CASE WHEN json_valid(config) THEN
+				json_set(config, '$.profile.Validity', json('{"N":90,"Unit":0,"Midnight":false,"NoExpiry":false}')) ELSE config END
+			WHERE type='acme'`,
+	}) {
+		if _, err := t.ExecContext(ctx, stmt); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// acmeRenewalDDL adds what clients are told about renewing (RFC 9773): the
+// share of its lifetime after which a profile's certificates are renewed,
+// in percent, 0 for the default. An order has whether its client asked for
+// the profile by name (else it follows the default), the certificate it
+// replaces (its ID of RFC 9773, 4.1), and since when and why its own
+// certificate should be renewed early (see RenewRemoved and so on).
+var acmeRenewalDDL = []string{
+	`ALTER TABLE acme_profiles ADD COLUMN renew_percent INTEGER NOT NULL DEFAULT 0`,
+	`ALTER TABLE acme_orders ADD COLUMN asked INTEGER NOT NULL DEFAULT 0`,
+	`ALTER TABLE acme_orders ADD COLUMN replaces TEXT NOT NULL DEFAULT ''`,
+	`ALTER TABLE acme_orders ADD COLUMN renew_from TEXT`,
+	`ALTER TABLE acme_orders ADD COLUMN renew_reason TEXT NOT NULL DEFAULT ''`,
+	`CREATE INDEX acme_orders_replaces ON acme_orders (connector, replaces) WHERE replaces <> ''`,
+}
+
+// migrateRenewals upgrades schema 10 to 11. Orders with another profile than
+// the default must have asked for it.
+func migrateRenewals(ctx context.Context, t *Tx) error {
+	for _, stmt := range slices.Concat(acmeRenewalDDL, []string{
+		`UPDATE acme_orders SET asked=1 WHERE profile <> '' AND NOT EXISTS (SELECT 1 FROM acme_profiles p
+			WHERE p.connector = acme_orders.connector AND p.is_default AND p.name = acme_orders.profile)`,
+	}) {
+		if _, err := t.ExecContext(ctx, stmt); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // A migration step upgrades a database by one schema version, inside the
 // transaction Migrate runs it in.
 type step func(ctx context.Context, t *Tx) error
@@ -560,7 +646,7 @@ type step func(ctx context.Context, t *Tx) error
 // steps upgrade schema MinMigratable+i to MinMigratable+i+1. Append a
 // step for every schema change (and raise Schema to match); a reset before
 // the first release empties the list again.
-var steps = []step{migrateConnectors, migrateServerPasskey, migrateBackground, migrateACME, migrateProofs, migrateAudit, migrateOCSP, migrateIndexes}
+var steps = []step{migrateConnectors, migrateServerPasskey, migrateBackground, migrateACME, migrateProofs, migrateAudit, migrateOCSP, migrateIndexes, migrateProfiles, migrateRenewals}
 
 // MinMigratable is the oldest OpenKCA schema Migrate upgrades.
 const MinMigratable = 1

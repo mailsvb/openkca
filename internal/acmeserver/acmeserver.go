@@ -54,6 +54,7 @@ type Handler struct {
 	opt      Options
 	find     *connector.Finder
 	nonces   nonces
+	requests requestLimit  // all requests per client IP
 	badSigs  *auth.Limiter // refused signatures per client IP
 	accounts *auth.Limiter // new accounts per client IP
 	wake     chan struct{} // tells Run that a challenge waits to be checked
@@ -84,6 +85,7 @@ func validConfig(config string) bool {
 
 // Sweep forgets what the rate limits counted before their windows.
 func (h *Handler) Sweep() {
+	h.requests.sweep(h.now())
 	h.badSigs.Sweep()
 	h.accounts.Sweep()
 }
@@ -202,10 +204,14 @@ func (q *request) serve(label string) error {
 	if !q.h.opt.Secure(q.Request) {
 		return fail(http.StatusForbidden, "malformed", "ACME requires HTTPS")
 	}
+	if wait := q.h.requests.take(auth.ClientKey(q.h.opt.ClientIP(q.Request)), q.h.now()); wait > 0 {
+		q.w.Header().Set("Replay-Nonce", q.h.nonces.make(q.h.now()))
+		return rateLimited("too many requests, try again later", wait)
+	}
 	name, rest, _ := strings.Cut(q.path, "/")
 	id, sub, _ := strings.Cut(rest, "/")
 	res, signed := resources[name]
-	plain := (q.path == "directory" || q.path == "new-nonce") && !signed
+	plain := q.path == "directory" || q.path == "new-nonce" || name == "renewal-info" && rest != ""
 	if !plain && (!signed || res.id != (id != "") || !res.id && rest != "") {
 		return notFound()
 	}
@@ -232,6 +238,9 @@ func (q *request) serve(label string) error {
 	if q.path == "directory" {
 		return q.directory()
 	}
+	if name == "renewal-info" {
+		return q.renewalInfo(rest)
+	}
 	q.w.Header().Set("Link", `<`+q.url("directory")+`>;rel="index"`)
 	q.w.Header().Set("Replay-Nonce", q.h.nonces.make(q.h.now()))
 	if q.path == "new-nonce" {
@@ -249,6 +258,9 @@ func (q *request) serve(label string) error {
 // directory lists the resources (RFC 8555, 7.1.1).
 func (q *request) directory() error {
 	meta := map[string]any{"externalAccountRequired": q.cfg.EAB, "termsOfService": q.h.TermsURL(q.Request, q.cfg)}
+	if q.hasProfiles() {
+		meta["profiles"] = q.profiles()
+	}
 	return q.reply(http.StatusOK, map[string]any{
 		"newNonce":   q.url("new-nonce"),
 		"newAccount": q.url("new-account"),
@@ -256,7 +268,9 @@ func (q *request) directory() error {
 		"newOrder":   q.url("new-order"),
 		"revokeCert": q.url("revoke-cert"),
 		"keyChange":  q.url("key-change"),
-		"meta":       meta,
+		// Anybody may ask, without a signature (RFC 9773, 4.1).
+		"renewalInfo": q.url("renewal-info"),
+		"meta":        meta,
 	})
 }
 

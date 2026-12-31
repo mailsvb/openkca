@@ -1942,7 +1942,9 @@ window.okcaSmall = window.matchMedia("(max-width: 900px), (max-height: 540px)");
     main.dispatchEvent(new CustomEvent("htmx:afterSwap", { bubbles: true, detail: { target: main, elt: main } }));
     document.dispatchEvent(new CustomEvent("htmx:afterSettle", { detail: { target: main, elt: main } }));
     var again = isSwitch ? document.querySelector(".appbar .expert-switch") : document.querySelectorAll(sel)[nth];
-    if (again) { again.focus({ preventScroll: true }); }
+    // A field the answer marks ([data-swap-focus]) goes before the button.
+    var want = main.querySelector("[data-swap-focus]") || again;
+    if (want) { want.focus({ preventScroll: true }); }
   }
   document.addEventListener("submit", function (ev) {
     var form = ev.target, by = ev.submitter;
@@ -1975,6 +1977,61 @@ window.okcaSmall = window.matchMedia("(max-width: 900px), (max-height: 540px)");
       plain(form, by);
     });
   });
+})();
+
+// Tabs inside a form ([data-tabs], the profiles of an ACME connector): they
+// change without asking the server, which draws the same when it is asked
+// (a tab is a submit button). Every panel is sent; [data-tab-open] says
+// which one is open. A tab shows the name typed in its panel and which one
+// is the default. A field the browser refuses opens its tab.
+(function () {
+  "use strict";
+  function tabsOf(box) { return Array.from(box.querySelectorAll("[role=tab]")); }
+  function open(box, tab, focus) {
+    tabsOf(box).forEach(function (t, i) {
+      var on = t === tab, panel = document.getElementById(t.getAttribute("aria-controls"));
+      t.setAttribute("aria-selected", on ? "true" : "false");
+      if (on) { t.removeAttribute("tabindex"); } else { t.setAttribute("tabindex", "-1"); }
+      if (panel) { panel.hidden = !on; }
+      if (on) { box.querySelector("[data-tab-open]").value = i; }
+    });
+    tab.scrollIntoView({ block: "nearest", inline: "nearest" });
+    if (focus) { tab.focus({ preventScroll: true }); }
+  }
+  function tabOf(el) {
+    var panel = el.closest && el.closest("[data-tabs] [role=tabpanel]");
+    return panel ? document.getElementById(panel.getAttribute("aria-labelledby")) : null;
+  }
+  document.addEventListener("click", function (ev) {
+    var tab = ev.target.closest && ev.target.closest("[data-tabs] [role=tab]");
+    if (!tab) { return; }
+    ev.preventDefault();
+    open(tab.closest("[data-tabs]"), tab, true);
+  });
+  document.addEventListener("keydown", function (ev) {
+    var tab = ev.target.closest && ev.target.closest("[data-tabs] [role=tab]");
+    if (!tab || ev.altKey || ev.ctrlKey || ev.metaKey) { return; }
+    var box = tab.closest("[data-tabs]"), l = tabsOf(box), i = l.indexOf(tab);
+    var to = { ArrowRight: i + 1, ArrowLeft: i - 1 + l.length, Home: 0, End: l.length - 1 }[ev.key];
+    if (to === undefined) { return; }
+    ev.preventDefault();
+    open(box, l[to % l.length], true);
+  });
+  document.addEventListener("input", function (ev) {
+    if (!ev.target.matches || !ev.target.matches("[data-tab-label]")) { return; }
+    var tab = tabOf(ev.target), name = tab && tab.querySelector("[data-tab-name]");
+    if (name) { name.textContent = ev.target.value.trim() || name.getAttribute("data-empty"); }
+  });
+  document.addEventListener("change", function (ev) {
+    var tab = ev.target.matches && ev.target.matches("[data-tabs] input[type=radio]") && tabOf(ev.target);
+    if (!tab) { return; }
+    var l = tabsOf(tab.closest("[data-tabs]"));
+    l.forEach(function (t) { t.querySelector(".tab-default").hidden = l.length < 2 || t !== tab; });
+  });
+  document.addEventListener("invalid", function (ev) {
+    var tab = tabOf(ev.target);
+    if (tab && tab.getAttribute("aria-selected") !== "true") { open(tab.closest("[data-tabs]"), tab, false); }
+  }, true);
 })();
 
 // Forms that need the user to prove who they are first. data-auth: a
@@ -2289,7 +2346,8 @@ window.okcaSmall = window.matchMedia("(max-width: 900px), (max-height: 540px)");
 // 23:59:59 (editor.go snapMidnight, as the page is drawn). Turned off, a
 // field it changed gets its earlier time back. "No well-defined
 // expiration" disables the period and the explicit end ([data-expiry]);
-// they are still sent, so that a template keeps its period.
+// they are still sent, so that a template keeps its period. A period in
+// hours has no midnight: its switch is off then.
 (function () {
   "use strict";
   var TIMES = { start: "00:00", end: "23:59:59" };
@@ -2328,6 +2386,11 @@ window.okcaSmall = window.matchMedia("(max-width: 900px), (max-height: 540px)");
       midnight(el);
     } else if (el.matches("[data-noexpiry-switch]")) {
       expiry(el);
+    } else if (el.matches("[data-validunit]") && el.form) {
+      var m = el.form.querySelector("[data-midnight-switch]");
+      if (!m) { return; }
+      m.disabled = el.value === "h";
+      if (m.disabled && m.checked) { m.checked = false; midnight(m); }
     } else if (el.matches("[data-midnight]") && el.form) {
       var sw = el.form.querySelector("[data-midnight-switch]");
       if (sw && sw.checked) { snap(el); }

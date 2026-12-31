@@ -6,6 +6,7 @@ import (
 	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/hmac"
+	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha256"
@@ -33,6 +34,8 @@ func jwkOf(t *testing.T, key crypto.Signer) string {
 		return fmt.Sprintf(`{"kty":"EC","crv":%q,"y":%q,"x":%q}`, k.Curve.Params().Name, enc(b[1+n:]), enc(b[1:1+n]))
 	case ed25519.PublicKey:
 		return fmt.Sprintf(`{"kty":"OKP","crv":"Ed25519","x":%q}`, enc(k))
+	case *mldsa.PublicKey:
+		return fmt.Sprintf(`{"kty":"AKP","pub":%q,"alg":%q}`, enc(k.Bytes()), k.Parameters())
 	}
 	t.Fatal("key type")
 	return ""
@@ -53,6 +56,8 @@ func sign(t *testing.T, key crypto.Signer, alg, header, payload string) []byte {
 		}
 		n := (k.Curve.Params().BitSize + 7) / 8
 		sig = append(r.FillBytes(make([]byte, n)), s.FillBytes(make([]byte, n))...)
+	} else if k, ok := key.(*mldsa.PrivateKey); ok {
+		sig, err = k.Sign(rand.Reader, []byte(input), &mldsa.Options{})
 	} else if _, ok := key.(ed25519.PrivateKey); ok {
 		sig, err = key.Sign(nil, []byte(input), crypto.Hash(0))
 	} else {
@@ -80,12 +85,27 @@ func TestJWS(t *testing.T) {
 	}
 	_, edKey, _ := ed25519.GenerateKey(rand.Reader)
 	keys := map[string]crypto.Signer{"RS256": rsaKey, "ES256": ec(elliptic.P256()), "ES384": ec(elliptic.P384()),
-		"ES512": ec(elliptic.P521()), "EdDSA": edKey}
+		"ES512": ec(elliptic.P521()), "EdDSA": edKey, "Ed25519": edKey}
+	types := map[string]string{"RS256": "RSA 2048", "ES256": "ECDSA P-256", "ES384": "ECDSA P-384", "ES512": "ECDSA P-521", "EdDSA": "Ed25519", "Ed25519": "Ed25519"}
+	for name, set := range mldsaSets {
+		if keys[name], err = mldsa.GenerateKey(set); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(keys) != len(Algorithms) {
+		t.Errorf("%d algorithms tested, %d accepted", len(keys), len(Algorithms))
+	}
 	for alg, key := range keys {
+		if types[alg] == "" {
+			types[alg] = alg
+		}
 		raw := jwkOf(t, key)
 		k, err := ParseJWK([]byte(raw))
 		if err != nil {
 			t.Fatalf("%s: %v", alg, err)
+		}
+		if k.Type() != types[alg] {
+			t.Errorf("%s: a key of type %q", alg, k.Type())
 		}
 		if again, err := ParseJWK([]byte(k.JSON)); err != nil || again.Thumbprint != k.Thumbprint || len(k.SPKI()) == 0 {
 			t.Errorf("%s: canonical form: %v", alg, err)
@@ -106,7 +126,13 @@ func TestJWS(t *testing.T) {
 		if err := j.Verify(k); !errors.Is(err, ErrSignature) {
 			t.Errorf("%s: no signature: %v", alg, err)
 		}
-		for _, other := range []string{"none", "HS256", "PS256", ""} {
+		others := []string{"none", "HS256", "PS256", "ML-DSA-128", ""}
+		for _, a := range Algorithms {
+			if types[a] != types[alg] {
+				others = append(others, a)
+			}
+		}
+		for _, other := range others {
 			j.Alg = other
 			if err := j.Verify(k); !errors.Is(err, ErrAlgorithm) {
 				t.Errorf("%s key, algorithm %q: %v", alg, other, err)
@@ -120,6 +146,24 @@ func TestThumbprint(t *testing.T) {
 	k, err := ParseJWK([]byte(`{"kty":"RSA","n":"0vx7agoebGcQSuuPiLJXZptN9nndrQmbXEps2aiAFbWhM78LhWx4cbbfAAtVT86zwu1RK7aPFFxuhDR1L6tSoc_BJECPebWKRXjBZCiFV4n3oknjhMstn64tZ_2W-5JsGY4Hc5n9yBXArwl93lqt7_RN5w6Cf0h4QyQ5v-65YGjQR0_FDW2QvzqY368QQMicAtaSqzs8KJZgnYb9c7d0zgdAZHzu6qMQvRL5hajrn1n91CbOpbISD08qNLyrdkt-bFTWhAI4vMQFh6WeZu0fM4lFd2NcRwr3XPksINHaQ-G_xBniIqbw0Ls1jF44-csFCur-kEgU8awapJzKnqDKgw","e":"AQAB","alg":"RS256","kid":"2011-04-29"}`))
 	if err != nil || k.Thumbprint != "NzbLsXh8uDCcd-6MNwXF4W_7noWXFZAfHkxZsRGC9Xs" {
 		t.Errorf("thumbprint: %+v %v", k, err)
+	}
+}
+
+// TestThumbprintMLDSA uses the example keys of RFC 9964, appendix A, made
+// from a seed of zeros.
+func TestThumbprintMLDSA(t *testing.T) {
+	for name, want := range map[string]string{
+		"ML-DSA-44": "T4xl70S7MT6Zeq6r9V9fPJGVn76wfnXJ21-gyo0Gu6o",
+		"ML-DSA-65": "Suiu29qbfuaBaR4Ats-c6XQBePB_OpAxAwcTR_0KXVM",
+		"ML-DSA-87": "tRn1JNIkgMsABVQBlXeDHxAIcclh-2IX0UdDEzPt5XU",
+	} {
+		key, err := mldsa.NewPrivateKey(mldsaSets[name], make([]byte, mldsa.PrivateKeySize))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if k, err := ParseJWK([]byte(jwkOf(t, key))); err != nil || k.Thumbprint != want {
+			t.Errorf("%s: %+v %v", name, k, err)
+		}
 	}
 }
 
@@ -139,6 +183,16 @@ func TestParseJWKRefused(t *testing.T) {
 		"empty":     `{}`,
 		"no object": `7`,
 	}
+	pq, err := mldsa.GenerateKey(mldsa.MLDSA65())
+	if err != nil {
+		t.Fatal(err)
+	}
+	akp := jwkOf(t, pq)
+	bad["ML-DSA private"] = strings.Replace(akp, "{", `{"priv":"AAAA",`, 1)
+	bad["ML-DSA of another size"] = strings.Replace(akp, "ML-DSA-65", "ML-DSA-87", 1)
+	bad["AKP without algorithm"] = strings.Replace(akp, `,"alg":"ML-DSA-65"`, "", 1)
+	bad["AKP of another algorithm"] = strings.Replace(akp, "ML-DSA-65", "SLH-DSA-SHA2-128s", 1)
+	bad["AKP without key"] = `{"kty":"AKP","alg":"ML-DSA-65"}`
 	if small != nil {
 		bad["RSA 1024"] = jwkOf(t, small)
 	}

@@ -39,7 +39,7 @@ type editorForm struct {
 	Hash       string
 	NotBefore  string // datetime-local, UTC
 	ValidN     int
-	ValidUnit  string // "d", "m", "y"
+	ValidUnit  string // "h", "d", "m", "y"
 	NotAfter   string // optional explicit end
 	Midnight   bool
 	NoExpiry   bool
@@ -264,7 +264,8 @@ func parseEditor(r *http.Request, kind string, snap *db.Snapshot) *editorForm {
 	if _, ok := r.PostForm["validunit"]; ok {
 		f.ValidUnit = g("validunit")
 	}
-	f.Midnight, f.NoExpiry = on("midnight"), on("noexpiry")
+	// Midnight has no meaning for hours; the form switches it off.
+	f.Midnight, f.NoExpiry = on("midnight") && f.ValidUnit != "h", on("noexpiry")
 	f.Source, _ = strconv.Atoi(g("source"))
 	e := &f.Ext
 	e.CA, _ = strconv.Atoi(g("ca"))
@@ -301,7 +302,7 @@ func parseEditor(r *http.Request, kind string, snap *db.Snapshot) *editorForm {
 	return f
 }
 
-var unitByIndex = []string{"d", "m", "y"}
+var unitByIndex = []string{tmpl.Days: "d", tmpl.Months: "m", tmpl.Years: "y", tmpl.Hours: "h"}
 
 // applyTemplate copies a template's subject and/or extensions and validity
 // into the editor.
@@ -320,16 +321,14 @@ func (f *editorForm) applyTemplate(d *store.TemplateData, subject, ext bool) {
 	}
 }
 
+// unitIndex is the unit of a tmpl.Validity for one of the form, days for an
+// unknown one.
+func unitIndex(unit string) int { return max(0, slices.Index(unitByIndex, unit)) }
+
 // templateData converts the form into a template.
 func (f *editorForm) templateData() store.TemplateData {
-	unit := 0
-	for i, u := range unitByIndex {
-		if u == f.ValidUnit {
-			unit = i
-		}
-	}
 	return store.TemplateData{ID: f.ID, Name: f.Name, Comment: f.Comment, Subject: f.subject(), Ext: f.Ext,
-		Validity: tmpl.Validity{N: f.ValidN, Unit: unit, Midnight: f.Midnight, NoExpiry: f.NoExpiry}}
+		Validity: tmpl.Validity{N: f.ValidN, Unit: unitIndex(f.ValidUnit), Midnight: f.Midnight, NoExpiry: f.NoExpiry}}
 }
 
 // snapMidnight shows the times that midnight issues with: not before at
@@ -398,7 +397,7 @@ func (f *editorForm) params() (store.IssueParams, error) {
 			return p, fmt.Errorf("not after: %w", err)
 		}
 	} else {
-		_, na = tmpl.Validity{N: f.ValidN, Unit: map[string]int{"m": 1, "y": 2}[f.ValidUnit]}.Span(nb)
+		_, na = tmpl.Validity{N: f.ValidN, Unit: unitIndex(f.ValidUnit)}.Span(nb)
 	}
 	if f.Midnight { // from 00:00:00 to 23:59:59
 		nb = time.Date(nb.Year(), nb.Month(), nb.Day(), 0, 0, 0, 0, time.UTC)
@@ -520,8 +519,8 @@ func similar(f *editorForm, snap *db.Snapshot, id int64) {
 		f.Ext = pki.SpecWithAdvanced(c.Extensions)
 		f.Ext.PubCDP, f.Ext.PubAIA, f.Ext.PubOCSP = pubCDP, pubAIA, pubOCSP
 		f.Hash = pki.HashChoice(c.Raw)
-		days := int(c.NotAfter.Sub(c.NotBefore).Hours()/24 + 0.5)
-		f.ValidN, f.ValidUnit = days, "d"
+		n, unit := tmpl.PeriodOf(c.NotBefore, c.NotAfter)
+		f.ValidN, f.ValidUnit = n, unitByIndex[unit]
 		f.NoExpiry = c.NotAfter.Year() == 9999
 		keyType = pki.DescribePublicKey(c.RawSubjectPublicKeyInfo).Algorithm
 		if keyType == "RSA" {
