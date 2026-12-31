@@ -180,7 +180,7 @@
   brainpool and more; the signature hash, issuer alternative names, name
   constraints, OCSP must-staple, further extensions and Netscape
   extensions show too (values they hold are kept and pointed out while
-  hidden). Composite keys are marked as drafts.
+  hidden). Composite ML-KEM keys are marked as drafts.
 - The signature hash follows the signing key by default (SHA-256 for
   P-256 and RSA up to 4096 bit, SHA-384 for P-384, SHA-512 for P-521);
   serial numbers are 128 bit random. Imported databases with the
@@ -189,8 +189,8 @@
   (P-256/384/521, brainpoolP256r1/384r1/512r1, secp256k1), Ed25519, Ed448,
   X25519 and X448 keys, and the post-quantum ML-DSA (FIPS 204), SLH-DSA
   (FIPS 205, all twelve parameter sets), ML-KEM (FIPS 203), Composite
-  ML-DSA and Composite ML-KEM keys (draft-ietf-lamps-pq-composite-sigs and
-  -kem); give keys their own password or reset it; check that a private
+  ML-DSA (RFC 10073) and Composite ML-KEM keys
+  (draft-ietf-lamps-pq-composite-kem); give keys their own password or reset it; check that a private
   key matches its public key. Brainpool and secp256k1 keys are computed
   with Go's generic, not constant-time elliptic curve code.
 - Every key that can sign signs certificates, requests and CRLs; RSA keys
