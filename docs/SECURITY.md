@@ -228,6 +228,10 @@
     keys) do in any case. OpenKCA does not require ML-DSA of clients.
   - Every account can use every profile. The descriptions in the directory
     show the names of the CAs and the lifetimes to anyone who can reach it.
+  - Renewal information needs no signature, as RFC 9773 has it: whoever has
+    a certificate, or its key identifier and serial number, can see when it
+    should be renewed, and so guess that it was revoked. It is a request to
+    the client only; a certificate that must not be used has to be revoked.
   - Nonces are valid for an hour. Each carries a MAC made with a key that
     exists only while OpenKCA runs, so handing them out takes no memory and
     a flood of requests for them does not void those of others. Only used

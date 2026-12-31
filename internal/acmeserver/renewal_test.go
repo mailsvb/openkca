@@ -239,20 +239,22 @@ func TestRenewEarly(t *testing.T) {
 	f.setProfiles(def, p7)
 
 	// By hand: a profile, one order, all.
-	renew := func(profile string, o *db.ACMEOrder, want int) {
+	renew := func(profile *db.ACMEProfile, o *db.ACMEOrder, want int) {
 		t.Helper()
 		if n, err := f.d.Handle.RequestACMERenewal(ctx, f.c, profile, o); err != nil || n != want {
 			t.Errorf("renewal requested for %d, want %d: %v", n, want, err)
 		}
 	}
-	renew("p7", nil, 2)
+	renew(&p7, nil, 2)
 	check("a profile by hand", "", "", db.RenewManual)
 	f.setProfiles(def)
 	f.setProfiles(def, p7)
 	check("stays", "", "", db.RenewManual)
-	renew("", f.stored(no.uri), 1)
+	renew(nil, f.stored(no.uri), 1)
 	check("one by hand", "", db.RenewManual, db.RenewManual)
-	renew("", nil, 4)
+	renew(&def, nil, 2) // the one that named it, and the one that named none
+	check("the default by hand", db.RenewManual, db.RenewManual, db.RenewManual)
+	renew(nil, nil, 4)
 	check("all by hand", db.RenewManual, db.RenewManual, db.RenewManual)
 
 	// Not when there would be no new one.

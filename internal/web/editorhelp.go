@@ -182,6 +182,7 @@ func connectorHelp(t func(string, ...any) string, typ string) []helpSection {
 				item("connector.profiles.name", "connector.info.acme_profiles.name"),
 				item("connector.col.ca", "connector.info.general.ca"),
 				item("connector.profiles.lifetime", "connector.info.acme_profiles.lifetime"),
+				item("connector.profiles.renew", "connector.info.acme_profiles.renew"),
 				item("connector.profiles.default", "connector.info.acme_profiles.default")),
 			section("acme_accounts", "connector.acme.accounts",
 				item("connector.acme.eab", "connector.info.acme_accounts.eab"),

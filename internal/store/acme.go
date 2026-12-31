@@ -292,18 +292,18 @@ func (h *Handle) CreateACMEOrder(ctx context.Context, o *db.ACMEOrder, maxOpen i
 }
 
 // RequestACMERenewal asks clients to renew certificates early: all of the
-// connector's, those issued with a profile, or that of an order, unless they
-// are "" and nil. It returns how many there are.
-func (h *Handle) RequestACMERenewal(ctx context.Context, c *db.Connector, profile string, o *db.ACMEOrder) (n int, err error) {
+// connector's, those whose clients get the profile p, or that of an order,
+// unless they are nil. It returns how many there are.
+func (h *Handle) RequestACMERenewal(ctx context.Context, c *db.Connector, p *db.ACMEProfile, o *db.ACMEOrder) (n int, err error) {
 	what, id := "connector "+c.Label, int64(0)
-	if profile != "" {
-		what += ", profile " + profile
+	if p != nil {
+		what += ", profile " + p.Name
 	}
 	if o != nil {
 		what, id = acmeText(c, "order", o.UUID)+": "+ACMENames(o.Names), o.ID
 	}
 	err = h.DB.Write(ctx, func(tx *db.Tx) error {
-		if n, err = tx.ACME().RequestRenewal(ctx, c.ID, profile, id, time.Now()); err != nil {
+		if n, err = tx.ACME().RequestRenewal(ctx, c.ID, p, id, time.Now()); err != nil {
 			return err
 		}
 		return tx.Audit(ctx, "acme.renew", 0, fmt.Sprintf("%s, %d certificate(s)", what, n))

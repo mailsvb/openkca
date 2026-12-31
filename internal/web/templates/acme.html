@@ -31,6 +31,11 @@
           {{range $u := $.Data.Units}}<option value="{{$u.Value}}"{{if eq $unit $u.Value}} selected{{end}}>{{T $u.Label}}</option>{{end}}
         </select>
       </div>
+      <label for="{{$id}}-renew">{{T "connector.profiles.renew"}}</label>
+      <div class="inline-fields">
+        <input type="number" id="{{$id}}-renew" name="{{.Prefix}}renew" value="{{if gt .P.RenewPercent 0}}{{.P.RenewPercent}}{{end}}" min="{{$.Data.MinRenew}}" max="{{$.Data.MaxRenew}}" placeholder="{{T "connector.profiles.renew.auto"}}" aria-describedby="{{$id}}-renewunit">
+        <span id="{{$id}}-renewunit">{{T "connector.profiles.renew.unit"}}</span>
+      </div>
       <span></span>
       <label class="toggle"><input type="radio" name="p.default" value="{{.Index}}"{{if .P.Default}} checked{{end}}><span class="toggle-track" aria-hidden="true"></span><span>{{T "connector.profiles.default"}}</span></label>
       {{if $many}}<span></span>
@@ -39,6 +44,7 @@
   </div>
   {{end}}
   <p class="muted small">{{if $many}}{{T "connector.profiles.many"}}{{else}}{{T "connector.profiles.single"}}{{end}}</p>
+  {{if .Data.NoKeyID}}<p class="warn small" role="note">{{T "connector.profiles.nokeyid"}}</p>{{end}}
 </section>
 {{end}}
 
@@ -343,6 +349,9 @@
     {{if not $o.Finished.IsZero}}<dt>{{T "acme.col.finished"}}</dt><dd>{{time $o.Finished}}</dd>{{end}}
     {{if $o.Serial}}<dt>{{T "acme.col.cert"}}</dt><dd>{{template "acmecert" (dict "O" $o "DB" $db)}}</dd>
     <dt>{{T "cert.serial"}}</dt><dd class="mono">{{$o.Serial}}</dd>{{end}}
+    {{with $o.Renewal}}<dt>{{T "acme.renewal"}}</dt><dd>{{T "acme.renewal.window" (time .Start) (time .End)}}{{with .Reason}} <span class="muted small">{{T (print "acme.renewal." .)}}</span>{{end}}</dd>{{end}}
+    {{if $o.Replaces}}<dt>{{T "acme.order.replaces"}}</dt><dd>{{with $o.Replaced}}<a href="{{$base}}/orders/{{.UUID}}">{{T "acme.order.of" (time .Created)}}</a>{{else}}<span class="muted">{{T "acme.cert.deleted"}}</span>{{end}}</dd>{{end}}
+    {{with $o.ReplacedBy}}<dt>{{T "acme.order.replacedby"}}</dt><dd><a href="{{$base}}/orders/{{.UUID}}">{{T "acme.order.of" (time .Created)}}</a> {{template "acmestatus" .Status}}</dd>{{end}}
   </dl>
 </section>
 {{range .Data.Authorizations}}
@@ -364,6 +373,7 @@
 {{if .Data.P}}<a class="menu-item" href="{{$url}}">{{template "icon" "requests"}}{{T "rowmenu.details"}}</a>{{end}}
 {{if eq $o.Status "pending"}}<a class="menu-item" href="{{$url}}?dialog=accept" data-open-dialog="dlg-{{.Data.P}}accept">{{template "icon" "check-circle"}}{{T "acme.order.accept"}}</a>{{end}}
 {{if $o.Open}}<a class="menu-item" href="{{$url}}?dialog=reject" data-open-dialog="dlg-{{.Data.P}}reject">{{template "icon" "alert-circle"}}{{T "acme.order.reject"}}</a>
+{{end}}{{if $o.Renewable}}<a class="menu-item" href="{{$url}}?dialog=renew" data-open-dialog="dlg-{{.Data.P}}renew">{{template "icon" "refresh"}}{{T "acme.renew"}}</a>
 {{end}}<hr class="menu-sep">
 <a class="menu-item danger" href="{{$url}}?dialog=delete" data-open-dialog="dlg-{{.Data.P}}delete">{{template "icon" "trash"}}{{T "acme.order.delete"}}</a>
 {{end}}
@@ -386,6 +396,15 @@
         {{template "backhidden" .}}
         <p>{{T "acme.order.reject.help"}}</p>
         <div class="dialog-actions"><button type="submit" class="secondary" formmethod="dialog">{{T "dialog.cancel"}}</button><button type="submit" class="danger">{{T "acme.order.reject"}}</button></div>
+      </form>
+{{template "dialogfoot"}}
+{{end}}
+{{if $o.Renewable}}
+{{template "dialoghead" (dict "ID" "renew" "D" $d "Icon" "refresh" "Title" "acme.renew")}}
+      <form method="post" action="{{$url}}/renew">
+        {{template "backhidden" .}}
+        <p>{{T "acme.renew.help.one"}}</p>
+        <div class="dialog-actions"><button type="submit" class="secondary" formmethod="dialog">{{T "dialog.cancel"}}</button><button type="submit">{{T "acme.renew"}}</button></div>
       </form>
 {{template "dialogfoot"}}
 {{end}}

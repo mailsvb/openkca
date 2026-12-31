@@ -60,6 +60,11 @@ func (f *connectorForm) parseProfiles(r *http.Request) {
 		p.CAID, _ = strconv.ParseInt(g(k+"ca"), 10, 64)
 		p.Validity.N, _ = strconv.Atoi(strings.TrimSpace(g(k + "n")))
 		p.Validity.Unit = unitIndex(g(k + "unit"))
+		if s := strings.TrimSpace(g(k + "renew")); s != "" {
+			if p.RenewPercent, err = strconv.Atoi(s); err != nil || p.RenewPercent == 0 {
+				p.RenewPercent = -1 // refused
+			}
+		}
 		f.Profiles = append(f.Profiles, p)
 	}
 	f.fixProfiles()
@@ -176,6 +181,13 @@ func typedURLs(rules issuance.Rules, l []db.ACMEProfile) bool {
 		return false
 	}
 	return slices.ContainsFunc(l, func(p db.ACMEProfile) bool { return p.CAID != l[0].CAID })
+}
+
+// noKeyID reports whether certificates get no authority key identifier. The
+// ID a client asks for renewal information with has it (RFC 9773, 4.1).
+func noKeyID(rules issuance.Rules) bool {
+	e := rules.Profile.Ext
+	return !e.AuthKey && !strings.Contains(e.AdvExt, "authorityKeyIdentifier")
 }
 
 // profileView is a profile on the connector's page.

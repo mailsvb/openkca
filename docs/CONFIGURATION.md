@@ -629,9 +629,43 @@ So one address can serve classic and post-quantum clients: a profile with an
 ECDSA CA as the default, and one with an ML-DSA CA. Allow ML-DSA keys under
 *Key requirements* for the latter.
 
+Removing or renaming a profile, or giving it another CA or a shorter
+lifetime, has clients [renew](#renewal) its certificates early.
+
 CRL, OCSP and CA addresses that OpenKCA publishes are those of the CA that
 signs. Addresses typed by hand into the certificate properties go into the
 certificates of every profile; the form warns when the CAs differ.
+
+### Renewal
+
+A client that supports renewal information (ARI, RFC 9773), such as newer
+versions of certbot, Caddy and lego, asks OpenKCA when to renew a certificate
+and picks a moment in the window it is given. Other clients renew at the
+time they are configured for.
+
+- **Normally** the window starts after two thirds of the lifetime, or after
+  half of it for certificates that live less than ten days. *Clients renew
+  after* in a profile's tab sets another share, from 10 to 90 percent; it
+  also applies to certificates issued before.
+- **Within a day** clients are asked to renew when a profile gets another CA,
+  when its lifetime becomes shorter than what a certificate has left, when it
+  is removed or renamed, and when the CA or one above it is revoked. Undoing
+  the change takes this back. Clients that chose no profile follow the
+  default one, whatever its name; a client that chose one that is gone has to
+  be configured for another.
+- **At once** when the certificate itself is revoked.
+- **By hand** with **Renew early** in the Options menu of the connector, for
+  all certificates or those of a profile, or of an order, for its
+  certificate. This cannot be taken back.
+
+Except for a revoked certificate, clients are not asked early while the
+profile's CA cannot issue. They ask about every 6 hours, more often for
+certificates that live less than six days, so give a change that long to
+reach them. An order's page shows the window, why it is early, and which
+orders replace each other.
+
+The certificates need the extension *Authority key identifier*, which is on
+by default: clients name a certificate by it. The form warns when it is off.
 
 ### How clients prove a name
 
@@ -767,8 +801,7 @@ directory.
 
 ### Not supported
 
-Renewal information (ARI), CAA records, and validity
-dates chosen by the client. An order with such dates is refused.
+CAA records, and validity dates chosen by the client. An order with such dates is refused.
 
 ### Connectors from earlier versions
 

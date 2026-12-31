@@ -557,13 +557,16 @@ func (a ACME) SetRenewal(ctx context.Context, orderID int64, from time.Time, rea
 }
 
 // RequestRenewal has the certificates of a connector renewed early: all, those
-// issued with the profile, or that of the order, unless they are zero. One
-// that should be already keeps its date. It returns how many there are.
-func (a ACME) RequestRenewal(ctx context.Context, connectorID int64, profile string, orderID int64, now time.Time) (int, error) {
-	res, err := a.q.ExecContext(ctx, `UPDATE acme_orders SET renew_from=COALESCE(renew_from, ?),
-		renew_reason=CASE WHEN renew_from IS NULL THEN ? ELSE renew_reason END WHERE id IN (SELECT o.id `+issuedFrom+`
-		AND (?='' OR o.profile=?) AND (?=0 OR o.id=?))`,
-		fmtTime(now), RenewManual, connectorID, fmtTime(now), profile, profile, orderID, orderID)
+// whose clients get the profile p, or that of the order, unless they are nil
+// and 0. One that should be already keeps its date. It returns how many there
+// are.
+func (a ACME) RequestRenewal(ctx context.Context, connectorID int64, p *ACMEProfile, orderID int64, now time.Time) (int, error) {
+	if p == nil {
+		p = &ACMEProfile{}
+	}
+	res, err := a.q.ExecContext(ctx, `UPDATE acme_orders SET renew_from=COALESCE(renew_from, ?), renew_reason=?
+		WHERE id IN (SELECT o.id `+issuedFrom+` AND (?='' OR o.asked=1 AND o.profile=? OR o.asked=0 AND ?) AND (?=0 OR o.id=?))`,
+		fmtTime(now), RenewManual, connectorID, fmtTime(now), p.Name, p.Name, p.Default, orderID, orderID)
 	if err != nil {
 		return 0, err
 	}

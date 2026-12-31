@@ -28,6 +28,7 @@
 
 {{with .Data.Stopped}}<p class="warn" role="note">{{T "connector.profiles.stopped" .}}</p>{{end}}
 {{if .Data.TypedURLs}}<p class="warn" role="note">{{T "connector.profiles.typedurls"}}</p>{{end}}
+{{if .Data.NoKeyID}}<p class="warn" role="note">{{T "connector.profiles.nokeyid"}}</p>{{end}}
 {{if .Data.PublicDNS}}<p class="warn" role="note">{{T "connector.acme.publicdns"}}</p>{{end}}
 
 <section class="card" id="endpoint" aria-labelledby="endpoint-h">
@@ -36,7 +37,7 @@
     <dt>{{T "connector.col.url"}}</dt><dd class="copyline"><span class="mono" id="endpoint-url">{{.Data.URL}}</span>
       <button type="button" class="secondary" data-copy="endpoint-url" data-copied="{{T "export.copied"}}">{{T "methods.copy"}}</button></dd>
     {{if eq $c.Type "acme"}}{{$many := gt (len .Data.Profiles) 1}}<dt>{{if $many}}{{T "connector.profiles"}}{{else}}{{T "connector.col.ca"}}{{end}}</dt>
-    <dd>{{range .Data.Profiles}}<div>{{if $many}}<strong>{{.Name}}</strong>{{if .Default}} <span class="badge badge-supported">{{T "connector.profiles.isdefault"}}</span>{{end}} · {{end}}{{with .CA}}<a href="/db/{{$db}}/item/{{.ID}}">{{.Name}}</a>{{else}}{{T "connector.ca.none"}}{{end}} · {{.Lifetime}}{{if and $many .Problem}} <span class="warn">{{T "connector.profiles.unusable"}}</span>{{end}}</div>{{end}}</dd>
+    <dd>{{range .Data.Profiles}}<div>{{if $many}}<strong>{{.Name}}</strong>{{if .Default}} <span class="badge badge-supported">{{T "connector.profiles.isdefault"}}</span>{{end}} · {{end}}{{with .CA}}<a href="/db/{{$db}}/item/{{.ID}}">{{.Name}}</a>{{else}}{{T "connector.ca.none"}}{{end}} · {{.Lifetime}}{{if .RenewPercent}} · {{T "connector.profiles.renewed" .RenewPercent}}{{end}}{{if and $many .Problem}} <span class="warn">{{T "connector.profiles.unusable"}}</span>{{end}}</div>{{end}}</dd>
     {{else}}<dt>{{T "connector.col.ca"}}</dt><dd>{{with .Data.CA}}<a href="/db/{{$db}}/item/{{.ID}}">{{.Name}}</a>{{end}}</dd>{{end}}
     <dt>{{T "connector.col.status"}}</dt><dd>{{if $c.Enabled}}{{T "connector.enabled"}}{{else}}{{T "connector.disabled"}}{{end}}</dd>
     <dt>{{T "connector.col.lastused"}}</dt><dd>{{if $c.LastUsed.IsZero}}<span class="muted">{{T "methods.never"}}</span>{{else}}{{time $c.LastUsed}}{{end}}</dd>
@@ -64,7 +65,8 @@
 <a class="menu-item" href="{{$u}}/accounts">{{template "icon" "account"}}{{T "acme.accounts.title"}}</a>
 <a class="menu-item" href="{{$u}}/orders">{{template "icon" "requests"}}{{T "acme.orders.title"}}</a>
 <a class="menu-item" href="{{$u}}/eab">{{template "icon" "keys"}}{{T "acme.eab.title"}}</a>
-<hr class="menu-sep">{{end}}
+<hr class="menu-sep">
+<a class="menu-item" href="{{$u}}?dialog=renew" data-open-dialog="dlg-{{.Data.P}}renew">{{template "icon" "refresh"}}{{T "acme.renew"}}</a>{{end}}
 <form method="post" action="/db/{{$db}}/connectors/{{$c.ID}}/toggle">{{template "backhidden" .}}
   <button type="submit" class="menu-item">{{if $c.Enabled}}{{template "icon" "alert-circle"}}{{T "connector.disable"}}{{else}}{{template "icon" "check-circle"}}{{T "connector.enable"}}{{end}}</button></form>
 {{if eq $c.Type "est"}}<form method="post" action="/db/{{$db}}/connectors/{{$c.ID}}/password" data-auth>{{template "backhidden" .}}
@@ -74,6 +76,20 @@
 {{end}}
 
 {{define "connectordialogs"}}{{$db := .DB.Name}}{{$c := .Data.C}}
+{{if eq $c.Type "acme"}}
+{{template "dialoghead" (dict "ID" "renew" "D" (dict "P" .Data.P "Dialog" (or .Data.Dialog "") "Item" (dict "Name" $c.Name)) "Icon" "refresh" "Title" "acme.renew")}}
+      <form method="post" action="/db/{{$db}}/connectors/{{$c.ID}}/renew">
+        {{template "backhidden" .}}
+        <p>{{T "acme.renew.help"}}</p>
+        {{if gt (len $c.Profiles) 1}}<label for="{{.Data.P}}cr-profile">{{T "acme.renew.which"}}</label>
+        <select id="{{.Data.P}}cr-profile" name="profile">
+          <option value="">{{T "acme.renew.all"}}</option>
+          {{range $c.Profiles}}<option value="{{.Name}}">{{T "acme.renew.profile" .Name}}</option>{{end}}
+        </select>{{end}}
+        <div class="dialog-actions"><button type="submit">{{T "acme.renew"}}</button><button type="submit" class="secondary dialog-cancel" formmethod="dialog">{{T "dialog.cancel"}}</button></div>
+      </form>
+{{template "dialogfoot"}}
+{{end}}
 {{template "dialoghead" (dict "ID" "delete" "D" (dict "P" .Data.P "Dialog" (or .Data.Dialog "") "DialogError" .Data.DialogError "Item" (dict "Name" $c.Name)) "Icon" "trash" "Title" "connector.delete" "Danger" true)}}
       <form method="post" action="/db/{{$db}}/connectors/{{$c.ID}}/delete">
         {{template "backhidden" .}}

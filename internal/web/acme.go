@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"encoding/base64"
 	"errors"
 	"net/http"
@@ -49,6 +50,11 @@ type acmeOrderRow struct {
 	Open    bool // it can be rejected
 
 	CA, Lifetime string // what its profile promised, on its page
+
+	Renewable bool          // its certificate is live and valid
+	Renewal   *acme.Renewal // when that should be renewed, on its page
+	// The orders before and after it, by what their clients told, on its page.
+	Replaced, ReplacedBy *db.ACMEOrder
 }
 
 // acmeChallengeRow is a challenge with what its check looks for.
@@ -74,7 +80,8 @@ func acmeAccountName(contacts []string, uuid string) string {
 
 func acmeOrderRowOf(o *db.ACMEOrder) acmeOrderRow {
 	r := acmeOrderRow{ACMEOrder: o, Account: acmeAccountName(o.Contacts, o.AccountUUID),
-		Open: o.Status == db.ACMEPending || o.Status == db.ACMEReady}
+		Open:      o.Status == db.ACMEPending || o.Status == db.ACMEReady,
+		Renewable: o.Status == db.ACMEValid && o.CertID != 0 && !o.CertTrashed && o.CertExpires.After(time.Now())}
 	if len(o.Names) > 0 {
 		r.Name = o.Names[0].Value
 	}
@@ -146,6 +153,7 @@ func (s *Server) acmeRoutes(m *http.ServeMux) {
 	m.HandleFunc("GET"+base+"orders/{uuid}", s.acmeHandler(s.acmeOrder))
 	m.HandleFunc("GET"+base+"orders/{uuid}/menu", s.acmeHandler(s.acmeOrder))
 	m.HandleFunc("POST"+base+"orders/{uuid}/{action}", s.acmeHandler(s.acmeOrderAction))
+	m.HandleFunc("POST"+base+"renew", s.acmeHandler(s.acmeRenew))
 	m.HandleFunc("GET"+base+"eab", s.acmeHandler(func(w http.ResponseWriter, r *http.Request, c *db.Connector) {
 		s.renderEAB(w, r, http.StatusOK, c, nil, "", "")
 	}))
@@ -164,7 +172,7 @@ func (s *Server) renderACME(w http.ResponseWriter, r *http.Request, status int, 
 	q := r.URL.Query()
 	switch n := "acme.notice." + q.Get("notice"); n {
 	case "acme.notice.disabled", "acme.notice.enabled", "acme.notice.deleted", "acme.notice.accepted", "acme.notice.rejected",
-		"acme.notice.orderdeleted", "acme.notice.keydeleted", "acme.notice.proofdeactivated":
+		"acme.notice.renew", "acme.notice.orderdeleted", "acme.notice.keydeleted", "acme.notice.proofdeactivated":
 		p.Notice = n
 	case "acme.notice.revoked":
 		p.Notice, p.NoticeArg = n, q.Get("n")
@@ -413,7 +421,16 @@ func (s *Server) acmeOrder(w http.ResponseWriter, r *http.Request, c *db.Connect
 	}
 	data["Authorizations"] = acmeAuthorizationRows(o.Authorizations, thumbprint)
 	row := acmeOrderRowOf(o)
-	if snap, err := dbSession(r).Handle.Snapshot(r.Context()); err == nil && row.Open {
+	snap, err := dbSession(r).Handle.Snapshot(r.Context())
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	if err := acmeRenewals(r.Context(), q, snap, c, &row); err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	if row.Open {
 		t := s.printer(r).T
 		if row.CA, row.Lifetime = t("connector.ca.none"), lifetimeText(t, o.Validity); certByID(snap, o.CAID) != nil {
 			row.CA = certByID(snap, o.CAID).Name
@@ -421,6 +438,53 @@ func (s *Server) acmeOrder(w http.ResponseWriter, r *http.Request, c *db.Connect
 	}
 	data["O"] = row
 	s.renderACME(w, r, http.StatusOK, "acmeorder", "acme.order.title", c, data)
+}
+
+// acmeRenewals adds to an order when its certificate should be renewed, and
+// the orders whose certificates it replaces and is replaced by.
+func acmeRenewals(ctx context.Context, q db.ACME, snap *db.Snapshot, c *db.Connector, row *acmeOrderRow) error {
+	if row.Replaces != "" {
+		if old, err := acme.FindCert(snap, c.ID, row.Replaces); err == nil && old != nil {
+			if row.Replaced, err = q.OrderByCert(ctx, c.ID, old.ID); err != nil {
+				return err
+			}
+		}
+	}
+	crt := certByID(snap, row.CertID)
+	if !row.Renewable || crt == nil {
+		return nil
+	}
+	now := time.Now()
+	if id := acme.CertID(crt.DER); id != "" {
+		by, err := q.ReplacedBy(ctx, c.ID, id, now)
+		if err != nil {
+			return err
+		}
+		if row.ReplacedBy = by; by == nil || by.Status != db.ACMEValid {
+			v := acme.RenewalOf(snap, c, crt, row.ACMEOrder, now)
+			row.Renewal = &v
+		}
+	}
+	return nil
+}
+
+// acmeRenew asks clients to renew the certificates of a connector, or of one
+// of its profiles, early.
+func (s *Server) acmeRenew(w http.ResponseWriter, r *http.Request, c *db.Connector) {
+	ds := dbSession(r)
+	name := r.PostFormValue("profile")
+	var p *db.ACMEProfile
+	if name != "" {
+		if p = c.ProfileOf(name, true); p == nil {
+			http.NotFound(w, r)
+			return
+		}
+	}
+	n, err := ds.Handle.RequestACMERenewal(r.Context(), c, p, nil)
+	s.acmeDone(w, r, s.connectorPage(r, c), err, "renew", strconv.Itoa(n))
+	if err == nil {
+		s.log.Info("ACME renewal requested", "db", ds.DBName, "label", c.Label, "profile", name, "certificates", n)
+	}
 }
 
 func (s *Server) acmeOrderAction(w http.ResponseWriter, r *http.Request, c *db.Connector) {
@@ -443,6 +507,11 @@ func (s *Server) acmeOrderAction(w http.ResponseWriter, r *http.Request, c *db.C
 	case "reject":
 		err = ds.Handle.RejectACMEOrder(ctx, c, o)
 		s.acmeDone(w, r, list+"/"+o.UUID, err, "rejected")
+	case "renew":
+		if err = store.ErrACMEState; acmeOrderRowOf(o).Renewable {
+			_, err = ds.Handle.RequestACMERenewal(ctx, c, nil, o)
+		}
+		s.acmeDone(w, r, list+"/"+o.UUID, err, "renew")
 	case "delete":
 		err = ds.Handle.DeleteACMEOrder(ctx, c, o)
 		s.acmeDone(w, r, list, err, "orderdeleted")

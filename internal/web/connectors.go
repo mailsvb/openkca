@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -168,6 +169,8 @@ func (s *Server) connectorList(w http.ResponseWriter, r *http.Request) {
 	switch r.URL.Query().Get("notice") {
 	case "deleted":
 		p.Notice, p.NoticeArg = "connector.notice.deleted", r.URL.Query().Get("n")
+	case "renew":
+		p.Notice, p.NoticeArg = "connector.notice.renew", r.URL.Query().Get("n")
 	}
 	if r.URL.Query().Get("error") == "connector.error.delete" {
 		p.Error, p.ErrorArg = "connector.error.delete", r.URL.Query().Get("n")
@@ -598,7 +601,8 @@ func (s *Server) renderConnectorForm(w http.ResponseWriter, r *http.Request, sta
 		tabs = f.profileTabs(pr.T, snap)
 	}
 	s.render(w, r, status, "connectoredit", &page{Title: "connector.title.edit", Tab: tab, Error: errKey, ExpertForm: "connector", Data: map[string]any{
-		"CF": f, "Tabs": tabs, "MaxProfiles": store.MaxProfiles, "Units": periodUnits, "TypedURLs": typedURLs(f.Cfg, f.Profiles), "F": ef, "Action": action, "CAs": cas, "Modes": ruleModes, "Templates": templates, "Profiles": profileIDs,
+		"CF": f, "Tabs": tabs, "MaxProfiles": store.MaxProfiles, "Units": periodUnits, "TypedURLs": typedURLs(f.Cfg, f.Profiles), "NoKeyID": isACME && noKeyID(f.Cfg),
+		"MinRenew": store.MinRenewPercent, "MaxRenew": store.MaxRenewPercent, "F": ef, "Action": action, "CAs": cas, "Modes": ruleModes, "Templates": templates, "Profiles": profileIDs,
 		"Curves": curveNames(), "EdDSA": []string{"Ed25519", "Ed448"}, "MLDSA": mldsaNames(), "SLHDSA": slhdsaNames(), "Composite": compositeNames(),
 		"Hashes": []string{"SHA-256", "SHA-384", "SHA-512"}, "Problems": problems, "Served": s.est.Served(dbSession(r).DBName),
 		"Challenges": acme.ChallengeTypes, "Published": s.published(), "OCSP": len(s.store.OCSPURLs()) > 0, "BaseURLs": s.store.BaseURLs, "KU": pki.KeyUsageNames, "EKU": pki.EKUNames,
@@ -864,7 +868,7 @@ func (s *Server) renderConnector(w http.ResponseWriter, r *http.Request, id int6
 		}
 		cfg, _ := acme.Parse([]byte(c.Config))
 		data["Profiles"] = profileViews(s.printer(r).T, snap, c)
-		data["TypedURLs"] = typedURLs(cfg.Rules, c.Profiles)
+		data["TypedURLs"], data["NoKeyID"] = typedURLs(cfg.Rules, c.Profiles), noKeyID(cfg.Rules)
 		if data["Problem"] == "" {
 			data["Stopped"] = stoppedProfiles(snap, c)
 		}
@@ -873,15 +877,29 @@ func (s *Server) renderConnector(w http.ResponseWriter, r *http.Request, id int6
 		cfg, _ := est.Parse([]byte(c.Config))
 		data["User"] = cfg.Auth.User
 	}
-	// ?dialog=delete shows the delete dialog open, with the error of a
-	// failed attempt inside it.
-	if r.Method == http.MethodGet && r.URL.Query().Get("dialog") == "delete" {
-		data["Dialog"] = "delete"
-		if e := r.URL.Query().Get("error"); e == "connector.err.confirm" {
-			data["DialogError"] = e
+	p := &page{Title: "connector.title", Tab: "connectors", Data: data}
+	if r.Method == http.MethodGet {
+		q := r.URL.Query()
+		connectorDialog(q, data)
+		if q.Get("notice") == "renew" {
+			p.Notice, p.NoticeArg = "connector.notice.renew", q.Get("n")
 		}
 	}
-	s.render(w, r, http.StatusOK, "connector", &page{Title: "connector.title", Tab: "connectors", Data: data})
+	s.render(w, r, http.StatusOK, "connector", p)
+}
+
+// connectorDialog opens the dialog the address names, that for deleting
+// with the error of a failed attempt inside it.
+func connectorDialog(q url.Values, data map[string]any) {
+	switch d := q.Get("dialog"); d {
+	case "delete":
+		if e := q.Get("error"); e == "connector.err.confirm" {
+			data["DialogError"] = e
+		}
+		data["Dialog"] = d
+	case "renew":
+		data["Dialog"] = d
+	}
 }
 
 // acmeCounts adds how many accounts, orders and binding keys an ACME
@@ -913,12 +931,7 @@ func (s *Server) connectorMenu(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if q.Get("dialog") == "delete" {
-		data["Dialog"] = "delete"
-		if e := q.Get("error"); e == "connector.err.confirm" {
-			data["DialogError"] = e
-		}
-	}
+	connectorDialog(q, data)
 	s.render(w, r, http.StatusOK, "connectorrowmenu", &page{Tab: "connectors", Data: data})
 }
 
