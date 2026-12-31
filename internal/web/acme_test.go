@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"html"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -22,6 +23,7 @@ import (
 	acmeclient "golang.org/x/crypto/acme"
 
 	"github.com/mailsvb/openkca/internal/acme"
+	"github.com/mailsvb/openkca/internal/acme/acmetest"
 	"github.com/mailsvb/openkca/internal/db"
 	"github.com/mailsvb/openkca/internal/issuance"
 	"github.com/mailsvb/openkca/internal/pki"
@@ -624,5 +626,112 @@ func TestACMEOrderPaging(t *testing.T) {
 	second := fx.get(page + "/orders" + html.UnescapeString(m[1]))
 	if !strings.Contains(second, ">h4.internal<") || !strings.Contains(second, ">h0.internal<") || strings.Contains(second, ">h5.internal<") || strings.Contains(second, `href="?before=`) {
 		t.Error("second page")
+	}
+}
+
+// TestACMEDNS: the names of the CA and the CAA check in the form, the
+// record made on an account's page, and what an order's page shows.
+func TestACMEDNS(t *testing.T) {
+	ctx := t.Context()
+	fx := newACMEFixture(t)
+	d := acmetest.NewDNS(t)
+	base := url.Values{"a.systemdns": {""}, "a.dns": {d.Addr}}
+	refused := func(want string, change url.Values) {
+		t.Helper()
+		v := maps.Clone(base)
+		maps.Copy(v, change)
+		const create = "/db/dev/connectors/new/acme"
+		form := formValues(t, fx.get(create), "connector")
+		maps.Copy(form, url.Values{"c.name": {"Web servers"}, "c.label": {"web"}, "p.0.ca": {strconv.FormatInt(fx.caID, 10)}, "action": {"save"}})
+		maps.Copy(form, v)
+		if r, b := fx.post(create, form); r.StatusCode == http.StatusSeeOther || !strings.Contains(b, want) {
+			t.Errorf("%v: no %q", change, want)
+		}
+	}
+	refused("need a name of this CA", url.Values{"a.caa": {"1"}})
+	refused("need a name of this CA", url.Values{"a.ch.dns-persist-01": {"1"}})
+	refused("is not a host name", url.Values{"a.caa": {"1"}, "a.names": {"ca_x"}})
+	v := maps.Clone(base)
+	maps.Copy(v, url.Values{"a.caa": {"1"}, "a.ch.dns-persist-01": {"1"}, "a.names": {"CA.Internal., old.internal, ca.internal"}})
+	home := fx.create(v)
+	_, cfg := fx.connector()
+	if !cfg.CAA || !slices.Equal(cfg.Names, []string{"ca.internal", "old.internal"}) || !slices.Contains(cfg.Challenges, acme.DNSPersist01) {
+		t.Fatalf("%+v", cfg)
+	}
+	fx.wants("form", fx.get(home+"/edit"), `name="a.names" value="ca.internal, old.internal"`, `name="a.caa" value="1" checked`,
+		`name="a.ch.dns-persist-01" value="1" checked`, "dns-persist-01 (draft)")
+	fx.wants("connector", fx.get(home), `example.org. IN CAA 0 issue &#34;ca.internal&#34;`, "Checked: domains with CAA")
+
+	cl := fx.client()
+	if _, err := cl.Register(ctx, &acmeclient.Account{}, acmeclient.AcceptTOS); err != nil {
+		t.Fatal(err)
+	}
+	c, _ := fx.connector()
+	accounts, err := fx.bg.Get("dev").Handle.DB.ACME().Accounts(ctx, c.ID)
+	if err != nil || len(accounts) != 1 {
+		t.Fatal(accounts, err)
+	}
+	account := home + "/accounts/" + accounts[0].UUID
+	page := fx.get(account)
+	fx.wants("account", page, `id="persist"`, "/acct/"+accounts[0].UUID)
+	if strings.Contains(page, "persist-value") {
+		t.Error("a record without a name")
+	}
+	record := func(query string) (host, value string) {
+		t.Helper()
+		b := fx.get(account + "?" + query)
+		get := func(id string) string {
+			_, s, _ := strings.Cut(b, `id="`+id+`">`)
+			s, _, _ = strings.Cut(s, "<")
+			return html.UnescapeString(s)
+		}
+		if line := get("persist-line"); line != acme.ZoneLine(get("persist-host"), get("persist-value")) {
+			t.Errorf("line %q", line)
+		}
+		return get("persist-host"), get("persist-value")
+	}
+	for query, want := range map[string]string{"record=a_b": "not a host name", "record=nas.internal&until=2020-01-01": "from today on",
+		"record=nas.internal&until=x": "from today on"} {
+		if b := fx.get(account + "?" + query); !strings.Contains(b, want) || strings.Contains(b, "persist-value") {
+			t.Errorf("%s: no %q", query, want)
+		}
+	}
+	if host, value := record("record=*.Lab.internal&until=" + time.Now().UTC().Format(time.DateOnly)); host != "_validation-persist.lab.internal" ||
+		!strings.Contains(value, "; policy=wildcard; persistUntil=") {
+		t.Errorf("%q %q", host, value)
+	}
+	if host, value := record("record=10.0.0.1&wildcard=1"); host != "_ip-validation-persist.1.0.0.10.in-addr.arpa" || strings.Contains(value, "policy") {
+		t.Errorf("%q %q", host, value)
+	}
+
+	// The record works: the order is ready at once.
+	d.TXT(record("record=nas.internal"))
+	d.CAA("nas.internal", 0, "issue", "other.example")
+	o, err := cl.AuthorizeOrder(ctx, acmeclient.DomainIDs("nas.internal"))
+	if err != nil || o.Status != acmeclient.StatusReady {
+		t.Fatalf("%+v %v", o, err)
+	}
+	key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	csr, err := x509.CreateCertificateRequest(rand.Reader, &x509.CertificateRequest{DNSNames: []string{"nas.internal"}}, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := cl.CreateOrderCert(ctx, o.FinalizeURL, csr, true); err == nil {
+		t.Error("issued against the CAA record")
+	}
+	order := home + "/orders/" + fx.order().UUID
+	fx.wants("order", fx.get(order), "<dt>CAA records</dt>", "do not allow this certificate", "refused by the CAA records of nas.internal",
+		"_validation-persist.nas.internal TXT", "Proven by</dt><dd>dns-persist-01")
+	d.CAA("nas.internal", 0, "issue", "ca.internal")
+	if _, _, err := cl.CreateOrderCert(ctx, o.FinalizeURL, csr, true); err != nil {
+		t.Error(err)
+	}
+	fx.wants("order", fx.get(order), "<dt>CAA records</dt><dd>Allowed", "allowed by the CAA records of nas.internal")
+
+	if err := fx.bg.Get("dev").Handle.DisableACMEAccount(ctx, c, accounts[0]); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(fx.get(account), `id="persist"`) {
+		t.Error("a disabled account gets a record")
 	}
 }

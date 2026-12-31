@@ -228,6 +228,15 @@
     keys) do in any case. OpenKCA does not require ML-DSA of clients.
   - Every account can use every profile. The descriptions in the directory
     show the names of the CAs and the lifetimes to anyone who can reach it.
+  - A `dns-persist-01` record is as good as a proof for as long as it is in
+    DNS: whoever has the account's key gets certificates for the name. It
+    is bound to that key and account, so nobody else can use it, and a
+    disabled account cannot either. Give it an end date, or delete it when
+    the client is gone.
+  - CAA records are an extra limit for what OpenKCA issues, not for others
+    that have a CA's key. OpenKCA believes the DNS servers of the connector
+    and does not check DNSSEC: whoever controls the way to them can make
+    records disappear, as they can make those of the challenges appear.
   - Renewal information needs no signature, as RFC 9773 has it: whoever has
     a certificate, or its key identifier and serial number, can see when it
     should be renewed, and so guess that it was revoked. It is a request to

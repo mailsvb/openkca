@@ -765,6 +765,7 @@ by default: clients name a certificate by it. The form warns when it is off.
 | `http-01`     | a file on port 80 of the name                           | no        | yes          |
 | `dns-01`      | a TXT record at `_acme-challenge.<name>`                | yes       | no           |
 | `tls-alpn-01` | a special certificate on port 443 of the name           | no        | yes          |
+| `dns-persist-01` (draft) | a TXT record that stays, [see below](#a-dns-record-that-stays) | yes | yes |
 
 - **DNS servers.** *Use the system's DNS server* is on by default: the DNS
   server of the machine OpenKCA runs on (in a container, what the container
@@ -791,6 +792,72 @@ by default: clients name a certificate by it. The form warns when it is off.
   exactly this name need no other check; wildcards cannot be proven this
   way. Most clients do not use it. Proofs made for an order are not reused:
   every order without a pre-authorization is checked afresh.
+
+### A DNS record that stays
+
+`dns-persist-01` proves a name with one TXT record that stays in DNS, instead
+of a new one for every certificate. Clients then need no access to your DNS.
+It follows draft-ietf-acme-dns-persist-04. The standard is not finished: a
+later version may need other records, and records of draft 01 (with
+`accounturi`) are refused. It is off until you tick it.
+
+1. Enter *Names of this CA in DNS* in the connector, such as
+   `ca.example.org`, and tick `dns-persist-01`.
+2. Let the client register, for instance with a first try that fails.
+3. Open its account's page, enter the host name and copy the record into
+   your DNS:
+
+```
+_validation-persist.nas.example.org. IN TXT "ca.example.org; accountdigest=sha-256/…"
+```
+
+- **Any client can use it.** A new order looks for the record, for at most 5
+  seconds. If it is there, the name is proven and the client has nothing to
+  do; if not, the client gets the usual challenges.
+- **Clients that know the challenge** can ask for it themselves, and can use
+  the record of a domain above the name, if that has `policy=wildcard`. The
+  record of a public suffix such as `co.uk` is refused.
+- **Wildcards** need `policy=wildcard` in the record of their domain: tick
+  *Also for wildcards* when you make it.
+- **An end date** (`persistUntil`) stops new certificates after that day.
+  Without one, delete the record. Certificates that are there stay valid, and
+  a pre-authorization made with the record until it expires.
+- **The record is bound** to the account's key and address. When the client
+  changes its key, or reaches OpenKCA under another host name, a new record
+  is needed. Set
+  [`acme.base_url`](#behind-a-proxy) so that there is only one.
+
+### Who may issue: CAA records
+
+A domain can say in DNS which CAs may issue for it (RFC 8659):
+
+```
+example.org. IN CAA 0 issue "ca.example.org"
+```
+
+With *Check CAA records before issuing* a connector follows this. It looks up
+each name right before it issues, then the domains above it, and the first
+that has CAA records decides:
+
+- **No records**: allowed.
+- **Records that name this CA** by one of its *Names in DNS*: allowed.
+  `issuewild` decides about wildcards, `accounturi` limits a record to one
+  account, and `validationmethods` to certain challenges (RFC 8657).
+- **Records that name only others**: refused, with the error `caa`. This also
+  goes for orders accepted by hand.
+- **No answer** from any DNS server: refused, with the error `dns`.
+
+A refused order stays open, so that the client can try again once the record
+is there. The order's page shows what was found. IP addresses have no CAA
+records.
+
+The check is off by default: many domains have records that name only a
+public CA. Add one for this CA next to them; more than one is fine.
+
+The DNS servers are those of the challenges, but here the first that answers
+decides, also when it says that there are none. List one that knows your
+internal names first. OpenKCA does not check DNSSEC itself; use servers you
+trust.
 
 ### Terms of service
 
@@ -892,7 +959,7 @@ directory.
 
 ### Not supported
 
-CAA records, and validity dates chosen by the client. An order with such dates is refused.
+Validity dates chosen by the client. An order with such dates is refused.
 
 ### Connectors from earlier versions
 
