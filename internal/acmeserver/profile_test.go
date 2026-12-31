@@ -284,6 +284,17 @@ func TestProfileCAUnusable(t *testing.T) {
 	} else if x, _ := c.finish(o); x == nil || x.Issuer.CommonName != "Other CA" {
 		t.Errorf("certificate of the restored CA: %+v", x)
 	}
+	// Neither does a revoked CA sign.
+	open, _ = c.order("other")
+	if err := f.d.Handle.Revoke(t.Context(), other.CAID, store.Revocation{Reason: 2}); err != nil {
+		t.Fatal(err)
+	}
+	if _, a := c.finish(open); a.status != http.StatusServiceUnavailable {
+		t.Errorf("order of a revoked CA: %d %s", a.status, a.body)
+	}
+	if err := f.d.Handle.Unrevoke(t.Context(), other.CAID); err != nil {
+		t.Fatal(err)
+	}
 	// Without any CA the connector is not available.
 	trash(other.CAID)
 	r, err := f.ts.Client().Get(f.url("directory"))

@@ -31,6 +31,7 @@ const (
 	ConnCAMissing = "ca_missing" // none chosen, deleted or in the trash
 	ConnCANotCA   = "ca_not_ca"  // not a CA certificate
 	ConnCAExpired = "ca_expired" // expired or not yet valid
+	ConnCARevoked = "ca_revoked" // it or a CA above it is revoked
 	ConnCAKey     = "ca_key"     // the key is not sealed with the database keyring
 )
 
@@ -70,11 +71,16 @@ func CAProblem(snap *db.Snapshot, caID int64, now time.Time) string {
 	if err != nil || now.After(cc.NotAfter) || now.Before(cc.NotBefore) {
 		return ConnCAExpired
 	}
+	for _, c := range chain(snap, ca) {
+		if revocationOf(snap, c) != nil {
+			return ConnCARevoked
+		}
+	}
 	return ""
 }
 
 // ConnectorCAs lists the CAs a connector can use: live, valid CA
-// certificates whose key the database keyring opens.
+// certificates that are not revoked and whose key the database keyring opens.
 func ConnectorCAs(snap *db.Snapshot, now time.Time) []*db.Cert {
 	var out []*db.Cert
 	for _, c := range snap.Certs {

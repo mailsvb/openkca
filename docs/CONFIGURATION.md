@@ -535,8 +535,8 @@ A connector is active only when
 
 - its database has a `password` in the `databases` section, so that
   OpenKCA keeps it open with its keys unlocked;
-- its CA is valid and its key is protected by the database, not by a
-  password of its own;
+- its CA is valid, neither it nor a CA above it is revoked, and its key is
+  protected by the database, not by a password of its own;
 - its label is used by no other database; and
 - the request reached OpenKCA, or a trusted proxy in front of it, over TLS.
 
@@ -620,8 +620,8 @@ extensions are the same for all of them. A new connector has one profile,
 - **Open orders** keep the CA and lifetime their profile had when the client
   made them, also when the profile is changed or removed. Reject an order to
   stop that.
-- **A CA that cannot issue** (expired, in the trash, its key not protected by
-  the database) takes only its profiles out of the directory; the
+- **A CA that cannot issue** (expired, revoked, in the trash, its key not
+  protected by the database) takes only its profiles out of the directory; the
   connector's page names them. If it is the default's, orders without a
   profile are refused: no other CA takes its place.
 

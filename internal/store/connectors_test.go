@@ -130,3 +130,55 @@ func TestConnectorIssueCSR(t *testing.T) {
 		t.Fatal("connector not deleted or link kept")
 	}
 }
+
+// TestRevokedCA: a connector does not issue from a revoked CA, nor from one
+// below it, until the revocation is taken back.
+func TestRevokedCA(t *testing.T) {
+	s := copyFixtures(t)
+	ctx := context.Background()
+	if err := s.Create(ctx, "conn", testPassword, vault.Default); err != nil {
+		t.Fatal(err)
+	}
+	h, _ := load(t, s, "conn")
+	kr := krOf(t, h)
+	issue := func(name string, signer int64) int64 {
+		t.Helper()
+		id, err := h.Issue(ctx, params(name, signer), kr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	root := issue("Root", 0)
+	sub := issue("Sub", root)
+	below := issue("Below", sub)
+	other := issue("Other", root)
+	check := func(when string, want map[int64]string) {
+		t.Helper()
+		snap, err := h.Snapshot(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		usable := 0
+		for id, p := range want {
+			if got := CAProblem(snap, id, time.Now()); got != p {
+				t.Errorf("%s: CA %d: %q, want %q", when, id, got, p)
+			}
+			if p == "" {
+				usable++
+			}
+		}
+		if l := ConnectorCAs(snap, time.Now()); len(l) != usable {
+			t.Errorf("%s: %d CAs offered, want %d", when, len(l), usable)
+		}
+	}
+	check("before", map[int64]string{root: "", sub: "", below: "", other: ""})
+	if err := h.Revoke(ctx, sub, Revocation{Reason: 2}); err != nil {
+		t.Fatal(err)
+	}
+	check("revoked", map[int64]string{root: "", sub: ConnCARevoked, below: ConnCARevoked, other: ""})
+	if err := h.Unrevoke(ctx, sub); err != nil {
+		t.Fatal(err)
+	}
+	check("taken back", map[int64]string{root: "", sub: "", below: "", other: ""})
+}
