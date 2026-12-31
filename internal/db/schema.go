@@ -53,7 +53,7 @@ const ApplicationID = 0x6f6b6331
 // schema 10 the profiles of ACME connectors, which hold their CAs, and what
 // an order was promised; schema 11 when ACME clients should renew and which
 // certificate an order replaces.
-const Schema = 11
+const Schema = 12
 
 var ddl = []string{
 	`CREATE TABLE settings (
@@ -176,7 +176,7 @@ func Create(ctx context.Context, db *sql.DB, settings map[string]string, methods
 		return err
 	}
 	defer sqlTx.Rollback()
-	for _, stmt := range slices.Concat(ddl, audit.DDL, acmeDDL, acmeAuthzDDL, []string{ocspDDL, ocspIndexDDL}, indexDDL, acmeProfilesDDL, acmeRenewalDDL) {
+	for _, stmt := range slices.Concat(ddl, audit.DDL, acmeDDL, acmeAuthzDDL, []string{ocspDDL, ocspIndexDDL}, indexDDL, acmeProfilesDDL, acmeRenewalDDL, acmeDNSDDL) {
 		if _, err := sqlTx.ExecContext(ctx, stmt); err != nil {
 			return fmt.Errorf("db: create: %w", err)
 		}
@@ -639,6 +639,26 @@ func migrateRenewals(ctx context.Context, t *Tx) error {
 	return nil
 }
 
+// acmeDNSDDL adds what DNS decides: the last check of the CAA records of an
+// order's names (an ACMETry), and for a dns-persist-01 challenge the address
+// of its account, as the client knows it, and the domain above the name
+// whose record the client chose.
+var acmeDNSDDL = []string{
+	`ALTER TABLE acme_orders ADD COLUMN caa TEXT NOT NULL DEFAULT ''`,
+	`ALTER TABLE acme_challenges ADD COLUMN account_url TEXT NOT NULL DEFAULT ''`,
+	`ALTER TABLE acme_challenges ADD COLUMN ancestor TEXT NOT NULL DEFAULT ''`,
+}
+
+// migrateDNS upgrades schema 11 to 12.
+func migrateDNS(ctx context.Context, t *Tx) error {
+	for _, stmt := range acmeDNSDDL {
+		if _, err := t.ExecContext(ctx, stmt); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // A migration step upgrades a database by one schema version, inside the
 // transaction Migrate runs it in.
 type step func(ctx context.Context, t *Tx) error
@@ -646,7 +666,7 @@ type step func(ctx context.Context, t *Tx) error
 // steps upgrade schema MinMigratable+i to MinMigratable+i+1. Append a
 // step for every schema change (and raise Schema to match); a reset before
 // the first release empties the list again.
-var steps = []step{migrateConnectors, migrateServerPasskey, migrateBackground, migrateACME, migrateProofs, migrateAudit, migrateOCSP, migrateIndexes, migrateProfiles, migrateRenewals}
+var steps = []step{migrateConnectors, migrateServerPasskey, migrateBackground, migrateACME, migrateProofs, migrateAudit, migrateOCSP, migrateIndexes, migrateProfiles, migrateRenewals, migrateDNS}
 
 // MinMigratable is the oldest OpenKCA schema Migrate upgrades.
 const MinMigratable = 1

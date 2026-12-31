@@ -30,10 +30,12 @@ const (
 	HTTP01    = "http-01"     // RFC 8555, 8.3
 	DNS01     = "dns-01"      // RFC 8555, 8.4
 	TLSALPN01 = "tls-alpn-01" // RFC 8737
+
+	DNSPersist01 = "dns-persist-01" // draft-ietf-acme-dns-persist-04
 )
 
 // ChallengeTypes lists the supported challenge types.
-var ChallengeTypes = []string{HTTP01, DNS01, TLSALPN01}
+var ChallengeTypes = []string{HTTP01, DNS01, TLSALPN01, DNSPersist01}
 
 // Limits of the settings.
 const (
@@ -43,6 +45,7 @@ const (
 	MaxRecheck      = 3600
 	MaxProofHours   = 30 * 24
 	MaxCleanDays    = 3650
+	MaxNames        = 10
 )
 
 // Config is an ACME connector's configuration, stored as versioned JSON in
@@ -63,6 +66,12 @@ type Config struct {
 	// DNS are the servers asked, in this order: IP addresses, with a port if
 	// it is not 53.
 	DNS []string `json:"dns"`
+	// Names are this CA's names in DNS, lower-case host names: in the CAA
+	// records that allow it to issue, and in the records of dns-persist-01.
+	// The first is the one to use for new records.
+	Names []string `json:"ca_names,omitempty"`
+	// CAA refuses names whose CAA records do not allow this CA to issue.
+	CAA bool `json:"caa,omitempty"`
 	// Networks (CIDRs) limits the addresses the checks connect to. Empty
 	// means every address except loopback, link-local and multicast ones.
 	Networks []string `json:"networks"`
@@ -90,8 +99,8 @@ type Config struct {
 }
 
 // Default is a new connector's configuration: the default rules for names
-// and keys, a TLS server profile, every challenge type, the
-// system's DNS server and, after it, public ones.
+// and keys, a TLS server profile, every challenge type but the one that is
+// a draft, the system's DNS server and, after it, public ones.
 func Default() Config {
 	r := issuance.Default()
 	r.SAN.Max = 100
@@ -101,7 +110,7 @@ func Default() Config {
 	return Config{
 		Version:        Version,
 		TermsRequired:  true,
-		Challenges:     slices.Clone(ChallengeTypes),
+		Challenges:     []string{HTTP01, DNS01, TLSALPN01},
 		SystemDNS:      true,
 		DNS:            []string{"8.8.8.8", "9.9.9.9", "1.1.1.1"},
 		OrderHours:     24,
@@ -174,6 +183,17 @@ func (c Config) Validate() []string {
 	for _, t := range c.Challenges {
 		if !slices.Contains(ChallengeTypes, t) {
 			add("unknown challenge type %q", t)
+		}
+	}
+	if len(c.Names) == 0 && (c.CAA || slices.Contains(c.Challenges, DNSPersist01)) {
+		add("CAA records and dns-persist-01 need a name of this CA in DNS")
+	}
+	if len(c.Names) > MaxNames {
+		add("more than %d names of this CA in DNS", MaxNames)
+	}
+	for _, n := range c.Names {
+		if !validName(n) {
+			add("%q is not a host name in lower case", n)
 		}
 	}
 	if len(c.DNS) == 0 && !c.SystemDNS {
@@ -266,11 +286,11 @@ func (c Config) InternalNamesPublicDNS() bool {
 }
 
 // Offered lists the configured challenge types that can prove a name: IP
-// addresses not by DNS (RFC 8738), wildcards only by DNS.
+// addresses not by dns-01 (RFC 8738), wildcards only by DNS.
 func (c Config) Offered(typ string, wildcard bool) []string {
 	var out []string
 	for _, t := range ChallengeTypes {
-		if slices.Contains(c.Challenges, t) && (!wildcard || t == DNS01) && (typ != "ip" || t != DNS01) {
+		if slices.Contains(c.Challenges, t) && (!wildcard || t == DNS01 || t == DNSPersist01) && (typ != "ip" || t != DNS01) {
 			out = append(out, t)
 		}
 	}

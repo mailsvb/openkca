@@ -391,9 +391,25 @@ func (h *Handle) StartACMEChallenge(ctx context.Context, id int64) (started bool
 	return started, err
 }
 
+// SetACMEPersist records what a client uses to answer an open dns-persist-01
+// challenge; false when it chose another domain's record before.
+func (h *Handle) SetACMEPersist(ctx context.Context, id int64, accountURL, ancestor string) (ok bool, err error) {
+	err = h.DB.Write(ctx, func(tx *db.Tx) error {
+		ok, err = tx.ACME().SetPersist(ctx, id, accountURL, ancestor)
+		return err
+	})
+	return ok, err
+}
+
+// RecordACMECAA stores a check of the CAA records of an order's names.
+func (h *Handle) RecordACMECAA(ctx context.Context, o *db.ACMEOrder, t db.ACMETry) error {
+	return h.DB.Write(ctx, func(tx *db.Tx) error { return tx.ACME().SetCAA(ctx, o.ID, t) })
+}
+
 // RecordACMETry stores the outcome of a check of the challenge ch, which
 // proves the authorization z: a valid challenge makes it valid until
-// z.Expires, and its order ready once all are. An outcome that comes too
+// z.Expires, no later than which its order ends, and that ready once all
+// are. An outcome that comes too
 // late (the order was closed or accepted meanwhile) is dropped.
 func (h *Handle) RecordACMETry(ctx context.Context, z *db.ACMEAuthorization, ch *db.ACMEChallenge) error {
 	return h.DB.Write(ctx, func(tx *db.Tx) error {
@@ -403,6 +419,9 @@ func (h *Handle) RecordACMETry(ctx context.Context, z *db.ACMEAuthorization, ch 
 		}
 		ok, err := t.ValidateAuthorization(ctx, z.ID, ch.Type, z.Expires, time.Now())
 		if err != nil || !ok || z.Advance() {
+			return err
+		}
+		if err := t.ShortenOrder(ctx, z.OrderID, z.Expires); err != nil {
 			return err
 		}
 		_, err = t.ReadyOrder(ctx, z.OrderID)

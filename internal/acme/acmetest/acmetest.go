@@ -20,6 +20,8 @@ type DNS struct {
 
 	mu      sync.Mutex
 	records map[string][]record // by lower-case name without a dot at the end
+	fail    map[string]bool     // names that make the server fail
+	closed  bool                // the server looks up no names for others
 	queries []string
 }
 
@@ -33,6 +35,7 @@ const (
 	typeCNAME = 5
 	typeTXT   = 16
 	typeAAAA  = 28
+	typeCAA   = 257
 )
 
 // NewDNS starts a server that ends with the test.
@@ -45,7 +48,7 @@ func NewDNS(t testing.TB) *DNS {
 	t.Cleanup(func() { c.Close() })
 	s := &DNS{Addr: c.LocalAddr().String(), records: map[string][]record{}}
 	go func() {
-		b := make([]byte, 1500)
+		b := make([]byte, 4096)
 		for {
 			n, from, err := c.ReadFrom(b)
 			if err != nil {
@@ -79,6 +82,36 @@ func (s *DNS) Address(name, addr string) {
 // TXT adds a TXT record of up to 255 bytes.
 func (s *DNS) TXT(name, value string) {
 	s.add(name, record{typeTXT, append([]byte{byte(len(value))}, value...)})
+}
+
+// CAA adds a CAA record.
+func (s *DNS) CAA(name string, flags byte, tag, value string) {
+	s.add(name, record{typeCAA, append(append([]byte{flags, byte(len(tag))}, tag...), value...)})
+}
+
+// Remove deletes a name's records.
+func (s *DNS) Remove(name string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.records, strings.ToLower(name))
+}
+
+// Fail makes the server answer SERVFAIL for a name.
+func (s *DNS) Fail(name string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.fail == nil {
+		s.fail = map[string]bool{}
+	}
+	s.fail[name] = true
+}
+
+// Close makes the server one that looks up no names for others: it answers
+// without any of the flags that say that the answer is complete.
+func (s *DNS) Close() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.closed = true
 }
 
 // CNAME makes name an alias.
@@ -147,7 +180,12 @@ func (s *DNS) answer(q []byte) []byte {
 		name = alias
 	}
 	flags := uint16(0x8180) // a recursive answer
-	if !exists {
+	switch {
+	case s.closed:
+		flags = 0x8100
+	case s.fail[strings.ToLower(strings.Join(labels, "."))]:
+		flags |= 2 // SERVFAIL
+	case !exists:
 		flags |= 3 // NXDOMAIN
 	}
 	out := append([]byte(nil), q[:2]...)

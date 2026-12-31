@@ -220,7 +220,14 @@ func (k *checks) check(ctx context.Context, d *background.Database, due db.ACMED
 	checker := acme.NewChecker(cfg)
 	checker.Dial = k.h.dial
 	at := time.Now()
-	steps, err := checker.Check(ctx, c.Type, z.Name, c.Token, due.Thumbprint)
+	var steps []string
+	var until time.Time
+	if c.Type == acme.DNSPersist01 {
+		steps, until, err = checker.CheckPersist(ctx, acme.Persist{Name: z.Name, Wildcard: z.Wildcard, Ancestor: c.Ancestor,
+			AccountURL: c.AccountURL, Thumbprint: due.Thumbprint, Issuers: cfg.Names}, at)
+	} else {
+		steps, err = checker.Check(ctx, c.Type, z.Name, c.Token, due.Thumbprint)
+	}
 	if ctx.Err() != nil {
 		return nil // OpenKCA stops: the check is due again after the restart
 	}
@@ -231,6 +238,9 @@ func (k *checks) check(ctx context.Context, d *background.Database, due db.ACMED
 		c.Status, c.Validated, c.Error = db.ACMEValid, now, nil
 		if z.Advance() {
 			z.Expires = now.Add(time.Duration(cfg.ProofHours) * time.Hour)
+		}
+		if !until.IsZero() && until.Before(z.Expires) {
+			z.Expires = until
 		}
 	} else {
 		try.Result = err.Error()

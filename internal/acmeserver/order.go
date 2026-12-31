@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mailsvb/openkca/internal/acme"
 	"github.com/mailsvb/openkca/internal/db"
 	"github.com/mailsvb/openkca/internal/issuance"
 	"github.com/mailsvb/openkca/internal/pki"
@@ -103,7 +104,11 @@ func (q *request) authorization(n db.ACMEName) *db.ACMEAuthorization {
 	z := &db.ACMEAuthorization{AccountID: q.account.ID, Name: n}
 	z.Name.Value, z.Wildcard = strings.CutPrefix(n.Value, "*.")
 	for _, t := range q.cfg.Offered(n.Type, z.Wildcard) {
-		z.Challenges = append(z.Challenges, &db.ACMEChallenge{Type: t, Token: token()})
+		c := &db.ACMEChallenge{Type: t}
+		if t != acme.DNSPersist01 {
+			c.Token = token()
+		}
+		z.Challenges = append(z.Challenges, c)
 	}
 	return z
 }
@@ -131,7 +136,14 @@ func (q *request) newAuthz(string, string) error {
 	}
 	z := q.authorization(n)
 	z.Expires = q.h.now().Add(time.Duration(q.cfg.ProofHours) * time.Hour)
-	err := q.store.CreateACMEAuthorization(q.Context(), z, q.cfg.MaxOrders)
+	err := q.room()
+	if err != nil {
+		return err
+	}
+	if until := q.persisted([]*db.ACMEAuthorization{z}); !until.IsZero() && until.Before(z.Expires) {
+		z.Expires = until
+	}
+	err = q.store.CreateACMEAuthorization(q.Context(), z, q.cfg.MaxOrders)
 	if errors.Is(err, store.ErrACMEOrders) {
 		return openLimit()
 	}
@@ -223,6 +235,12 @@ func (q *request) newOrder(string, string) error {
 		if err := q.checkReplaces(o); err != nil {
 			return err
 		}
+	}
+	if err := q.room(); err != nil {
+		return err
+	}
+	if until := q.persisted(o.Authorizations); !until.IsZero() && until.Before(o.Expires) {
+		o.Expires = until
 	}
 	err = q.store.CreateACMEOrder(q.Context(), o, q.cfg.MaxOrders)
 	if errors.Is(err, store.ErrACMEReplaced) {
@@ -398,6 +416,9 @@ func (q *request) finalize(o *db.ACMEOrder) error {
 		}
 		return badCSR("%s", strings.Join(reasons, "; "))
 	}
+	if err := q.checkCAA(o); err != nil {
+		return err
+	}
 	_, _, err = q.store.IssueCSR(ctx, store.CSRIssue{Name: o.Names[0].Value, Comment: "ACME: " + q.c.Name, CSR: csr,
 		Subject: d.Subject, Ext: d.Ext, SignerID: ca.ID, NotBefore: d.NotBefore, NotAfter: d.NotAfter, Hash: d.Hash,
 		ConnectorID: q.c.ID, Action: "acme.issue", Detail: "connector " + q.c.Label + ", profile " + o.Profile + ", account " + q.account.UUID + ", order " + o.UUID,
@@ -469,7 +490,12 @@ func issuers(chain [][]byte) [][]byte {
 
 // challenge is a challenge object (RFC 8555, 7.1.5).
 func (q *request) challenge(c *db.ACMEChallenge) map[string]any {
-	v := map[string]any{"type": c.Type, "url": q.url("chall", c.UUID), "status": c.Status, "token": c.Token}
+	v := map[string]any{"type": c.Type, "url": q.url("chall", c.UUID), "status": c.Status}
+	if c.Type == acme.DNSPersist01 {
+		v["issuerDomainNames"] = append([]string{}, q.cfg.Names...)
+	} else {
+		v["token"] = c.Token
+	}
 	if !c.Validated.IsZero() {
 		v["validated"] = stamp(c.Validated)
 	}
@@ -543,7 +569,8 @@ func (q *request) retryAfter(c *db.ACMEChallenge) {
 }
 
 // serveChallenge reads a challenge, or has it checked: the client says it
-// is ready with an empty object (RFC 8555, 7.5.1). Between two rounds of
+// is ready with an empty object (RFC 8555, 7.5.1), for dns-persist-01 also
+// with the domain whose record to use. Between two rounds of
 // tries this begins the next one at once (8.2).
 func (q *request) serveChallenge(id, sub string) error {
 	if sub != "" {
@@ -561,10 +588,17 @@ func (q *request) serveChallenge(id, sub string) error {
 	if err != nil {
 		return err
 	}
-	var m struct{}
+	var m struct {
+		Ancestor *string `json:"ancestorDomain"`
+	}
 	ro, err := q.payload(&m)
 	if err != nil {
 		return err
+	}
+	if !ro {
+		if err := q.answerPersist(z, c, m.Ancestor); err != nil {
+			return err
+		}
 	}
 	if !ro && (c.Status == db.ACMEPending || c.Status == db.ACMEProcessing) {
 		started, err := q.store.StartACMEChallenge(ctx, c.ID)

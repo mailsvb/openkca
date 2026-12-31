@@ -92,8 +92,8 @@ func acmeOrderRowOf(o *db.ACMEOrder) acmeOrderRow {
 }
 
 // acmeAuthorizationRows adds to each challenge where its check looks and for
-// what, given the thumbprint of the account's key.
-func acmeAuthorizationRows(l []*db.ACMEAuthorization, thumbprint string) []acmeAuthorizationRow {
+// what, given the thumbprint of the account's key and the CA's names in DNS.
+func acmeAuthorizationRows(l []*db.ACMEAuthorization, thumbprint string, names []string) []acmeAuthorizationRow {
 	var out []acmeAuthorizationRow
 	for _, z := range l {
 		row := acmeAuthorizationRow{ACMEAuthorization: z, State: z.Status}
@@ -116,6 +116,12 @@ func acmeAuthorizationRows(l []*db.ACMEAuthorization, thumbprint string) []acmeA
 				}
 			case acme.TLSALPN01:
 				where = host + ":443 acme-tls/1"
+			case acme.DNSPersist01:
+				p := acme.Persist{Name: z.Name, Wildcard: z.Wildcard, Ancestor: c.Ancestor, AccountURL: c.AccountURL, Thumbprint: thumbprint, Issuers: names}
+				where, expected = p.RecordName()+" TXT", ""
+				if thumbprint != "" && c.AccountURL != "" {
+					_, expected, _ = p.Record(time.Time{})
+				}
 			}
 			row.Challenges = append(row.Challenges, acmeChallengeRow{c, where, expected, len(c.Tries) >= db.MaxACMETries})
 		}
@@ -244,7 +250,8 @@ func (s *Server) acmeAccount(w http.ResponseWriter, r *http.Request, c *db.Conne
 	if len(zs) > proofs {
 		zs, data["MoreProofs"] = zs[:proofs], proofs
 	}
-	rows, now := acmeAuthorizationRows(zs, a.Thumbprint), time.Now()
+	cfg, _ := acme.Parse([]byte(c.Config))
+	rows, now := acmeAuthorizationRows(zs, a.Thumbprint, cfg.Names), time.Now()
 	for i := range rows {
 		z := &rows[i]
 		if z.Expired(now) {
@@ -253,7 +260,52 @@ func (s *Server) acmeAccount(w http.ResponseWriter, r *http.Request, c *db.Conne
 		z.Open = z.State == db.ACMEPending || z.State == db.ACMEValid
 	}
 	data["Proofs"] = rows
+	if slices.Contains(cfg.Challenges, acme.DNSPersist01) && a.Status == db.ACMEValid {
+		data["Persist"] = s.persistRecord(r, c, cfg, a)
+	}
 	s.renderACME(w, r, http.StatusOK, "acmeaccount", "acme.account.title", c, data)
+}
+
+// persistForm makes the DNS record of dns-persist-01 for an account: what was
+// typed, and the record or what is wrong.
+type persistForm struct {
+	Name, Until       string
+	Wildcard          bool
+	URL               string // the account's address, which the record is bound to
+	Host, Value, Line string // the record, once there is a name
+	Error             string // a message key
+}
+
+func (s *Server) persistRecord(r *http.Request, c *db.Connector, cfg acme.Config, a *db.ACMEAccount) *persistForm {
+	q := r.URL.Query()
+	f := &persistForm{Name: strings.TrimSpace(q.Get("record")), Until: q.Get("until"), Wildcard: q.Get("wildcard") != "",
+		URL: s.acme.BaseURL(r) + acmeserver.PathPrefix + c.Label + "/acct/" + a.UUID}
+	if f.Name == "" {
+		return f
+	}
+	n, wildcard, ok := acme.PersistName(f.Name)
+	if !ok {
+		f.Error = "acme.persist.error.name"
+		return f
+	}
+	f.Wildcard = (f.Wildcard || wildcard) && n.Type == "dns"
+	var until time.Time
+	if f.Until != "" {
+		day, err := time.Parse(time.DateOnly, f.Until)
+		// To the end of that day.
+		if until = day.Add(24*time.Hour - time.Second); err != nil || !until.After(time.Now()) {
+			f.Error = "acme.persist.error.until"
+			return f
+		}
+	}
+	var err error
+	if f.Host, f.Value, err = (acme.Persist{Name: n, Wildcard: f.Wildcard, AccountURL: f.URL, Thumbprint: a.Thumbprint,
+		Issuers: cfg.Names}).Record(until); err != nil {
+		f.Error = "acme.persist.error.ca"
+		return f
+	}
+	f.Line = acme.ZoneLine(f.Host, f.Value)
+	return f
 }
 
 // acmeDone returns from an action to the table whose row menu started it,
@@ -419,7 +471,8 @@ func (s *Server) acmeOrder(w http.ResponseWriter, r *http.Request, c *db.Connect
 	if a != nil {
 		thumbprint = a.Thumbprint
 	}
-	data["Authorizations"] = acmeAuthorizationRows(o.Authorizations, thumbprint)
+	cfg, _ := acme.Parse([]byte(c.Config))
+	data["Authorizations"] = acmeAuthorizationRows(o.Authorizations, thumbprint, cfg.Names)
 	row := acmeOrderRowOf(o)
 	snap, err := dbSession(r).Handle.Snapshot(r.Context())
 	if err != nil {

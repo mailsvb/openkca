@@ -2,6 +2,7 @@ package acme
 
 import (
 	"encoding/json"
+	"fmt"
 	"reflect"
 	"slices"
 	"strings"
@@ -141,5 +142,43 @@ func TestOffered(t *testing.T) {
 	}
 	if got := c.Offered("ip", false); !slices.Equal(got, []string{HTTP01, TLSALPN01}) {
 		t.Errorf("IP address: %v", got)
+	}
+}
+
+func TestNamesInDNS(t *testing.T) {
+	many := make([]string, MaxNames+1)
+	for i := range many {
+		many[i] = fmt.Sprintf("ca%d.example", i)
+	}
+	for name, tt := range map[string]struct {
+		names []string
+		caa   bool
+		types []string
+		want  string
+	}{
+		"nothing":         {},
+		"only names":      {names: []string{"ca.example", "xn--c-1fa.example", "localca"}},
+		"CAA":             {names: []string{"ca.example"}, caa: true},
+		"CAA without":     {caa: true, want: "need a name"},
+		"persist":         {names: []string{"ca.example"}, types: []string{DNSPersist01}},
+		"persist without": {types: []string{DNSPersist01}, want: "need a name"},
+		"upper case":      {names: []string{"CA.example"}, want: "is not a host name"},
+		"a dot":           {names: []string{"ca.example."}, want: "is not a host name"},
+		"an address":      {names: []string{"https://ca.example"}, want: "is not a host name"},
+		"too many":        {names: many, want: "more than 10"},
+	} {
+		c := Default()
+		c.Names, c.CAA, c.Challenges = tt.names, tt.caa, append(c.Challenges, tt.types...)
+		if got := strings.Join(c.Validate(), "; "); (got == "") != (tt.want == "") || !strings.Contains(got, tt.want) {
+			t.Errorf("%s: %q, want %q", name, got, tt.want)
+		}
+	}
+	c := Default()
+	c.Challenges = append(c.Challenges, DNSPersist01)
+	if !slices.Contains(c.Offered("ip", false), DNSPersist01) || !slices.Equal(c.Offered("dns", true), []string{DNS01, DNSPersist01}) {
+		t.Errorf("offered: %v %v", c.Offered("ip", false), c.Offered("dns", true))
+	}
+	if slices.Contains(Default().Challenges, DNSPersist01) || Default().CAA {
+		t.Error("a new connector has what is a draft")
 	}
 }

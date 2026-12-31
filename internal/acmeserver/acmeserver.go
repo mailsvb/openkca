@@ -19,6 +19,7 @@ import (
 	"mime"
 	"net"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -260,6 +261,12 @@ func (q *request) directory() error {
 	meta := map[string]any{"externalAccountRequired": q.cfg.EAB, "termsOfService": q.h.TermsURL(q.Request, q.cfg)}
 	if q.hasProfiles() {
 		meta["profiles"] = q.profiles()
+	}
+	if len(q.cfg.Names) > 0 {
+		meta["caaIdentities"] = q.cfg.Names
+		if slices.Contains(q.cfg.Challenges, acme.DNSPersist01) {
+			meta["issuerDomainNames"] = q.cfg.Names
+		}
 	}
 	return q.reply(http.StatusOK, map[string]any{
 		"newNonce":   q.url("new-nonce"),

@@ -308,10 +308,12 @@
   Accounts with contact update, key change and deactivation, with RSA,
   ECDSA, Ed25519 or post-quantum ML-DSA keys (RFC 9964); optional
   external account binding (EAB) with one key per account; `http-01`,
-  `dns-01` and `tls-alpn-01` with configurable DNS servers and networks,
+  `dns-01`, `tls-alpn-01` and the draft `dns-persist-01`, a DNS record that
+  stays and works with any client, with configurable DNS servers and networks,
   repeated until the order expires; host names, wildcards and IP addresses;
   pre-authorization (`newAuthz`); revocation; terms of service, built in at
   `/tos` or your own, which clients must accept unless you make it optional;
+  CAA records that say which domains this CA may issue for (optional);
   renewal information (ARI, RFC 9773), which has clients renew early when a
   certificate or its CA is revoked, a profile changes or you ask for it. The rules for keys,
   names, fixed subject attributes and certificate properties are those of
@@ -401,8 +403,8 @@
 
 | Database                                | OpenKCA                                       |
 | --------------------------------------- | --------------------------------------------- |
-| OpenKCA `.okca` (schema 11)             | supported                                     |
-| older OpenKCA `.okca` schema (1 to 10)  | upgraded in place when opened, after a backup |
+| OpenKCA `.okca` (schema 12)             | supported                                     |
+| older OpenKCA `.okca` schema (1 to 11)  | upgraded in place when opened, after a backup |
 | XCA schema 5 to 8 (XCA 2.x and later)   | imported into a new `.okca` on first login    |
 | XCA schema below 5, pre-2.0 format      | refused                                       |
 | newer XCA or OpenKCA schema             | refused until supported                       |
@@ -417,7 +419,8 @@ repeated checks of ACME clients; schema 7 the audit log's result, actor,
 data and chain of hashes (older entries are taken over); schema 8 the OCSP
 responders and each CA's OCSP setting; schema 9 indexes for databases with
 many certificates; schema 10 the profiles of ACME connectors; schema 11
-when their certificates should be renewed. An older OpenKCA refuses a database migrated
+when their certificates should be renewed; schema 12 what DNS said about their
+orders. An older OpenKCA refuses a database migrated
 to a newer schema; the backup taken before the migration still opens with it.
 
 An OpenKCA database is an SQLite file with its own schema (`internal/db`)

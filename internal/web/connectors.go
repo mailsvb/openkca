@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"net"
 	"net/http"
 	"net/url"
 	"slices"
@@ -482,6 +483,12 @@ func parseACMEFields(r *http.Request, c *acme.Config) {
 		}
 	}
 	c.DNS, c.Networks = splitList(g("a.dns")), splitList(g("a.networks"))
+	c.CAA, c.Names = g("a.caa") != "", nil
+	for _, n := range splitList(g("a.names")) {
+		if n = strings.ToLower(strings.TrimSuffix(n, ".")); !slices.Contains(c.Names, n) {
+			c.Names = append(c.Names, n)
+		}
+	}
 	for name, v := range map[string]*int{"a.hours": &c.OrderHours, "a.retry": &c.RetrySeconds, "a.recheck": &c.RecheckSeconds,
 		"a.proofhours": &c.ProofHours, "a.maxorders": &c.MaxOrders, "a.cleanorders": &c.CleanOrders, "a.cleancerts": &c.CleanCerts} {
 		*v, _ = strconv.Atoi(strings.TrimSpace(g(name)))
@@ -605,7 +612,7 @@ func (s *Server) renderConnectorForm(w http.ResponseWriter, r *http.Request, sta
 		"MinRenew": store.MinRenewPercent, "MaxRenew": store.MaxRenewPercent, "F": ef, "Action": action, "CAs": cas, "Modes": ruleModes, "Templates": templates, "Profiles": profileIDs,
 		"Curves": curveNames(), "EdDSA": []string{"Ed25519", "Ed448"}, "MLDSA": mldsaNames(), "SLHDSA": slhdsaNames(), "Composite": compositeNames(),
 		"Hashes": []string{"SHA-256", "SHA-384", "SHA-512"}, "Problems": problems, "Served": s.est.Served(dbSession(r).DBName),
-		"Challenges": acme.ChallengeTypes, "Published": s.published(), "OCSP": len(s.store.OCSPURLs()) > 0, "BaseURLs": s.store.BaseURLs, "KU": pki.KeyUsageNames, "EKU": pki.EKUNames,
+		"Challenges": acme.ChallengeTypes, "NameHint": s.nameHint(r), "Published": s.published(), "OCSP": len(s.store.OCSPURLs()) > 0, "BaseURLs": s.store.BaseURLs, "KU": pki.KeyUsageNames, "EKU": pki.EKUNames,
 		"NS": pki.NSCertTypeNames, "NoNetscape": snap.Settings["disable_netscape"] == "yes", "Expert": expert,
 		"Sum": ef.summaries(pr.T, snap), "ExpertUsed": ef.expertUsed(pr.T, snap), "Folds": foldState(r, expert),
 		"SANRows": sanRows, "NewRule": blank, "Keys": keys, "MaxBackdate": issuance.MaxBackdate,
@@ -872,6 +879,7 @@ func (s *Server) renderConnector(w http.ResponseWriter, r *http.Request, id int6
 		if data["Problem"] == "" {
 			data["Stopped"] = stoppedProfiles(snap, c)
 		}
+		data["CAARecord"], data["CAA"] = cfg.CAARecord("example.org"), cfg.CAA
 		data["PublicDNS"], data["URL"] = cfg.InternalNamesPublicDNS(), s.acme.BaseURL(r)+connectorURLPath(c)
 	} else if password != "" {
 		cfg, _ := est.Parse([]byte(c.Config))
@@ -886,6 +894,17 @@ func (s *Server) renderConnector(w http.ResponseWriter, r *http.Request, id int6
 		}
 	}
 	s.render(w, r, http.StatusOK, "connector", p)
+}
+
+// nameHint suggests a name of this CA in DNS: that of the server, unless it
+// is reached by an address.
+func (s *Server) nameHint(r *http.Request) string {
+	if u, err := url.Parse(s.acme.BaseURL(r)); err == nil {
+		if h := strings.ToLower(u.Hostname()); strings.Contains(h, ".") && net.ParseIP(h) == nil {
+			return h
+		}
+	}
+	return "openkca.example.org"
 }
 
 // connectorDialog opens the dialog the address names, that for deleting

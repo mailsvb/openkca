@@ -95,6 +95,7 @@ type ACMEOrder struct {
 	Replaces    string        // the certificate it renews, by its ID of RFC 9773, "" = none named
 	RenewFrom   time.Time     // since when its certificate should be renewed early, zero = not
 	RenewReason string        // and why: RenewRemoved, ...
+	CAA         *ACMETry      // the last check of the CAA records, nil = none
 	Created     time.Time
 	Expires     time.Time
 	Finished    time.Time
@@ -156,6 +157,11 @@ type ACMEChallenge struct {
 	NextTry   time.Time
 	Validated time.Time
 	Tries     []ACMETry
+
+	// Of dns-persist-01, once the client asked for the check: the account's
+	// address, and the domain above the name whose record it uses, "" for
+	// that of the name.
+	AccountURL, Ancestor string
 }
 
 // MaxACMETries is how many tries of a challenge are kept, the latest ones.
@@ -424,7 +430,7 @@ func (a ACME) Counts(ctx context.Context, connectorID int64) (accounts, orders, 
 func (a ACME) orders(ctx context.Context, where, tail string, args ...any) ([]*ACMEOrder, error) {
 	rows, err := a.q.QueryContext(ctx, `SELECT o.id, o.uuid, o.connector, o.account, a.uuid, a.contacts, o.status, o.names, o.created,
 		o.expires, o.finished, o.error, i.id, i.name, i.trashed, c.not_after, o.serial,
-		o.profile, o.ca, o.valid_n, o.valid_unit, o.asked, o.replaces, o.renew_from, o.renew_reason
+		o.profile, o.ca, o.valid_n, o.valid_unit, o.asked, o.replaces, o.renew_from, o.renew_reason, o.caa
 		FROM acme_orders o JOIN acme_accounts a ON a.id = o.account
 		LEFT JOIN items i ON i.id = o.cert LEFT JOIN certs c ON c.item = o.cert WHERE `+where+` ORDER BY o.id DESC`+tail, args...)
 	if err != nil {
@@ -434,16 +440,22 @@ func (a ACME) orders(ctx context.Context, where, tail string, args ...any) ([]*A
 	var out []*ACMEOrder
 	for rows.Next() {
 		o := &ACMEOrder{}
-		var contacts, names, problem string
+		var contacts, names, problem, caa string
 		var cert, ca sql.NullInt64
 		var created, expires, finished, certName, trashed, certExpires, renew sql.NullString
 		if err := rows.Scan(&o.ID, &o.UUID, &o.ConnectorID, &o.AccountID, &o.AccountUUID, &contacts, &o.Status, &names, &created,
 			&expires, &finished, &problem, &cert, &certName, &trashed, &certExpires, &o.Serial,
-			&o.Profile, &ca, &o.Validity.N, &o.Validity.Unit, &o.Asked, &o.Replaces, &renew, &o.RenewReason); err != nil {
+			&o.Profile, &ca, &o.Validity.N, &o.Validity.Unit, &o.Asked, &o.Replaces, &renew, &o.RenewReason, &caa); err != nil {
 			return nil, err
 		}
 		if err := errors.Join(json.Unmarshal([]byte(contacts), &o.Contacts), json.Unmarshal([]byte(names), &o.Names)); err != nil {
 			return nil, err
+		}
+		if caa != "" {
+			o.CAA = &ACMETry{}
+			if err := json.Unmarshal([]byte(caa), o.CAA); err != nil {
+				return nil, err
+			}
 		}
 		o.Created, o.Expires, o.Finished = parseTime(created), parseTime(expires), parseTime(finished)
 		o.Error, o.CAID, o.RenewFrom = parseProblem(problem), ca.Int64, parseTime(renew)
@@ -615,8 +627,8 @@ func (a ACME) authorizations(ctx context.Context, where, tail string, args ...an
 		return nil, err
 	}
 	rows.Close()
-	rows, err = a.q.QueryContext(ctx, `SELECT id, uuid, authorization, type, token, status, error, started, round, next_try, validated, tries
-		FROM acme_challenges WHERE authorization IN (SELECT value FROM json_each(?)) ORDER BY id`, toJSON(ids))
+	rows, err = a.q.QueryContext(ctx, `SELECT id, uuid, authorization, type, token, status, error, started, round, next_try, validated, tries,
+		account_url, ancestor FROM acme_challenges WHERE authorization IN (SELECT value FROM json_each(?)) ORDER BY id`, toJSON(ids))
 	if err != nil {
 		return nil, err
 	}
@@ -626,7 +638,7 @@ func (a ACME) authorizations(ctx context.Context, where, tail string, args ...an
 		var problem, tries string
 		var started, round, next, validated sql.NullString
 		if err := rows.Scan(&c.ID, &c.UUID, &c.AuthzID, &c.Type, &c.Token, &c.Status, &problem, &started, &round, &next, &validated,
-			&tries); err != nil {
+			&tries, &c.AccountURL, &c.Ancestor); err != nil {
 			return nil, err
 		}
 		if err := json.Unmarshal([]byte(tries), &c.Tries); err != nil {
@@ -713,29 +725,45 @@ func (a ACME) InsertOrder(ctx context.Context, o *ACMEOrder) (ok bool, err error
 	return true, nil
 }
 
-// InsertAuthorization stores a pending authorization, for its order or in
-// advance, with its challenges, and sets their IDs, UUIDs and status.
+// InsertAuthorization stores an authorization, for its order or in advance,
+// with its challenges, and sets their IDs, UUIDs and status: pending, or
+// valid when one of the challenges is.
 func (a ACME) InsertAuthorization(ctx context.Context, z *ACMEAuthorization) (err error) {
 	if z.UUID, err = NewUUID(); err != nil {
 		return err
 	}
 	z.Status = ACMEPending
-	var account any
+	var account, validated any
+	for _, c := range z.Challenges {
+		if c.Status == ACMEValid {
+			z.Status, z.Method, z.Validated = ACMEValid, c.Type, c.Validated
+			validated = fmtTime(c.Validated)
+		}
+	}
 	if z.Advance() {
 		account = z.AccountID
 	}
-	if z.ID, err = a.insert(ctx, `INSERT INTO acme_authorizations (uuid, order_id, account, type, value, wildcard, status, expires)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, z.UUID, nullID(z.OrderID), account, z.Name.Type, z.Name.Value, z.Wildcard, z.Status,
-		fmtTime(z.Expires)); err != nil {
+	if z.ID, err = a.insert(ctx, `INSERT INTO acme_authorizations (uuid, order_id, account, type, value, wildcard, status, expires,
+		validated, method) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, z.UUID, nullID(z.OrderID), account, z.Name.Type, z.Name.Value,
+		z.Wildcard, z.Status, fmtTime(z.Expires), validated, z.Method); err != nil {
 		return err
 	}
 	for _, c := range z.Challenges {
 		if c.UUID, err = NewUUID(); err != nil {
 			return err
 		}
-		c.AuthzID, c.Status = z.ID, ACMEPending
-		if c.ID, err = a.insert(ctx, `INSERT INTO acme_challenges (uuid, authorization, type, token, status) VALUES (?, ?, ?, ?, ?)`,
-			c.UUID, c.AuthzID, c.Type, c.Token, c.Status); err != nil {
+		c.AuthzID = z.ID
+		var validated any
+		if c.Status == ACMEValid {
+			validated = fmtTime(c.Validated)
+		} else {
+			c.Status = ACMEPending
+		}
+		if c.Tries == nil {
+			c.Tries = []ACMETry{}
+		}
+		if c.ID, err = a.insert(ctx, `INSERT INTO acme_challenges (uuid, authorization, type, token, status, validated, tries)
+			VALUES (?, ?, ?, ?, ?, ?, ?)`, c.UUID, c.AuthzID, c.Type, c.Token, c.Status, validated, toJSON(c.Tries)); err != nil {
 			return err
 		}
 	}
@@ -960,6 +988,25 @@ func (a ACME) ProvenNames(ctx context.Context, accountID int64, now time.Time) (
 func (a ACME) ValidateAuthorization(ctx context.Context, id int64, method string, expires, now time.Time) (bool, error) {
 	return a.changed(ctx, "UPDATE acme_authorizations SET status='valid', method=?, expires=?, validated=? WHERE id=? AND status='pending'",
 		method, fmtTime(expires), fmtTime(now), id)
+}
+
+// ShortenOrder makes an open order end with a proof that ends earlier.
+func (a ACME) ShortenOrder(ctx context.Context, id int64, expires time.Time) error {
+	return a.exec(ctx, "UPDATE acme_orders SET expires=?1 WHERE id=?2 AND expires>?1 AND status IN ('pending', 'ready')", fmtTime(expires), id)
+}
+
+// SetCAA records the last check of the CAA records of an order's names.
+func (a ACME) SetCAA(ctx context.Context, orderID int64, t ACMETry) error {
+	return a.exec(ctx, "UPDATE acme_orders SET caa=? WHERE id=?", toJSON(t), orderID)
+}
+
+// SetPersist records what a client uses to answer a dns-persist-01
+// challenge that is open: the address of its account, and the domain above
+// the name whose record it chose. The first choice stays: false for
+// another one.
+func (a ACME) SetPersist(ctx context.Context, id int64, accountURL, ancestor string) (bool, error) {
+	return a.changed(ctx, `UPDATE acme_challenges SET account_url=?1, ancestor=?2 WHERE id=?3 AND (account_url='' OR ancestor=?2)
+		AND status IN ('pending', 'processing')`, accountURL, ancestor, id)
 }
 
 // DeactivateAuthorization ends a pending or valid authorization and its

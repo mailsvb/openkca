@@ -39,6 +39,9 @@
     {{if eq $c.Type "acme"}}{{$many := gt (len .Data.Profiles) 1}}<dt>{{if $many}}{{T "connector.profiles"}}{{else}}{{T "connector.col.ca"}}{{end}}</dt>
     <dd>{{range .Data.Profiles}}<div>{{if $many}}<strong>{{.Name}}</strong>{{if .Default}} <span class="badge badge-supported">{{T "connector.profiles.isdefault"}}</span>{{end}} · {{end}}{{with .CA}}<a href="/db/{{$db}}/item/{{.ID}}">{{.Name}}</a>{{else}}{{T "connector.ca.none"}}{{end}} · {{.Lifetime}}{{if .RenewPercent}} · {{T "connector.profiles.renewed" .RenewPercent}}{{end}}{{if and $many .Problem}} <span class="warn">{{T "connector.profiles.unusable"}}</span>{{end}}</div>{{end}}</dd>
     {{else}}<dt>{{T "connector.col.ca"}}</dt><dd>{{with .Data.CA}}<a href="/db/{{$db}}/item/{{.ID}}">{{.Name}}</a>{{end}}</dd>{{end}}
+    {{with .Data.CAARecord}}<dt>{{T "connector.caa.record"}}</dt><dd><div class="copyline"><span class="mono" id="caa-record">{{.}}</span>
+      <button type="button" class="secondary" data-copy="caa-record" data-copied="{{T "export.copied"}}">{{T "methods.copy"}}</button></div>
+      <span class="muted small">{{if $.Data.CAA}}{{T "connector.caa.on"}}{{else}}{{T "connector.caa.off"}}{{end}}</span></dd>{{end}}
     <dt>{{T "connector.col.status"}}</dt><dd>{{if $c.Enabled}}{{T "connector.enabled"}}{{else}}{{T "connector.disabled"}}{{end}}</dd>
     <dt>{{T "connector.col.lastused"}}</dt><dd>{{if $c.LastUsed.IsZero}}<span class="muted">{{T "methods.never"}}</span>{{else}}{{time $c.LastUsed}}{{end}}</dd>
   </dl>

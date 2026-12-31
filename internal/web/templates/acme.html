@@ -72,6 +72,12 @@
     <input type="text" id="a-dns" name="a.dns" value="{{join $a.DNS ", "}}" class="mono">
     <label for="a-networks">{{T "connector.acme.networks"}}</label>
     <input type="text" id="a-networks" name="a.networks" value="{{join $a.Networks ", "}}" class="mono" placeholder="{{T "connector.acme.networks.ph"}}">
+    <label for="a-names">{{T "connector.acme.names"}}</label>
+    <input type="text" id="a-names" name="a.names" value="{{join $a.Names ", "}}" class="mono" placeholder="{{.Data.NameHint}}" autocapitalize="none" spellcheck="false" aria-describedby="a-names-help">
+    <span></span>
+    <p class="muted small" id="a-names-help">{{T "connector.acme.names.help"}}</p>
+    <span></span>
+    <label class="toggle"><input type="checkbox" name="a.caa" value="1"{{if $a.CAA}} checked{{end}}><span class="toggle-track" aria-hidden="true"></span><span>{{T "connector.acme.caa"}}</span></label>
   </div>
   {{if $cf.PublicDNS}}<p class="warn small" role="note" id="a-publicdns"{{if $a.SystemDNS}} hidden{{end}}>{{T "connector.acme.publicdns"}}</p>{{end}}
 </section>
@@ -191,6 +197,35 @@
   {{if .Data.Orders}}{{template "acmeordertable" (dict "Rows" .Data.Orders "Base" $base "DB" $db "NoAccount" true "Profiles" .Data.HasProfiles)}}{{else}}<p class="muted">{{T "acme.orders.none"}}</p>{{end}}
   {{if .Data.More}}<p><a href="{{$base}}/orders?account={{$a.UUID}}">{{T "acme.orders.all"}}</a></p>{{end}}
 </section>
+{{with .Data.Persist}}
+<section class="card" id="persist">
+  <h2>{{T "acme.persist.title"}}</h2>
+  <p class="muted">{{T "acme.persist.help"}}</p>
+  <form method="get" action="{{$base}}/accounts/{{$a.UUID}}#persist">
+    <div class="grid-form">
+      <label for="persist-name">{{T "acme.persist.name"}}</label>
+      <input type="text" id="persist-name" name="record" value="{{.Name}}" class="mono" placeholder="{{T "acme.persist.name.ph"}}" autocapitalize="none" spellcheck="false" required{{if .Error}} aria-invalid="true" aria-describedby="persist-error"{{end}}>
+      <span></span>
+      <label class="toggle"><input type="checkbox" name="wildcard" value="1"{{if .Wildcard}} checked{{end}}><span class="toggle-track" aria-hidden="true"></span><span>{{T "acme.persist.wildcard"}}</span></label>
+      <label for="persist-until">{{T "acme.persist.until"}}</label>
+      <input type="date" id="persist-until" name="until" value="{{.Until}}">
+    </div>
+    <div class="actionbar"><button type="submit">{{T "acme.persist.make"}}</button></div>
+  </form>
+  {{with .Error}}<p class="error" role="alert" id="persist-error">{{T .}}</p>{{end}}
+  {{if .Value}}
+  <dl class="props" role="status">
+    <dt>{{T "acme.persist.host"}}</dt><dd class="copyline"><span class="mono" id="persist-host">{{.Host}}</span>
+      <button type="button" class="secondary" data-copy="persist-host" data-copied="{{T "export.copied"}}">{{T "methods.copy"}}</button></dd>
+    <dt>{{T "acme.persist.value"}}</dt><dd class="copyline"><span class="mono" id="persist-value">{{.Value}}</span>
+      <button type="button" class="secondary" data-copy="persist-value" data-copied="{{T "export.copied"}}">{{T "methods.copy"}}</button></dd>
+    <dt>{{T "acme.persist.line"}}</dt><dd class="copyline"><span class="mono" id="persist-line">{{.Line}}</span>
+      <button type="button" class="secondary" data-copy="persist-line" data-copied="{{T "export.copied"}}">{{T "methods.copy"}}</button></dd>
+  </dl>
+  {{end}}
+  <p class="muted small">{{T "acme.persist.bound" .URL}}</p>
+</section>
+{{end}}
 <section class="card" id="proofs">
   <h2>{{T "acme.proofs.title"}}</h2>
   <p class="muted">{{T "acme.proofs.help"}}</p>
@@ -308,7 +343,7 @@
   <dl class="props">
     <dt>{{T "acme.chall.where"}}</dt><dd class="mono">{{.Where}}</dd>
     {{with .Expected}}<dt>{{T "acme.chall.expected"}}</dt><dd class="mono">{{.}}</dd>{{end}}
-    <dt>{{T "acme.chall.token"}}</dt><dd class="mono">{{.Token}}</dd>
+    {{with .Token}}<dt>{{T "acme.chall.token"}}</dt><dd class="mono">{{.}}</dd>{{end}}
     {{if not .Started.IsZero}}<dt>{{T "acme.chall.started"}}</dt><dd>{{time .Started}}</dd>{{end}}
     {{if not .NextTry.IsZero}}<dt>{{T "acme.chall.next"}}</dt><dd>{{time .NextTry}}</dd>{{end}}
     {{if not .Validated.IsZero}}<dt>{{T "acme.authz.validated"}}</dt><dd>{{time .Validated}}</dd>{{end}}
@@ -349,6 +384,8 @@
     {{if not $o.Finished.IsZero}}<dt>{{T "acme.col.finished"}}</dt><dd>{{time $o.Finished}}</dd>{{end}}
     {{if $o.Serial}}<dt>{{T "acme.col.cert"}}</dt><dd>{{template "acmecert" (dict "O" $o "DB" $db)}}</dd>
     <dt>{{T "cert.serial"}}</dt><dd class="mono">{{$o.Serial}}</dd>{{end}}
+    {{with $o.CAA}}<dt>{{T "acme.order.caa"}}</dt><dd>{{if eq .Result "ok"}}{{T "acme.order.caa.ok"}}{{else}}{{.Result}}{{end}} <span class="muted small">{{time .At}}</span>
+      {{with .Steps}}<ul class="mono small acmesteps">{{range .}}<li>{{.}}</li>{{end}}</ul>{{end}}</dd>{{end}}
     {{with $o.Renewal}}<dt>{{T "acme.renewal"}}</dt><dd>{{T "acme.renewal.window" (time .Start) (time .End)}}{{with .Reason}} <span class="muted small">{{T (print "acme.renewal." .)}}</span>{{end}}</dd>{{end}}
     {{if $o.Replaces}}<dt>{{T "acme.order.replaces"}}</dt><dd>{{with $o.Replaced}}<a href="{{$base}}/orders/{{.UUID}}">{{T "acme.order.of" (time .Created)}}</a>{{else}}<span class="muted">{{T "acme.cert.deleted"}}</span>{{end}}</dd>{{end}}
     {{with $o.ReplacedBy}}<dt>{{T "acme.order.replacedby"}}</dt><dd><a href="{{$base}}/orders/{{.UUID}}">{{T "acme.order.of" (time .Created)}}</a> {{template "acmestatus" .Status}}</dd>{{end}}
