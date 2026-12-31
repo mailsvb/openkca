@@ -449,7 +449,7 @@ func TestACMEPages(t *testing.T) {
 	}
 	account, order := page+"/accounts/"+a.UUID, page+"/orders/"+fx.order().UUID
 	fx.wants("accounts", fx.get(page+"/accounts"), "nas@example.com", "nas &lt;1&gt;", account, page+"/orders?account="+a.UUID)
-	fx.wants("account", fx.get(account), a.Thumbprint, "nas.internal &#43;1", order)
+	fx.wants("account", fx.get(account), a.Thumbprint, "<dd>ECDSA P-256</dd>", "nas.internal &#43;1", order)
 	fx.wants("orders", fx.get(page+"/orders"), "nas.internal &#43;1", order, "Pending")
 	fx.wants("connector", fx.get(page), page+"/accounts", page+"/orders", page+"/eab")
 	fx.wants("eab", fx.get(page+"/eab"), account)

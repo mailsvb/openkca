@@ -298,7 +298,8 @@
   background ([details](CONFIGURATION.md#est-connectors)).
 - ACME connectors (RFC 8555): each is an ACMEv2 server for one CA at
   `/acme/<label>/directory`, for certbot, Caddy, Traefik and other clients.
-  Accounts with contact update, key change and deactivation; optional
+  Accounts with contact update, key change and deactivation, with RSA,
+  ECDSA, Ed25519 or post-quantum ML-DSA keys (RFC 9964); optional
   external account binding (EAB) with one key per account; `http-01`,
   `dns-01` and `tls-alpn-01` with configurable DNS servers and networks,
   repeated until the order expires; host names, wildcards and IP addresses;

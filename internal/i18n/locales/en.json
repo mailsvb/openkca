@@ -1788,6 +1788,7 @@
   "acme.account.status.disabled": "Disabled",
   "acme.account.status.deactivated": "Deactivated by its client",
   "acme.account.contacts": "Contacts",
+  "acme.account.keytype": "Key type",
   "acme.account.thumbprint": "Key thumbprint",
   "acme.account.key": "Public key",
   "acme.account.terms": "Agreed to the terms of service",

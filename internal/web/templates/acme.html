@@ -128,6 +128,7 @@
     <dt>{{T "acme.col.id"}}</dt><dd class="mono">{{$a.UUID}}</dd>
     <dt>{{T "acme.account.contacts"}}</dt><dd>{{range $a.Contacts}}<div>{{.}}</div>{{else}}{{T "acme.none"}}{{end}}</dd>
     <dt>{{T "acme.col.status"}}</dt><dd>{{T (print "acme.account.status." $a.Status)}}</dd>
+    <dt>{{T "acme.account.keytype"}}</dt><dd>{{$a.KeyType}}</dd>
     <dt>{{T "acme.account.thumbprint"}}</dt><dd class="mono">{{$a.Thumbprint}}</dd>
     <dt>{{T "acme.col.eab"}}</dt><dd>{{if $a.EABName}}{{$a.EABName}}{{else if $a.Binding}}{{T "acme.account.eab.deleted"}}{{else}}{{T "acme.none"}}{{end}}</dd>
     <dt>{{T "acme.account.terms"}}</dt><dd>{{if $a.Terms}}{{T "val.yes"}}{{else}}{{T "val.no"}}{{end}}</dd>

@@ -656,7 +656,11 @@ The connector's page counts them and leads to them, as does its row menu:
   nothing until it is enabled again. Deleting one deletes its orders too;
   its certificates stay, and are revoked only if you ask for it. An
   account's page lists its pre-authorizations; deactivating one closes the
-  open orders that use it.
+  open orders that use it. Account keys can be RSA from 2048 bits, ECDSA on
+  P-256, P-384 or P-521, Ed25519, or post-quantum ML-DSA-44, -65 or -87
+  (RFC 9964), if the client can make them. An existing account changes to
+  another type with the client's key change. A certificate with an ML-DSA
+  key can be revoked with that key, too.
 - **Orders**: accept a pending order to issue without a proof (this is
   logged), reject it, or delete it.
 - **Binding keys (EAB)**: with *Accounts need a binding key* on, a client

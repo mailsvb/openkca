@@ -7,6 +7,7 @@ import (
 	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/hmac"
+	"crypto/mldsa"
 	"crypto/rsa"
 	"crypto/sha256"
 	"crypto/x509"
@@ -19,7 +20,8 @@ import (
 )
 
 // Algorithms lists the signature algorithms accepted for account keys.
-var Algorithms = []string{"RS256", "ES256", "ES384", "ES512", "EdDSA"}
+// "Ed25519" is the newer name of "EdDSA" with such a key (RFC 9864).
+var Algorithms = []string{"RS256", "ES256", "ES384", "ES512", "Ed25519", "EdDSA", "ML-DSA-44", "ML-DSA-65", "ML-DSA-87"}
 
 // JWS errors a server answers differently.
 var (
@@ -38,7 +40,7 @@ var b64 = base64.RawURLEncoding.Strict()
 
 // JWK is a public key as a JSON Web Key (RFC 7517).
 type JWK struct {
-	Key        crypto.PublicKey // *rsa.PublicKey, *ecdsa.PublicKey or ed25519.PublicKey
+	Key        crypto.PublicKey // *rsa.PublicKey, *ecdsa.PublicKey, ed25519.PublicKey or *mldsa.PublicKey
 	JSON       string           // canonical form: the required members, sorted (RFC 7638)
 	Thumbprint string           // SHA-256 of JSON, base64url
 }
@@ -49,16 +51,35 @@ func (k *JWK) SPKI() []byte {
 	return der
 }
 
+// Type names the kind of key: "RSA 2048", "ECDSA P-256", "Ed25519",
+// "ML-DSA-65".
+func (k *JWK) Type() string {
+	switch pub := k.Key.(type) {
+	case *rsa.PublicKey:
+		return fmt.Sprintf("RSA %d", pub.N.BitLen())
+	case *ecdsa.PublicKey:
+		return "ECDSA " + pub.Curve.Params().Name
+	case ed25519.PublicKey:
+		return "Ed25519"
+	case *mldsa.PublicKey:
+		return pub.Parameters().String()
+	}
+	return ""
+}
+
+// mldsaSets are the ML-DSA parameter sets by their JOSE name (RFC 9964).
+var mldsaSets = map[string]mldsa.Parameters{"ML-DSA-44": mldsa.MLDSA44(), "ML-DSA-65": mldsa.MLDSA65(), "ML-DSA-87": mldsa.MLDSA87()}
+
 var ecCurves = map[string]elliptic.Curve{"P-256": elliptic.P256(), "P-384": elliptic.P384(), "P-521": elliptic.P521()}
 
 // ParseJWK reads a public key. Private and symmetric keys, small RSA keys
 // and other curves are refused.
 func ParseJWK(b []byte) (*JWK, error) {
-	var j struct{ Kty, Crv, N, E, X, Y, D, K string }
+	var j struct{ Kty, Alg, Crv, N, E, X, Y, Pub, D, K, Priv string }
 	if err := json.Unmarshal(b, &j); err != nil {
 		return nil, fmt.Errorf("%w: malformed JWK", ErrKey)
 	}
-	if j.D != "" || j.K != "" {
+	if j.D != "" || j.K != "" || j.Priv != "" {
 		return nil, fmt.Errorf("%w: it holds a secret", ErrKey)
 	}
 	k := &JWK{}
@@ -100,6 +121,20 @@ func ParseJWK(b []byte) (*JWK, error) {
 			return nil, fmt.Errorf("%w: OKP keys must be Ed25519", ErrKey)
 		}
 		k.Key, k.JSON = ed25519.PublicKey(x), fmt.Sprintf(`{"crv":"Ed25519","kty":"OKP","x":%q}`, b64.EncodeToString(x))
+	case "AKP": // its algorithm is part of the key (RFC 9964, 3)
+		set, ok := mldsaSets[j.Alg]
+		if !ok {
+			return nil, fmt.Errorf("%w: AKP keys must be ML-DSA-44, ML-DSA-65 or ML-DSA-87", ErrKey)
+		}
+		b, err := b64.DecodeString(j.Pub)
+		if err != nil || len(b) != set.PublicKeySize() {
+			return nil, fmt.Errorf("%w: malformed %s key", ErrKey, j.Alg)
+		}
+		pub, err := mldsa.NewPublicKey(set, b)
+		if err != nil {
+			return nil, fmt.Errorf("%w: malformed %s key", ErrKey, j.Alg)
+		}
+		k.Key, k.JSON = pub, fmt.Sprintf(`{"alg":%q,"kty":"AKP","pub":%q}`, j.Alg, b64.EncodeToString(b))
 	default:
 		return nil, fmt.Errorf("%w: unknown key type %q", ErrKey, j.Kty)
 	}
@@ -223,10 +258,15 @@ func (j *JWS) Verify(k *JWK) error {
 			ok = ecdsa.Verify(pub, d.Sum(nil), new(big.Int).SetBytes(j.sig[:size]), new(big.Int).SetBytes(j.sig[size:]))
 		}
 	case ed25519.PublicKey:
-		if j.Alg != "EdDSA" {
+		if j.Alg != "EdDSA" && j.Alg != "Ed25519" {
 			return algErr(j.Alg)
 		}
 		ok = ed25519.Verify(pub, j.signed, j.sig)
+	case *mldsa.PublicKey:
+		if j.Alg != pub.Parameters().String() {
+			return algErr(j.Alg)
+		}
+		ok = mldsa.Verify(pub, j.signed, j.sig, nil) == nil
 	}
 	if !ok {
 		return ErrSignature

@@ -32,6 +32,15 @@ type acmeAccountRow struct {
 	Name string // its first contact, else the start of its ID
 }
 
+// KeyType names the kind of the account's key.
+func (r acmeAccountRow) KeyType() string {
+	k, err := acme.ParseJWK([]byte(r.JWK))
+	if err != nil {
+		return ""
+	}
+	return k.Type()
+}
+
 // acmeOrderRow is an order in a list and on its page.
 type acmeOrderRow struct {
 	*db.ACMEOrder

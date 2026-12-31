@@ -3,7 +3,9 @@ package dbsc
 import (
 	"crypto"
 	"crypto/ecdsa"
+	"crypto/ed25519"
 	"crypto/elliptic"
+	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha256"
@@ -120,6 +122,34 @@ func TestBinding(t *testing.T) {
 				t.Errorf("a proof used twice: %v", err)
 			}
 		})
+	}
+}
+
+// TestAlgorithms refuses the keys that only ACME accounts may have.
+func TestAlgorithms(t *testing.T) {
+	enc := base64.RawURLEncoding.EncodeToString
+	_, ed, _ := ed25519.GenerateKey(rand.Reader)
+	pq, err := mldsa.GenerateKey(mldsa.MLDSA44())
+	if err != nil {
+		t.Fatal(err)
+	}
+	pub := map[string]string{
+		"EdDSA":     fmt.Sprintf(`{"kty":"OKP","crv":"Ed25519","x":%q}`, enc(ed.Public().(ed25519.PublicKey))),
+		"Ed25519":   fmt.Sprintf(`{"kty":"OKP","crv":"Ed25519","x":%q}`, enc(ed.Public().(ed25519.PublicKey))),
+		"ML-DSA-44": fmt.Sprintf(`{"kty":"AKP","alg":"ML-DSA-44","pub":%q}`, enc(pq.PublicKey().Bytes())),
+	}
+	for alg, jwk := range pub {
+		b := &Binding{}
+		signed := enc(fmt.Appendf(nil, `{"alg":%q,"typ":"dbsc+jwt","jwk":%s}`, alg, jwk)) + "." + enc(fmt.Appendf(nil, `{"jti":%q}`, b.Offer()))
+		sig := ed25519.Sign(ed, []byte(signed))
+		if alg == "ML-DSA-44" {
+			if sig, err = pq.Sign(rand.Reader, []byte(signed), &mldsa.Options{}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := b.Register(signed + "." + enc(sig)); !errors.Is(err, ErrProof) {
+			t.Errorf("%s: %v", alg, err)
+		}
 	}
 }
 

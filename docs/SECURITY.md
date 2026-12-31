@@ -223,6 +223,9 @@
   administrator accepts the order by hand, which the audit log records. The
   names in the request must be exactly those of the order, and an order
   yields one certificate at most.
+  - Accounts with ML-DSA keys sign their requests in a way that withstands
+    quantum computers; external account bindings (HMAC-SHA-256 with 256-bit
+    keys) do in any case. OpenKCA does not require ML-DSA of clients.
   - Nonces are valid for an hour. Each carries a MAC made with a key that
     exists only while OpenKCA runs, so handing them out takes no memory and
     a flood of requests for them does not void those of others. Only used
