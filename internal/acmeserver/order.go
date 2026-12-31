@@ -49,6 +49,9 @@ func (q *request) writeOrder(status int, o *db.ACMEOrder) error {
 	if q.hasProfiles() && o.Profile != "" {
 		v["profile"] = o.Profile
 	}
+	if o.Replaces != "" {
+		v["replaces"] = o.Replaces
+	}
 	if o.Status == db.ACMEValid {
 		v["certificate"] = q.url("cert", o.UUID)
 	}
@@ -165,6 +168,7 @@ func (q *request) newOrder(string, string) error {
 		NotBefore   string        `json:"notBefore"`
 		NotAfter    string        `json:"notAfter"`
 		Profile     string        `json:"profile"`
+		Replaces    string        `json:"replaces"`
 	}
 	if ro, err := q.payload(&m); err != nil {
 		return err
@@ -182,7 +186,7 @@ func (q *request) newOrder(string, string) error {
 		return err
 	}
 	o := &db.ACMEOrder{ConnectorID: q.c.ID, AccountID: q.account.ID, Profile: profile.Name, CAID: profile.CAID, Validity: profile.Validity,
-		Expires: q.h.now().Add(time.Duration(q.cfg.OrderHours) * time.Hour)}
+		Asked: m.Profile != "" && q.hasProfiles(), Replaces: m.Replaces, Expires: q.h.now().Add(time.Duration(q.cfg.OrderHours) * time.Hour)}
 	proofs, err := q.acme().Proofs(q.Context(), q.account.ID, q.h.now().Add(minProof))
 	if err != nil {
 		return err
@@ -215,7 +219,15 @@ func (q *request) newOrder(string, string) error {
 		p.Subproblems = refused
 		return p
 	}
+	if o.Replaces != "" {
+		if err := q.checkReplaces(o); err != nil {
+			return err
+		}
+	}
 	err = q.store.CreateACMEOrder(q.Context(), o, q.cfg.MaxOrders)
+	if errors.Is(err, store.ErrACMEReplaced) {
+		return fail(http.StatusConflict, "alreadyReplaced", "another order replaces the certificate %q already", o.Replaces)
+	}
 	if errors.Is(err, store.ErrACMEOrders) {
 		return openLimit()
 	}

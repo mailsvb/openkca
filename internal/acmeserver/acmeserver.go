@@ -211,7 +211,7 @@ func (q *request) serve(label string) error {
 	name, rest, _ := strings.Cut(q.path, "/")
 	id, sub, _ := strings.Cut(rest, "/")
 	res, signed := resources[name]
-	plain := (q.path == "directory" || q.path == "new-nonce") && !signed
+	plain := q.path == "directory" || q.path == "new-nonce" || name == "renewal-info" && rest != ""
 	if !plain && (!signed || res.id != (id != "") || !res.id && rest != "") {
 		return notFound()
 	}
@@ -237,6 +237,9 @@ func (q *request) serve(label string) error {
 	}
 	if q.path == "directory" {
 		return q.directory()
+	}
+	if name == "renewal-info" {
+		return q.renewalInfo(rest)
 	}
 	q.w.Header().Set("Link", `<`+q.url("directory")+`>;rel="index"`)
 	q.w.Header().Set("Replay-Nonce", q.h.nonces.make(q.h.now()))
@@ -265,7 +268,9 @@ func (q *request) directory() error {
 		"newOrder":   q.url("new-order"),
 		"revokeCert": q.url("revoke-cert"),
 		"keyChange":  q.url("key-change"),
-		"meta":       meta,
+		// Anybody may ask, without a signature (RFC 9773, 4.1).
+		"renewalInfo": q.url("renewal-info"),
+		"meta":        meta,
 	})
 }
 

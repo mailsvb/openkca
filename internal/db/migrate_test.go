@@ -677,11 +677,11 @@ func TestMigrateProfiles(t *testing.T) {
 		t.Fatalf("%d connectors, %v", len(snap.Connectors), err)
 	}
 	for i, want := range []ACMEProfile{
-		{"default", true, 1, tmpl.Validity{N: 47}},
-		{"default", true, 2, tmpl.Validity{N: 100, Unit: tmpl.Years}},
-		{"default", true, 0, tmpl.Validity{N: 2, Unit: tmpl.Years}},
-		{"default", true, 1, tmpl.Validity{N: 90}},
-		{"default", true, 1, tmpl.Validity{N: 90}},
+		{"default", true, 1, tmpl.Validity{N: 47}, 0},
+		{"default", true, 2, tmpl.Validity{N: 100, Unit: tmpl.Years}, 0},
+		{"default", true, 0, tmpl.Validity{N: 2, Unit: tmpl.Years}, 0},
+		{"default", true, 1, tmpl.Validity{N: 90}, 0},
+		{"default", true, 1, tmpl.Validity{N: 90}, 0},
 	} {
 		c := snap.Connectors[i]
 		if len(c.Profiles) != 1 || c.Profiles[0] != want || c.CAID != 0 || *c.DefaultProfile() != want {
@@ -698,7 +698,7 @@ func TestMigrateProfiles(t *testing.T) {
 		t.Errorf("EST connector: %+v", c)
 	}
 	open, err := d.ACME().OrderByID(ctx, 7)
-	if err != nil || open.Profile != "default" || open.CAID != 1 || open.Validity != (tmpl.Validity{N: 47}) {
+	if err != nil || open.Profile != "default" || open.CAID != 1 || open.Validity != (tmpl.Validity{N: 47}) || open.Asked || !open.RenewFrom.IsZero() {
 		t.Errorf("open order %+v %v", open, err)
 	}
 	if done, err := d.ACME().OrderByID(ctx, 8); err != nil || done.Profile != "default" || done.CAID != 0 {
@@ -707,11 +707,11 @@ func TestMigrateProfiles(t *testing.T) {
 
 	// A connector is saved with its profiles; a CA that is purged leaves them.
 	c := snap.Connectors[0]
-	c.Profiles = []ACMEProfile{{"pq", true, 2, tmpl.Validity{N: 160, Unit: tmpl.Hours}}, {"default", false, 1, tmpl.Validity{N: 47}}}
+	c.Profiles = []ACMEProfile{{"pq", true, 2, tmpl.Validity{N: 160, Unit: tmpl.Hours}, 50}, {"default", false, 1, tmpl.Validity{N: 47}, 0}}
 	if err := d.Write(ctx, func(tx *Tx) error { return tx.UpdateConnector(ctx, c) }); err != nil {
 		t.Fatal(err)
 	}
-	c.Profiles = append(c.Profiles, ACMEProfile{"PQ", false, 1, tmpl.Validity{N: 1}})
+	c.Profiles = append(c.Profiles, ACMEProfile{"PQ", false, 1, tmpl.Validity{N: 1}, 0})
 	if err := d.Write(ctx, func(tx *Tx) error { return tx.UpdateConnector(ctx, c) }); err == nil {
 		t.Error("two profiles whose names differ only in case")
 	}
@@ -719,11 +719,45 @@ func TestMigrateProfiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	var got string
-	if err := sdb.QueryRow(`SELECT group_concat(name || is_default || ifnull(ca, '-') || ' ' || valid_n || '/' || valid_unit, ', ')
-		FROM (SELECT * FROM acme_profiles WHERE connector=1 ORDER BY position)`).Scan(&got); err != nil || got != "pq12 160/3, default0- 47/0" {
+	if err := sdb.QueryRow(`SELECT group_concat(name || is_default || ifnull(ca, '-') || ' ' || valid_n || '/' || valid_unit || '/' || renew_percent, ', ')
+		FROM (SELECT * FROM acme_profiles WHERE connector=1 ORDER BY position)`).Scan(&got); err != nil || got != "pq12 160/3/50, default0- 47/0/0" {
 		t.Errorf("profiles %q %v", got, err)
 	}
 	if o, err := d.ACME().OrderByID(ctx, 7); err != nil || o.CAID != 0 {
 		t.Errorf("order of a purged CA: %+v %v", o, err)
+	}
+}
+
+// TestMigrateRenewals upgrades a schema 10 database: orders of another
+// profile than the default asked for it.
+func TestMigrateRenewals(t *testing.T) {
+	ctx := context.Background()
+	sdb, err := sql.Open("sqlite", testDSN(t, "v10.okca"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sdb.SetMaxOpenConns(1)
+	t.Cleanup(func() { sdb.Close() })
+	uuid := func(n int) string { return fmt.Sprintf("00000000-0000-7000-8000-%012d", n) }
+	for _, stmt := range slices.Concat(ddl, audit.DDL, acmeDDL, acmeAuthzDDL, []string{ocspDDL, ocspIndexDDL}, indexDDL, acmeProfilesDDL, []string{
+		fmt.Sprintf("PRAGMA application_id = %d", ApplicationID),
+		"INSERT INTO settings (key, value) VALUES ('schema', '10')",
+		`INSERT INTO connectors (id, uuid, type, name, label, created, modified) VALUES (1, '` + uuid(1) + `', 'acme', 'n', 'l', 'x', 'x')`,
+		`INSERT INTO acme_profiles (connector, position, name, is_default, valid_n, valid_unit) VALUES (1, 0, 'pq', 0, 1, 0), (1, 1, 'default', 1, 1, 0)`,
+		`INSERT INTO acme_accounts (id, uuid, connector, status, jwk, thumbprint, created) VALUES (5, '` + uuid(5) + `', 1, 'valid', '{}', 't', 'x')`,
+		`INSERT INTO acme_orders (id, uuid, connector, account, status, names, created, expires, profile) VALUES
+			(7, '` + uuid(7) + `', 1, 5, 'ready', '[]', 'x', 'x', 'default'), (8, '` + uuid(8) + `', 1, 5, 'ready', '[]', 'x', 'x', 'pq'),
+			(9, '` + uuid(9) + `', 1, 5, 'ready', '[]', 'x', 'x', 'gone'), (10, '` + uuid(10) + `', 1, 5, 'ready', '[]', 'x', 'x', '')`,
+	}) {
+		if _, err := sdb.Exec(stmt); err != nil {
+			t.Fatalf("%v: %s", err, stmt)
+		}
+	}
+	if changed, err := Migrate(ctx, sdb, func() error { return nil }); err != nil || !changed {
+		t.Fatalf("migrate: %v %v", changed, err)
+	}
+	var got string
+	if err := sdb.QueryRow("SELECT group_concat(id || '=' || asked, ' ') FROM (SELECT * FROM acme_orders ORDER BY id)").Scan(&got); err != nil || got != "7=0 8=1 9=1 10=0" {
+		t.Errorf("asked: %q %v", got, err)
 	}
 }

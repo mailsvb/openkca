@@ -46,6 +46,9 @@ type ACMEProfile struct {
 	Default  bool   // for clients that name none; one of the connector's is
 	CAID     int64  // issuing CA certificate, also while in the trash, 0 = missing
 	Validity tmpl.Validity
+	// RenewPercent is after which share of its lifetime clients should
+	// renew a certificate, 0 for the default.
+	RenewPercent int
 }
 
 // DefaultProfile returns the profile for clients that name none, nil for a
@@ -53,6 +56,20 @@ type ACMEProfile struct {
 func (c *Connector) DefaultProfile() *ACMEProfile {
 	for i := range c.Profiles {
 		if c.Profiles[i].Default {
+			return &c.Profiles[i]
+		}
+	}
+	return nil
+}
+
+// ProfileOf returns the profile of an order that asked for name, nil when
+// that is gone, or the default for one that did not ask.
+func (c *Connector) ProfileOf(name string, asked bool) *ACMEProfile {
+	if !asked {
+		return c.DefaultProfile()
+	}
+	for i := range c.Profiles {
+		if c.Profiles[i].Name == name {
 			return &c.Profiles[i]
 		}
 	}
@@ -103,7 +120,7 @@ func loadConnectors(ctx context.Context, tx *sql.Tx, s *Snapshot) error {
 		return err
 	}
 	rows.Close()
-	rows, err = tx.QueryContext(ctx, `SELECT connector, name, is_default, ca, valid_n, valid_unit FROM acme_profiles ORDER BY connector, position`)
+	rows, err = tx.QueryContext(ctx, `SELECT connector, name, is_default, ca, valid_n, valid_unit, renew_percent FROM acme_profiles ORDER BY connector, position`)
 	if err != nil {
 		return err
 	}
@@ -112,7 +129,7 @@ func loadConnectors(ctx context.Context, tx *sql.Tx, s *Snapshot) error {
 		var p ACMEProfile
 		var id int64
 		var ca sql.NullInt64
-		if err := rows.Scan(&id, &p.Name, &p.Default, &ca, &p.Validity.N, &p.Validity.Unit); err != nil {
+		if err := rows.Scan(&id, &p.Name, &p.Default, &ca, &p.Validity.N, &p.Validity.Unit, &p.RenewPercent); err != nil {
 			return err
 		}
 		p.CAID = ca.Int64
@@ -129,8 +146,8 @@ func (t *Tx) setProfiles(ctx context.Context, c *Connector) error {
 		return err
 	}
 	for i, p := range c.Profiles {
-		if _, err := t.ExecContext(ctx, `INSERT INTO acme_profiles (connector, position, name, is_default, ca, valid_n, valid_unit)
-			VALUES (?, ?, ?, ?, ?, ?, ?)`, c.ID, i, p.Name, p.Default, nullID(p.CAID), p.Validity.N, p.Validity.Unit); err != nil {
+		if _, err := t.ExecContext(ctx, `INSERT INTO acme_profiles (connector, position, name, is_default, ca, valid_n, valid_unit, renew_percent)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, c.ID, i, p.Name, p.Default, nullID(p.CAID), p.Validity.N, p.Validity.Unit, p.RenewPercent); err != nil {
 			return err
 		}
 	}

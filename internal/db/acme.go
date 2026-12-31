@@ -91,6 +91,10 @@ type ACMEOrder struct {
 	Profile     string        // the name of the connector's profile it was made with
 	CAID        int64         // that profile's CA then, 0 = missing
 	Validity    tmpl.Validity // that profile's lifetime then
+	Asked       bool          // the client named the profile
+	Replaces    string        // the certificate it renews, by its ID of RFC 9773, "" = none named
+	RenewFrom   time.Time     // since when its certificate should be renewed early, zero = not
+	RenewReason string        // and why: RenewRemoved, ...
 	Created     time.Time
 	Expires     time.Time
 	Finished    time.Time
@@ -103,6 +107,15 @@ type ACMEOrder struct {
 
 	Authorizations []*ACMEAuthorization // nil in lists
 }
+
+// Why a certificate should be renewed early, recorded with its order. All but
+// RenewManual follow from a change of the connector's profiles.
+const (
+	RenewRemoved  = "removed"  // its profile was removed
+	RenewCA       = "ca"       // its profile got another CA
+	RenewLifetime = "lifetime" // its profile's lifetime was shortened
+	RenewManual   = "manual"   // the administrator asked for it
+)
 
 // ACMEAuthorization is one name to be proven: for an order, or in advance
 // for the later orders of the account.
@@ -411,7 +424,7 @@ func (a ACME) Counts(ctx context.Context, connectorID int64) (accounts, orders, 
 func (a ACME) orders(ctx context.Context, where, tail string, args ...any) ([]*ACMEOrder, error) {
 	rows, err := a.q.QueryContext(ctx, `SELECT o.id, o.uuid, o.connector, o.account, a.uuid, a.contacts, o.status, o.names, o.created,
 		o.expires, o.finished, o.error, i.id, i.name, i.trashed, c.not_after, o.serial,
-		o.profile, o.ca, o.valid_n, o.valid_unit
+		o.profile, o.ca, o.valid_n, o.valid_unit, o.asked, o.replaces, o.renew_from, o.renew_reason
 		FROM acme_orders o JOIN acme_accounts a ON a.id = o.account
 		LEFT JOIN items i ON i.id = o.cert LEFT JOIN certs c ON c.item = o.cert WHERE `+where+` ORDER BY o.id DESC`+tail, args...)
 	if err != nil {
@@ -423,17 +436,17 @@ func (a ACME) orders(ctx context.Context, where, tail string, args ...any) ([]*A
 		o := &ACMEOrder{}
 		var contacts, names, problem string
 		var cert, ca sql.NullInt64
-		var created, expires, finished, certName, trashed, certExpires sql.NullString
+		var created, expires, finished, certName, trashed, certExpires, renew sql.NullString
 		if err := rows.Scan(&o.ID, &o.UUID, &o.ConnectorID, &o.AccountID, &o.AccountUUID, &contacts, &o.Status, &names, &created,
 			&expires, &finished, &problem, &cert, &certName, &trashed, &certExpires, &o.Serial,
-			&o.Profile, &ca, &o.Validity.N, &o.Validity.Unit); err != nil {
+			&o.Profile, &ca, &o.Validity.N, &o.Validity.Unit, &o.Asked, &o.Replaces, &renew, &o.RenewReason); err != nil {
 			return nil, err
 		}
 		if err := errors.Join(json.Unmarshal([]byte(contacts), &o.Contacts), json.Unmarshal([]byte(names), &o.Names)); err != nil {
 			return nil, err
 		}
 		o.Created, o.Expires, o.Finished = parseTime(created), parseTime(expires), parseTime(finished)
-		o.Error, o.CAID = parseProblem(problem), ca.Int64
+		o.Error, o.CAID, o.RenewFrom = parseProblem(problem), ca.Int64, parseTime(renew)
 		o.CertID, o.CertName, o.CertTrashed, o.CertExpires = cert.Int64, certName.String, trashed.Valid, parseTime(certExpires)
 		out = append(out, o)
 	}
@@ -487,6 +500,75 @@ func (a ACME) OrderByID(ctx context.Context, id int64) (*ACMEOrder, error) {
 // one.
 func (a ACME) OrderByCert(ctx context.Context, connectorID, certID int64) (*ACMEOrder, error) {
 	return a.order(ctx, "o.connector=? AND o.cert=?", connectorID, certID)
+}
+
+// ReplacedBy returns the order that replaces a certificate, given by its ID
+// of RFC 9773, unless that order failed or ran out; nil without one.
+func (a ACME) ReplacedBy(ctx context.Context, connectorID int64, certID string, now time.Time) (*ACMEOrder, error) {
+	return first(a.orders(ctx, `o.connector=? AND o.replaces=? AND o.replaces<>'' AND
+		(o.status='valid' OR o.status IN ('pending', 'ready') AND o.expires>?)`, " LIMIT 1", connectorID, certID, fmtTime(now)))
+}
+
+// IssuedOrder is a finished order with what decides whether its certificate,
+// which is live and still valid, should be renewed early.
+type IssuedOrder struct {
+	ID          int64
+	Profile     string
+	Asked       bool
+	RenewReason string
+	IssuerID    int64 // the CA of the certificate, 0 = purged
+	NotAfter    time.Time
+}
+
+// IssuedOrders lists a connector's finished orders whose certificates are
+// neither expired nor in the trash.
+func (a ACME) IssuedOrders(ctx context.Context, connectorID int64, now time.Time) ([]IssuedOrder, error) {
+	rows, err := a.q.QueryContext(ctx, `SELECT o.id, o.profile, o.asked, o.renew_reason, c.issuer, c.not_after `+issuedFrom, connectorID, fmtTime(now))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []IssuedOrder
+	for rows.Next() {
+		var o IssuedOrder
+		var issuer sql.NullInt64
+		var until sql.NullString
+		if err := rows.Scan(&o.ID, &o.Profile, &o.Asked, &o.RenewReason, &issuer, &until); err != nil {
+			return nil, err
+		}
+		o.IssuerID, o.NotAfter = issuer.Int64, parseTime(until)
+		out = append(out, o)
+	}
+	return out, rows.Err()
+}
+
+const issuedFrom = `FROM acme_orders o JOIN certs c ON c.item = o.cert JOIN items i ON i.id = o.cert
+	WHERE o.connector=? AND o.status='valid' AND i.trashed IS NULL AND c.not_after>?`
+
+// SetRenewal records since when and why an order's certificate should be
+// renewed early; a zero time takes it back.
+func (a ACME) SetRenewal(ctx context.Context, orderID int64, from time.Time, reason string) error {
+	var at any
+	if !from.IsZero() {
+		at = fmtTime(from)
+	}
+	_, err := a.q.ExecContext(ctx, "UPDATE acme_orders SET renew_from=?, renew_reason=? WHERE id=?", at, reason, orderID)
+	return err
+}
+
+// RequestRenewal has the certificates of a connector renewed early: all, those
+// issued with the profile, or that of the order, unless they are zero. One
+// that should be already keeps its date. It returns how many there are.
+func (a ACME) RequestRenewal(ctx context.Context, connectorID int64, profile string, orderID int64, now time.Time) (int, error) {
+	res, err := a.q.ExecContext(ctx, `UPDATE acme_orders SET renew_from=COALESCE(renew_from, ?),
+		renew_reason=CASE WHEN renew_from IS NULL THEN ? ELSE renew_reason END WHERE id IN (SELECT o.id `+issuedFrom+`
+		AND (?='' OR o.profile=?) AND (?=0 OR o.id=?))`,
+		fmtTime(now), RenewManual, connectorID, fmtTime(now), profile, profile, orderID, orderID)
+	if err != nil {
+		return 0, err
+	}
+	n, err := res.RowsAffected()
+	return int(n), err
 }
 
 // loadAuthorizations adds an order's authorizations: its own and the
@@ -603,8 +685,8 @@ func (a ACME) InsertOrder(ctx context.Context, o *ACMEOrder) (ok bool, err error
 	}
 	o.Status, o.Created = ACMEPending, time.Now()
 	if o.ID, err = a.insert(ctx, `INSERT INTO acme_orders (uuid, connector, account, status, names, created, expires,
-		profile, ca, valid_n, valid_unit) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, o.UUID, o.ConnectorID, o.AccountID, o.Status, toJSON(o.Names), fmtTime(o.Created),
-		fmtTime(o.Expires), o.Profile, nullID(o.CAID), o.Validity.N, o.Validity.Unit); err != nil {
+		profile, ca, valid_n, valid_unit, asked, replaces) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, o.UUID, o.ConnectorID, o.AccountID, o.Status, toJSON(o.Names), fmtTime(o.Created),
+		fmtTime(o.Expires), o.Profile, nullID(o.CAID), o.Validity.N, o.Validity.Unit, o.Asked, o.Replaces); err != nil {
 		return false, err
 	}
 	for _, z := range o.Authorizations {

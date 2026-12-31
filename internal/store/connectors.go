@@ -71,13 +71,30 @@ func CAProblem(snap *db.Snapshot, caID int64, now time.Time) string {
 	if err != nil || now.After(cc.NotAfter) || now.Before(cc.NotBefore) {
 		return ConnCAExpired
 	}
-	for _, c := range chain(snap, ca) {
-		if revocationOf(snap, c) != nil {
-			return ConnCARevoked
-		}
+	if CARevocation(snap, caID) != nil {
+		return ConnCARevoked
 	}
 	return ""
 }
+
+// CARevocation returns the revocation of a CA or of one above it, nil when
+// none is revoked.
+func CARevocation(snap *db.Snapshot, caID int64) *db.Revocation {
+	ca := findCert(snap, caID)
+	if ca == nil {
+		return nil
+	}
+	for _, c := range chain(snap, ca) {
+		if r := revocationOf(snap, c); r != nil {
+			return r
+		}
+	}
+	return nil
+}
+
+// RevocationOf returns the revocation of a certificate, nil when it is not
+// revoked.
+func RevocationOf(snap *db.Snapshot, c *db.Cert) *db.Revocation { return revocationOf(snap, c) }
 
 // ConnectorCAs lists the CAs a connector can use: live, valid CA
 // certificates that are not revoked and whose key the database keyring opens.
@@ -120,6 +137,12 @@ const MaxProfiles = 20
 // maxLifetime is the largest number of units of a profile's lifetime.
 const maxLifetime = 100_000
 
+// The share of a lifetime after which clients can be asked to renew.
+const (
+	MinRenewPercent = 10
+	MaxRenewPercent = 90
+)
+
 var profileNameRE = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
 
 // ProfileError is why the profile at Index of an ACME connector cannot be
@@ -157,6 +180,11 @@ func CheckProfiles(l []db.ACMEProfile) (out []*ProfileError) {
 			add(i, "the lifetime of the profile %q must be between 1 and %d", p.Name, maxLifetime)
 		}
 	}
+	for i, p := range l {
+		if p.RenewPercent != 0 && (p.RenewPercent < MinRenewPercent || p.RenewPercent > MaxRenewPercent) {
+			add(i, "clients of the profile %q can renew after %d to %d percent of the lifetime", p.Name, MinRenewPercent, MaxRenewPercent)
+		}
+	}
 	if len(l) > 0 && defaults != 1 {
 		add(0, "exactly one profile must be the default")
 	}
@@ -184,12 +212,23 @@ func (h *Handle) SaveConnector(ctx context.Context, c *db.Connector, action stri
 			action = "connector.create"
 		}
 	}
+	var old *db.Connector
+	if c.ID != 0 && c.Type == db.ConnectorACME {
+		snap, err := h.Snapshot(ctx)
+		if err != nil {
+			return err
+		}
+		old = snap.Connector(c.ID)
+	}
 	err := h.DB.Write(ctx, func(tx *db.Tx) error {
 		var err error
 		if c.ID == 0 {
 			err = tx.InsertConnector(ctx, c)
 		} else {
 			err = tx.UpdateConnector(ctx, c)
+		}
+		if err == nil && old != nil {
+			err = markRenewals(ctx, tx, old, c)
 		}
 		if err != nil {
 			return err

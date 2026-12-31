@@ -51,8 +51,9 @@ const ApplicationID = 0x6f6b6331
 // schema 8 the OCSP responders and what a CA answers about unknown
 // certificates; schema 9 indexes for databases with many certificates;
 // schema 10 the profiles of ACME connectors, which hold their CAs, and what
-// an order was promised.
-const Schema = 10
+// an order was promised; schema 11 when ACME clients should renew and which
+// certificate an order replaces.
+const Schema = 11
 
 var ddl = []string{
 	`CREATE TABLE settings (
@@ -175,7 +176,7 @@ func Create(ctx context.Context, db *sql.DB, settings map[string]string, methods
 		return err
 	}
 	defer sqlTx.Rollback()
-	for _, stmt := range slices.Concat(ddl, audit.DDL, acmeDDL, acmeAuthzDDL, []string{ocspDDL, ocspIndexDDL}, indexDDL, acmeProfilesDDL) {
+	for _, stmt := range slices.Concat(ddl, audit.DDL, acmeDDL, acmeAuthzDDL, []string{ocspDDL, ocspIndexDDL}, indexDDL, acmeProfilesDDL, acmeRenewalDDL) {
 		if _, err := sqlTx.ExecContext(ctx, stmt); err != nil {
 			return fmt.Errorf("db: create: %w", err)
 		}
@@ -609,6 +610,35 @@ func migrateProfiles(ctx context.Context, t *Tx) error {
 	return nil
 }
 
+// acmeRenewalDDL adds what clients are told about renewing (RFC 9773): the
+// share of its lifetime after which a profile's certificates are renewed,
+// in percent, 0 for the default. An order has whether its client asked for
+// the profile by name (else it follows the default), the certificate it
+// replaces (its ID of RFC 9773, 4.1), and since when and why its own
+// certificate should be renewed early (see RenewRemoved and so on).
+var acmeRenewalDDL = []string{
+	`ALTER TABLE acme_profiles ADD COLUMN renew_percent INTEGER NOT NULL DEFAULT 0`,
+	`ALTER TABLE acme_orders ADD COLUMN asked INTEGER NOT NULL DEFAULT 0`,
+	`ALTER TABLE acme_orders ADD COLUMN replaces TEXT NOT NULL DEFAULT ''`,
+	`ALTER TABLE acme_orders ADD COLUMN renew_from TEXT`,
+	`ALTER TABLE acme_orders ADD COLUMN renew_reason TEXT NOT NULL DEFAULT ''`,
+	`CREATE INDEX acme_orders_replaces ON acme_orders (connector, replaces) WHERE replaces <> ''`,
+}
+
+// migrateRenewals upgrades schema 10 to 11. Orders with another profile than
+// the default must have asked for it.
+func migrateRenewals(ctx context.Context, t *Tx) error {
+	for _, stmt := range slices.Concat(acmeRenewalDDL, []string{
+		`UPDATE acme_orders SET asked=1 WHERE profile <> '' AND NOT EXISTS (SELECT 1 FROM acme_profiles p
+			WHERE p.connector = acme_orders.connector AND p.is_default AND p.name = acme_orders.profile)`,
+	}) {
+		if _, err := t.ExecContext(ctx, stmt); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // A migration step upgrades a database by one schema version, inside the
 // transaction Migrate runs it in.
 type step func(ctx context.Context, t *Tx) error
@@ -616,7 +646,7 @@ type step func(ctx context.Context, t *Tx) error
 // steps upgrade schema MinMigratable+i to MinMigratable+i+1. Append a
 // step for every schema change (and raise Schema to match); a reset before
 // the first release empties the list again.
-var steps = []step{migrateConnectors, migrateServerPasskey, migrateBackground, migrateACME, migrateProofs, migrateAudit, migrateOCSP, migrateIndexes, migrateProfiles}
+var steps = []step{migrateConnectors, migrateServerPasskey, migrateBackground, migrateACME, migrateProofs, migrateAudit, migrateOCSP, migrateIndexes, migrateProfiles, migrateRenewals}
 
 // MinMigratable is the oldest OpenKCA schema Migrate upgrades.
 const MinMigratable = 1
