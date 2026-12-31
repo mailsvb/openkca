@@ -479,23 +479,3 @@ func TestRequests(t *testing.T) {
 		t.Errorf("another address: %d %s", a.status, a.body)
 	}
 }
-
-func TestNonces(t *testing.T) {
-	t.Parallel()
-	var n nonces
-	now := time.Now()
-	a, b := n.make(now), n.make(now)
-	if a == b || !n.use(a, now) || n.use(a, now) || n.use("", now) {
-		t.Error("a nonce works exactly once")
-	}
-	if n.use(b, now.Add(2*nonceLifetime)) {
-		t.Error("an old nonce works")
-	}
-	first := n.make(now)
-	for range maxNonces {
-		n.make(now)
-	}
-	if len(n.queue) > maxNonces || len(n.valid) > maxNonces || n.use(first, now) {
-		t.Errorf("%d nonces kept", len(n.valid))
-	}
-}

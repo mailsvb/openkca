@@ -54,6 +54,7 @@ type Handler struct {
 	opt      Options
 	find     *connector.Finder
 	nonces   nonces
+	requests requestLimit  // all requests per client IP
 	badSigs  *auth.Limiter // refused signatures per client IP
 	accounts *auth.Limiter // new accounts per client IP
 	wake     chan struct{} // tells Run that a challenge waits to be checked
@@ -84,6 +85,7 @@ func validConfig(config string) bool {
 
 // Sweep forgets what the rate limits counted before their windows.
 func (h *Handler) Sweep() {
+	h.requests.sweep(h.now())
 	h.badSigs.Sweep()
 	h.accounts.Sweep()
 }
@@ -201,6 +203,10 @@ var resources = map[string]struct {
 func (q *request) serve(label string) error {
 	if !q.h.opt.Secure(q.Request) {
 		return fail(http.StatusForbidden, "malformed", "ACME requires HTTPS")
+	}
+	if wait := q.h.requests.take(auth.ClientKey(q.h.opt.ClientIP(q.Request)), q.h.now()); wait > 0 {
+		q.w.Header().Set("Replay-Nonce", q.h.nonces.make(q.h.now()))
+		return rateLimited("too many requests, try again later", wait)
 	}
 	name, rest, _ := strings.Cut(q.path, "/")
 	id, sub, _ := strings.Cut(rest, "/")

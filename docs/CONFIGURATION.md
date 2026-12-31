@@ -663,6 +663,11 @@ Orders and expired pre-authorizations are deleted after 90 days, orders not
 before their certificate has expired, and expired certificates go to the trash after 30 days. Both can be
 changed or switched off for each connector.
 
+A client address can make 600 requests per minute, far more than clients
+need (about ten to twenty per certificate). Beyond that they are answered
+with `rateLimited` and the time to wait. Behind a proxy that is not in
+`general.trusted_proxies` all clients would share one address.
+
 ### Trusting OpenKCA's own HTTPS certificate
 
 ACME clients refuse a server whose certificate they do not trust, and the
