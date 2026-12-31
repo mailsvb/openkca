@@ -147,7 +147,7 @@
   <h2>{{T "acme.proofs.title"}}</h2>
   <p class="muted">{{T "acme.proofs.help"}}</p>
   {{range .Data.Proofs}}
-  <details class="acmeproof">
+  <details class="acmeproof" data-keepopen="proof-{{.ID}}">
     <summary><span class="mono">{{.Name.Value}}</span> {{template "acmestatus" .State}} <span class="muted small">{{T "acme.proofs.until"}} {{time .Expires}}</span></summary>
     {{template "acmeauthz" .}}
     {{if .Open}}<p><a class="button secondary" href="{{$base}}/accounts/{{$a.UUID}}?dialog=proof-{{.ID}}" data-open-dialog="dlg-proof-{{.ID}}">{{T "acme.proofs.deactivate"}}</a></p>{{end}}
@@ -242,8 +242,9 @@
 {{define "acmecert"}}{{if .O.CertID}}{{if .O.CertTrashed}}{{.O.CertName}} <span class="muted small">{{T "acme.cert.trashed"}}</span>{{else}}<a href="/db/{{.DB}}/item/{{.O.CertID}}">{{.O.CertName}}</a>{{end}}{{else if .O.Serial}}<span class="muted">{{T "acme.cert.deleted"}}</span>{{end}}{{end}}
 
 {{/* acmeauthz: an authorization in full, with its challenges and the log
-     of their checks. */}}
-{{define "acmeauthz"}}
+     of their checks. Each challenge folds; one that was left unused once
+     the authorization is settled starts folded. */}}
+{{define "acmeauthz"}}{{$state := .State}}
   <dl class="props">
     <dt>{{T "acme.col.id"}}</dt><dd class="mono">{{.UUID}}</dd>
     <dt>{{T "acme.authz.type"}}</dt><dd>{{T (print "acme.name." .Name.Type)}}{{if .Wildcard}}, {{T "acme.name.wildcard"}}{{end}}</dd>
@@ -252,7 +253,8 @@
     <dt>{{T "acme.authz.validated"}}</dt><dd>{{time .Validated}}</dd>{{end}}
   </dl>
   {{range .Challenges}}
-  <h3>{{.Type}} {{template "acmestatus" .Status}}</h3>
+  <details class="acmechall" data-keepopen="chall-{{.ID}}"{{if or (ne .Status "pending") (eq $state "pending")}} open{{end}}>
+  <summary><h3>{{.Type}}</h3> {{template "acmestatus" .Status}}</summary>
   <dl class="props">
     <dt>{{T "acme.chall.where"}}</dt><dd class="mono">{{.Where}}</dd>
     {{with .Expected}}<dt>{{T "acme.chall.expected"}}</dt><dd class="mono">{{.}}</dd>{{end}}
@@ -263,14 +265,13 @@
     {{with .Error}}<dt>{{T "acme.col.error"}}</dt><dd>{{.Detail}} <span class="muted small mono">{{.Type}}</span></dd>{{end}}
   </dl>
   {{if .Tries}}
-  <details class="acmetries"{{if eq (len .Tries) 1}} open{{end}}>
-    <summary>{{if .Latest}}{{T "acme.chall.tries.latest" (len .Tries)}}{{else}}{{T "acme.chall.tries" (len .Tries)}}{{end}}</summary>
-    <ol>
-    {{range .Tries}}<li>{{.At.UTC.Format "2006-01-02 15:04:05"}}: {{if eq .Result "ok"}}{{T "acme.chall.ok"}}{{else}}{{.Result}}{{end}}
-      {{with .Steps}}<ul class="mono small">{{range .}}<li>{{.}}</li>{{end}}</ul>{{end}}</li>{{end}}
-    </ol>
-  </details>
+  <h4>{{if .Latest}}{{T "acme.chall.tries.latest" (len .Tries)}}{{else}}{{T "acme.chall.tries" (len .Tries)}}{{end}}</h4>
+  <ol class="acmetries">
+  {{range .Tries}}<li>{{.At.UTC.Format "2006-01-02 15:04:05"}}: {{if eq .Result "ok"}}{{T "acme.chall.ok"}}{{else}}{{.Result}}{{end}}
+    {{with .Steps}}<ul class="mono small">{{range .}}<li>{{.}}</li>{{end}}</ul>{{end}}</li>{{end}}
+  </ol>
   {{end}}
+  </details>
   {{end}}
 {{end}}
 

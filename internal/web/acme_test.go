@@ -563,6 +563,14 @@ func TestACMEProofPages(t *testing.T) {
 	}
 	order := page + "/orders/" + fx.order().UUID
 	fx.wants("order", fx.get(order), "Ready", "Proven before the order", account+"#proofs")
+	// Each challenge folds: the proven one starts open, the unused ones folded.
+	for _, c := range proof.Challenges {
+		tag := `<details class="acmechall" data-keepopen="chall-` + strconv.FormatInt(c.ID, 10) + `"`
+		if c.Status == db.ACMEValid {
+			tag += " open"
+		}
+		fx.wants("challenge "+c.Type, fx.get(order), tag+">")
+	}
 
 	action := account + "/authorizations/" + proof.UUID + "/deactivate"
 	if r, _ := fx.post(page+"/accounts/"+proof.UUID+"/authorizations/"+proof.UUID+"/deactivate", url.Values{}); r.StatusCode != http.StatusNotFound {

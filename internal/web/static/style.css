@@ -963,11 +963,15 @@ pre.cmd { white-space: pre-wrap; overflow-wrap: anywhere; }
 .filterlinks a { padding: 4px 12px; border-radius: 999px; color: var(--muted); text-decoration: none; }
 .filterlinks a:hover { color: var(--text); background: var(--card); }
 .filterlinks a[aria-current] { color: var(--accent-text); background: var(--accent); }
-.acmetries { margin: 8px 0 0; }
+.acmechall { margin: 16px 0 0; }
+.card .acmechall > summary { color: var(--muted); margin: 0; }
+.card .acmechall[open] > summary { margin-bottom: 8px; }
+.acmechall > summary h3 { display: inline; }
+.acmechall h4 { margin: 12px 0 0; font-size: .92rem; color: var(--heading); }
 .acmeproof { border-top: 1px solid var(--border); padding: 8px 0; }
 .acmeproof > summary { cursor: pointer; }
 .acmeproof[open] > summary { margin-bottom: 8px; }
-.acmetries ol { margin: 8px 0 0; padding-left: 24px; }
+.acmetries { margin: 8px 0 0; padding-left: 24px; }
 .acmetries li { overflow-wrap: anywhere; }
 .grid-form + .warn { margin: 16px 0 0; }
 .checks { display: flex; flex-wrap: wrap; gap: 4px 16px; }

@@ -1893,7 +1893,8 @@ window.okcaSmall = window.matchMedia("(max-width: 900px), (max-height: 540px)");
 // In-place refresh: a submit button with data-inplace (the app bar's
 // expert switch, Apply in the editors) sends its form in the background
 // and puts the answer's main column, expert switch and popups into the
-// page, which so keeps its scroll position and focus. An answer for
+// page, which so keeps its scroll position and focus. Sections marked
+// data-keepopen stay open or folded as they were. An answer for
 // another page (a redirect elsewhere, the sign-in page) or none at all
 // makes it a plain submit, as without JavaScript.
 (function () {
@@ -1919,6 +1920,12 @@ window.okcaSmall = window.matchMedia("(max-width: 900px), (max-height: 540px)");
     var isSwitch = by.matches(".expert-switch");
     var sel = 'button[data-inplace][name="' + by.name + '"][value="' + by.value + '"]';
     var nth = isSwitch ? 0 : Array.prototype.indexOf.call(document.querySelectorAll(sel), by);
+    var open = {};
+    main.querySelectorAll("details[data-keepopen]").forEach(function (d) { open[d.getAttribute("data-keepopen")] = d.open; });
+    next.querySelectorAll("details[data-keepopen]").forEach(function (d) {
+      var key = d.getAttribute("data-keepopen");
+      if (key in open) { d.open = open[key]; }
+    });
     // A copy first: adopting a node takes it out of the live childNodes.
     main.replaceChildren.apply(main, Array.from(next.childNodes).map(function (n) { return document.adoptNode(n); }));
     var sw = expertSwitch(document), nsw = expertSwitch(doc);
