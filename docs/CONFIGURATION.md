@@ -59,8 +59,8 @@ computer, and paste the token. The wizard applies nothing without it
 - the **administrator's username** (`admin` unless you change it) and
   **password** (at least 8 characters, twice),
 - **HTTPS** (keeps the self-issued certificate; your own one later with
-  `setup`) or **HTTP** (for a TLS proxy in front; the self-issued
-  certificate is deleted),
+  `setup` or in the configuration) or **HTTP** (for a TLS proxy in front;
+  the self-issued certificate is deleted),
 - the **host name for passkeys**, `general.webauthn.rp_id` (optional; a
   domain name, no IP address).
 
@@ -68,10 +68,22 @@ computer, and paste the token. The wizard applies nothing without it
 server on `:9081`), stops the wizard and starts OpenKCA on the same port;
 after a few seconds the browser is sent to `https://` or `http://` on the
 host and port it used for the wizard. When the folder of the configuration
-file cannot be written, `serve` stops with an error instead. A
-configuration without an administrator account, started in a terminal, asks
-for username and password there; without a terminal OpenKCA stops with an
-error.
+file cannot be written, `serve` stops with an error instead.
+
+The wizard also comes with a **configuration file that is there already**,
+as long as there is no administrator account: write `config.yaml` with
+everything you need, and finish the start in the browser. It then listens on
+`general.listen`, always over HTTPS, and leaves out the host name for
+passkeys. The [certificate settings](#tls-certificate) decide about HTTPS:
+
+- **Valid**: HTTPS is chosen to begin with, and the wizard uses the
+  certificate already.
+- **Faulty**: HTTPS cannot be chosen. With the token, the wizard says what is
+  wrong. Correct the file and **check again**, or go on with HTTP.
+- **None**: as without a file, with the self-issued certificate. HTTPS is
+  chosen to begin with when `https` is `true`.
+
+The wizard changes only `general.https`, and only when you choose otherwise.
 
 ### Users
 
@@ -145,8 +157,12 @@ databases:
 | ---------------- | -------- | ---------------------------------------------------------------- |
 | `listen`         | `:9080`  | listen address (all interfaces by default)                       |
 | `https`          | `false`  | `true` serves HTTPS; `false` plain HTTP, e.g. for a TLS proxy in front (below) |
-| `tls_cert`       |          | PEM certificate; without it a self-issued certificate is used    |
-| `tls_key`        |          | PEM key for `tls_cert`                                           |
+| `tls_cert`       |          | certificate, PEM or PKCS#12; without it a self-issued certificate is used ([below](#tls-certificate)) |
+| `tls_key`        |          | PEM key for `tls_cert`, unless that file has it                  |
+| `tls_ca`         |          | CA certificates to send along, PEM or PKCS#12                    |
+| `tls_cert_pw`, `tls_key_pw`, `tls_ca_pw` | | passwords of these files; or `tls_cert_pw_file` and so on, a file that holds it |
+| `tls_pqc_…`      |          | the same for an ML-DSA certificate: `tls_pqc_cert`, `tls_pqc_key`, `tls_pqc_cert_pw`, … |
+| `tls_pqc_without_cross` | `false` | use `tls_pqc_cert` also without a cross certificate        |
 | `trusted_proxies`|          | IP addresses or CIDR ranges of reverse proxies whose `X-Forwarded-For` and `X-Forwarded-Proto` count |
 | `idle_timeout`   | `30m`    | idle timeout of server and database sessions                     |
 | `max_session`    | `12h`    | how long a login lasts at most, also while it is used            |
@@ -174,7 +190,7 @@ with a passkey" and "Sign in with a security key". They are bound to `rp_id`
 too: an account without a password needs its backup code, or for the
 administrator `openkca set-password`, when `rp_id` changes.
 
-Relative paths (`tls_cert`, `tls_key`) are relative to the configuration
+Relative paths (`tls_cert`, `tls_key`, …) are relative to the configuration
 file's folder; unknown keys are an error. The data folder `data` next to
 the file, with the `.okca` and `.xdb` files, is rescanned on every page
 load. It cannot be configured: an old `data_dir` key is ignored with a
@@ -277,6 +293,81 @@ Without `tls_cert`, OpenKCA creates a self-signed certificate (CN `OpenKCA`,
 SANs `localhost`, `127.0.0.1`, `::1`, valid 365 days) on first start, reuses it
 and replaces it automatically once it has expired. Browsers on other machines
 will warn about the name until you pass a certificate for the real host name.
+
+`tls_cert` is either a PEM file, with its key in `tls_key`, or a PKCS#12 file
+(`.p12`, `.pfx`) with both:
+
+```yaml
+general:
+  https: true
+  tls_cert: web.p12
+  tls_cert_pw: "…"          # or tls_cert_pw_file: /run/secrets/web
+```
+
+CA certificates between yours and the root CA can be in `tls_cert` too, or in
+`tls_ca`; OpenKCA sorts them and does not send root CAs. Private keys in
+`tls_ca` are not used: OpenKCA issues no certificates for itself, so a CA
+alone is no certificate for HTTPS. As with a database's password, a
+`…_pw_file` can be a mounted secret, and so can the certificate's files, also
+with `${CREDENTIALS_DIRECTORY}/`.
+
+When OpenKCA starts with `https: true`, or with `est.listen`, it checks these
+files:
+
+- **It stops with an error** when it cannot serve HTTPS: a file is missing, a
+  password is wrong, or the key belongs to another certificate. It never
+  goes on with plain HTTP or the self-issued certificate.
+- **It logs a warning** when it can but clients will refuse the certificate:
+  it has expired, has no DNS name or IP address, is not for servers, or no CA
+  in `tls_ca` issued it. The setup wizard takes such a certificate as faulty.
+
+Changed files are read again within a minute, without a restart, so a renewed
+certificate only has to be put in their place. If they are faulty then, the
+certificate before stays in use and the log says why. New settings in
+`config.yaml` need a restart.
+
+### Post-quantum certificate
+
+With `tls_pqc_cert` OpenKCA has a second certificate, with an ML-DSA key.
+Clients say which signatures they can check when they connect: those with
+ML-DSA and TLS 1.3 get this one, all others `tls_cert`. Both use the same
+address and port, also for ACME and EST. The encryption itself is
+post-quantum safe with current clients in any case (X25519MLKEM768); this
+certificate protects against someone who can forge the classic signature.
+
+A client that can check ML-DSA need not trust the ML-DSA CA. Current
+versions of Chrome, curl and Go are such clients: one that knows only your
+classic root CA would refuse the connection. A **cross certificate** avoids
+this: a second certificate for the ML-DSA root's key, signed by the classic
+root. OpenKCA sends it along, and clients that trust either root accept the
+certificate. To make it in OpenKCA:
+
+1. Open the ML-DSA root CA and choose **Similar certificate**.
+2. Set **Signed by** to the classic root CA, and **Key** to *Existing key*,
+   the ML-DSA root's. Leave the subject as it is and turn on *Authority key
+   identifier*.
+3. Create it, and export it as PEM.
+
+```yaml
+general:
+  https: true
+  tls_cert: web.p12
+  tls_cert_pw: "…"
+  tls_ca: classic-root.pem  # lets OpenKCA check the cross certificate
+  tls_pqc_cert: web-pqc.p12
+  tls_pqc_cert_pw: "…"
+  tls_pqc_ca: cross.pem     # and CAs in between, if there are any
+```
+
+OpenKCA uses only `tls_cert`, and logs why, when the cross certificate is
+missing, the ML-DSA files are faulty or one of the certificates has expired.
+It never stops because of them. If every client trusts the ML-DSA CA, or
+`tls_cert` is from a public CA that signs no cross certificate,
+`tls_pqc_without_cross: true` has the certificate used all the same; clients
+that check ML-DSA but do not trust its CA then fail.
+
+Behind a TLS proxy these settings do nothing: clients see the proxy's
+certificate.
 
 ## Databases
 
@@ -967,7 +1058,7 @@ same volume. To edit `config.yaml` by hand, for instance to add
 
 `docker ps` shows the container as `healthy` or `unhealthy`: every 30
 seconds the image runs `openkca healthcheck`, which requests `/healthz` from
-the web UI, or from the setup wizard before there is a configuration. The
+the web UI, or from the setup wizard before there is an administrator. The
 port and HTTP or HTTPS come from `config.yaml`, and any certificate is
 accepted. `docker inspect -f '{{json .State.Health}}' openkca` shows why a
 check failed.

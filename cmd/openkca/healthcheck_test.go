@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mailsvb/openkca/internal/auth"
 	"github.com/mailsvb/openkca/internal/config"
 	"github.com/mailsvb/openkca/internal/web"
 )
@@ -18,6 +19,13 @@ func writeHealthConfig(t *testing.T, general string) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), config.FileName)
 	if err := os.WriteFile(path, []byte("general:\n"+general), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	accounts, err := auth.OpenUsers(filepath.Join(filepath.Dir(path), config.DataDirName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := accounts.CreateAdmin("admin", auth.HashPassword([]byte("serverpass1")), time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	return path
@@ -36,7 +44,13 @@ func TestHealthURL(t *testing.T) {
 			t.Errorf("%q: %q, %v, want %q", general, got, err, want)
 		}
 	}
-	// the setup wizard, before there is a configuration file
+	// the setup wizard, while there is no administrator
+	path := writeHealthConfig(t, "  listen: \":80\"\n  https: false\n")
+	os.RemoveAll(filepath.Join(filepath.Dir(path), config.DataDirName))
+	if got, err := healthURL(path); err != nil || got != "https://127.0.0.1:80/healthz" {
+		t.Errorf("no administrator: %q %v", got, err)
+	}
+	// and before there is a configuration file
 	got, err := healthURL(filepath.Join(t.TempDir(), config.FileName))
 	if want := "https://127.0.0.1:9080/healthz"; err != nil || got != want {
 		t.Errorf("no configuration: %q, %v, want %q", got, err, want)

@@ -14,6 +14,7 @@ import (
 	"github.com/mailsvb/openkca/internal/auth"
 	"github.com/mailsvb/openkca/internal/config"
 	"github.com/mailsvb/openkca/internal/i18n"
+	"github.com/mailsvb/openkca/internal/tlscert"
 )
 
 // WizardRedirectDelay is how long the wizard's last page waits, in
@@ -29,14 +30,44 @@ type WizardConfig struct {
 	// Apply writes the administrator's account and the configuration with
 	// the answers: username and password, HTTPS (false: plain HTTP) and the WebAuthn rp_id, "" for
 	// none.
-	Apply  func(username string, password []byte, https bool, rpID string) error
+	Apply func(username string, password []byte, https bool, rpID string) error
+	// State reads the configuration file as it is now; nil for none.
+	State  func() WizardState
 	Logger *slog.Logger
 }
 
-// Wizard serves the setup form of the first start, before there is a
-// configuration file: the administrator's username and password, HTTP or
-// HTTPS and the host name for security keys and passkeys. It is served over HTTPS with the
-// self-issued certificate and guarded by a one-time token.
+// WizardState is what the first start finds already configured.
+type WizardState struct {
+	Exists bool  // there is a configuration file
+	HTTPS  *bool // its general.https, nil when left out
+	Certs  tlscert.Result
+}
+
+// faults are why HTTPS cannot be used with the configuration.
+func (st WizardState) faults() (l []string) {
+	if st.Certs.Err != nil {
+		l = append(l, st.Certs.Err.Error())
+	}
+	for _, err := range st.Certs.Faults {
+		l = append(l, err.Error())
+	}
+	return l
+}
+
+// scheme is the choice the form starts with: HTTPS when it works, unless a
+// configuration without certificate settings has plain HTTP.
+func (st WizardState) scheme() string {
+	if !st.Certs.Valid() || st.Exists && !st.Certs.Configured && (st.HTTPS == nil || !*st.HTTPS) {
+		return "http"
+	}
+	return "https"
+}
+
+// Wizard serves the setup form of the first start, before there is an
+// administrator: the username and password, HTTP or HTTPS and, without a
+// configuration file, the host name for security keys and passkeys. HTTPS
+// cannot be chosen while its certificate settings are faulty. The form is
+// guarded by a one-time token.
 type Wizard struct {
 	cfg       WizardConfig
 	templates map[string]*template.Template
@@ -98,8 +129,33 @@ func (z *Wizard) form(w http.ResponseWriter, r *http.Request) {
 		z.render(w, r, http.StatusOK, doneData(target))
 		return
 	}
-	z.render(w, r, http.StatusOK, map[string]any{"Token": strings.TrimSpace(r.URL.Query().Get("token")), "Scheme": "https",
-		"Username": auth.DefaultUsername, "MaxUsername": auth.MaxUsername})
+	st := z.state()
+	token := strings.TrimSpace(r.URL.Query().Get("token"))
+	data := map[string]any{"Token": token, "Scheme": st.scheme(), "Username": auth.DefaultUsername, "MaxUsername": auth.MaxUsername}
+	st.show(data, z.tokenOK(token))
+	z.render(w, r, http.StatusOK, data)
+}
+
+func (z *Wizard) state() WizardState {
+	if z.cfg.State == nil {
+		return WizardState{}
+	}
+	return z.cfg.State()
+}
+
+// show adds what is configured to a page's data. What is wrong with it, with
+// the names of files, is for those with the token.
+func (st WizardState) show(data map[string]any, known bool) {
+	data["Exists"], data["Configured"] = st.Exists, st.Certs.Configured
+	faults := st.faults()
+	data["NoHTTPS"] = len(faults) > 0
+	if !known {
+		return
+	}
+	data["Faults"] = faults
+	if st.Certs.PQC != nil && len(faults) == 0 {
+		data["PQC"] = st.Certs.PQC.Error()
+	}
 }
 
 func (z *Wizard) apply(w http.ResponseWriter, r *http.Request) {
@@ -114,6 +170,11 @@ func (z *Wizard) apply(w http.ResponseWriter, r *http.Request) {
 	rpID := strings.ToLower(strings.TrimSpace(r.PostFormValue("rp_id")))
 	data := map[string]any{"Token": token, "Scheme": scheme, "RPID": rpID,
 		"Username": username, "MaxUsername": auth.MaxUsername}
+	st := z.state()
+	if st.Exists {
+		rpID = "" // the file has it
+	}
+	st.show(data, z.tokenOK(token))
 	fail := func(key string) {
 		data["Error"] = key
 		status := http.StatusUnprocessableEntity
@@ -127,6 +188,13 @@ func (z *Wizard) apply(w http.ResponseWriter, r *http.Request) {
 	case !z.tokenOK(token):
 		fail("setup.error.token")
 		return
+	case r.PostFormValue("check") != "":
+		if data["Scheme"] = st.scheme(); !nameOK {
+			data["Username"] = auth.DefaultUsername
+		}
+		data["Checked"] = st.Certs.Valid()
+		z.render(w, r, http.StatusOK, data)
+		return
 	case !nameOK:
 		fail("setup.error.username")
 		return
@@ -138,6 +206,10 @@ func (z *Wizard) apply(w http.ResponseWriter, r *http.Request) {
 		return
 	case scheme != "https" && scheme != "http":
 		fail("setup.error.scheme")
+		return
+	case scheme == "https" && !st.Certs.Valid():
+		data["Scheme"] = "http"
+		fail("setup.error.tls")
 		return
 	}
 	if err := config.CheckRPID(rpID); err != nil {

@@ -1,7 +1,10 @@
-{{/* setup: the first-start wizard (wizard.go), shown before there is a
-     configuration file. It asks for the administrator's username and
-     password, HTTPS or plain HTTP and the host name for security keys and passkeys; its last page
-     sends the browser to the configured server (meta refresh in head). */}}
+{{/* setup: the first-start wizard (wizard.go), shown before there is an
+     administrator. It asks for the username and password, HTTPS or plain
+     HTTP and, without a configuration file, the host name for security keys
+     and passkeys; its last page sends the browser to the configured server
+     (meta refresh in head). HTTPS is disabled while the certificate settings
+     of the configuration file are faulty; the check button, last in the form
+     so that Enter applies it, reads them again. */}}
 {{template "head" .}}
 <section class="login setup">
   <img class="login-logo" src="{{asset "logo.svg"}}" alt="" width="64" height="64">
@@ -14,6 +17,7 @@
   {{else}}
   <p class="subtitle">{{T "setup.subtitle"}}</p>
   {{if .Error}}<p class="error" role="alert">{{T .Error}}</p>{{end}}
+  {{if .Checked}}<p class="notice" role="status">{{T "setup.tls.checked"}}</p>{{end}}
   <form method="post" action="/setup">
     <label class="field"><span class="field-label">{{T "setup.token"}}</span>
       <input type="text" name="token" value="{{.Token}}" autocomplete="off" spellcheck="false" autocapitalize="off" required{{if not .Token}} autofocus{{end}}>
@@ -31,16 +35,22 @@
     </label>
     <fieldset class="setup-scheme">
       <legend>{{T "setup.scheme"}}</legend>
-      <label class="setup-choice"><input type="radio" name="scheme" value="https"{{if ne .Scheme "http"}} checked{{end}}>
-        <span><strong>{{T "setup.scheme.https"}}</strong><span class="muted small">{{T "setup.scheme.https.help"}}</span></span></label>
-      <label class="setup-choice"><input type="radio" name="scheme" value="http"{{if eq .Scheme "http"}} checked{{end}}>
-        <span><strong>{{T "setup.scheme.http"}}</strong><span class="muted small">{{T "setup.scheme.http.help"}}</span></span></label>
+      <label class="setup-choice"><input type="radio" name="scheme" value="https"{{if .NoHTTPS}} disabled aria-describedby="setup-faults"{{else if ne .Scheme "http"}} checked{{end}}>
+        <span><strong>{{T "setup.scheme.https"}}</strong><span class="muted small">{{if .Configured}}{{T "setup.scheme.https.configured"}}{{else}}{{T "setup.scheme.https.help"}}{{end}}</span></span></label>
+      {{if .NoHTTPS}}<div class="warn small setup-faults" id="setup-faults" role="note">
+        <p>{{T "setup.tls.faulty"}}{{if not .Faults}} {{T "setup.tls.faulty.token"}}{{end}}</p>
+        {{range .Faults}}<p class="mono">{{.}}</p>{{end}}
+      </div>{{end}}
+      {{with .PQC}}<div class="warn small setup-faults" role="note"><p>{{T "setup.tls.pqc"}}</p><p class="mono">{{.}}</p></div>{{end}}
+      <label class="setup-choice"><input type="radio" name="scheme" value="http"{{if or .NoHTTPS (eq .Scheme "http")}} checked{{end}}>
+        <span><strong>{{T "setup.scheme.http"}}</strong><span class="muted small">{{T "setup.scheme.http.help"}}{{if not .Configured}} {{T "setup.scheme.http.removed"}}{{end}}</span></span></label>
     </fieldset>
-    <label class="field"><span class="field-label">{{T "setup.rpid"}}</span>
+    {{if not .Exists}}<label class="field"><span class="field-label">{{T "setup.rpid"}}</span>
       <input type="text" name="rp_id" value="{{.RPID}}" placeholder="{{T "setup.rpid.placeholder"}}" autocomplete="off" spellcheck="false" autocapitalize="off">
       <span class="muted small">{{T "setup.rpid.help"}}</span>
-    </label>
+    </label>{{end}}
     <button type="submit" class="block">{{T "setup.apply"}}</button>
+    {{if or .NoHTTPS .PQC}}<button type="submit" name="check" value="1" class="secondary block" formnovalidate>{{T "setup.tls.check"}}</button>{{end}}
   </form>
   {{end}}
   {{end}}

@@ -88,7 +88,8 @@ func CheckPassword(encoded string, pw []byte) bool {
 	return subtle.ConstantTimeCompare(got, h.key) == 1
 }
 
-func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
+// WriteFileAtomic writes a file so that a failure never leaves a part of it.
+func WriteFileAtomic(path string, data []byte, perm os.FileMode) error {
 	tmp, err := os.CreateTemp(filepath.Dir(path), ".tmp-*")
 	if err != nil {
 		return err

@@ -63,7 +63,8 @@ asks for the administrator's username and password, HTTPS or plain HTTP and
 the host name for passkeys, writes
 `config.yaml` next to the binary (the CRL server on 9081, the data folder
 `data/` beside it), starts OpenKCA on the same port and sends the browser
-there. Run `./openkca setup` to use your own certificate or change the
+there. A `config.yaml` that is there already is used, also its certificate.
+Run `./openkca setup` to use your own certificate or change the
 ports later. Every setting is explained in `config.example.yaml`.
 
 > **Security note:** a database password in `config.yaml` is stored in plain

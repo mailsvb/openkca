@@ -3,7 +3,6 @@ package main
 import (
 	"bufio"
 	"bytes"
-	"crypto/tls"
 	"errors"
 	"flag"
 	"fmt"
@@ -20,6 +19,7 @@ import (
 
 	"github.com/mailsvb/openkca/internal/auth"
 	"github.com/mailsvb/openkca/internal/config"
+	"github.com/mailsvb/openkca/internal/tlscert"
 )
 
 // initialPassword is the file next to the configuration in which the rpm
@@ -204,32 +204,6 @@ func runSetup(path string) (bool, error) {
 		return false, err
 	}
 	return writeSettings(cur, next, who)
-}
-
-// firstSetup is the setup of the first start: it asks for the
-// administrator's username and password only and writes the configuration
-// file at path, the default one if there is none. It reports whether
-// anything changed.
-func firstSetup(path string) (bool, error) {
-	if !stdinIsTerminal() {
-		return false, errors.New("setup asks questions: run it in a terminal, or give the answers as flags (openkca setup -h)")
-	}
-	path, err := filepath.Abs(path)
-	if err != nil {
-		return false, err
-	}
-	cur, err := loadCurrent(path)
-	if err != nil {
-		return false, err
-	}
-	who, err := askAdmin(bufio.NewReader(os.Stdin), cur.admin, cur.accounts.Exists())
-	if err != nil {
-		return false, err
-	}
-	if cur.b == nil {
-		fmt.Fprintln(os.Stderr, "Change HTTPS, the ports and the administrator later with: openkca setup")
-	}
-	return writeSettings(cur, cur.values, who)
 }
 
 // errUsername refuses a username.
@@ -419,8 +393,15 @@ func writeSettings(cur *current, next config.Settings, who admin) (bool, error) 
 			return false, withAdminHint(err)
 		}
 	}
-	if _, err := config.Parse(out, filepath.Dir(path)); err != nil {
+	c, err := config.Parse(out, filepath.Dir(path))
+	if err != nil {
 		return false, fmt.Errorf("%s would not be valid: %w", path, err)
+	}
+	if next.HTTPS && (!old.HTTPS || next.TLSCert != old.TLSCert || next.TLSKey != old.TLSKey) {
+		// Other settings, such as tls_ca, may no longer fit.
+		if r := tlscert.Check(c.General); r.Err != nil {
+			return false, fmt.Errorf("OpenKCA could not serve HTTPS with %s: %w", path, r.Err)
+		}
 	}
 	// The account first: a configuration without one does not start.
 	if account {
@@ -506,6 +487,7 @@ func askYesNo(in *bufio.Reader, question string, def bool) (bool, error) {
 // askTLS asks for the certificate and key files for HTTPS, "-" for a
 // self-issued certificate, until they make a pair.
 func askTLS(in *bufio.Reader, cert, key string) (string, string, error) {
+	configured := cert
 	for {
 		def := cert
 		if def == "" {
@@ -523,16 +505,16 @@ func askTLS(in *bufio.Reader, cert, key string) (string, string, error) {
 		if answer == "-" {
 			return "", "", nil
 		}
+		if answer == configured && cert == configured {
+			return cert, key, nil // kept, also with a password of its own
+		}
 		newKey := key
-		if answer != cert || key == "" {
-			fmt.Fprintf(os.Stderr, "TLS key of that certificate, a PEM file [%s]: ", key)
-			line, err := in.ReadString('\n')
-			if err != nil && line == "" {
-				return "", "", err
-			}
-			if k := strings.TrimSpace(line); k != "" {
-				newKey = k
-			}
+		fmt.Fprintf(os.Stderr, "TLS key of that certificate, a PEM file [%s]: ", key)
+		if line, err = in.ReadString('\n'); err != nil && line == "" {
+			return "", "", err
+		}
+		if k := strings.TrimSpace(line); k != "" {
+			newKey = k
 		}
 		c, k, err := checkPair(answer, newKey)
 		if err == nil {
@@ -556,8 +538,8 @@ func checkPair(cert, key string) (string, string, error) {
 	if key, err = filepath.Abs(key); err != nil {
 		return "", "", err
 	}
-	if _, err := tls.LoadX509KeyPair(cert, key); err != nil {
-		return "", "", fmt.Errorf("%s and %s are no TLS certificate and key: %w", cert, key, err)
+	if r := tlscert.Check(config.General{TLSCert: cert, TLSKey: key}); r.Err != nil {
+		return "", "", fmt.Errorf("%s and %s are no TLS certificate and key: %w", cert, key, r.Err)
 	}
 	return cert, key, nil
 }

@@ -5,8 +5,11 @@
 //	general:
 //	  listen: ":9080"
 //	  https: false                  # true: OpenKCA serves HTTPS itself
-//	  tls_cert: ""                  # PEM; empty = self-issued certificate
-//	  tls_key: ""
+//	  tls_cert: ""                  # PEM or PKCS#12; empty = self-issued certificate
+//	  tls_key: ""                   # PEM; not needed with a PKCS#12 file
+//	  tls_ca: ""                    # CA certificates to send along
+//	  tls_cert_pw: ""               # passwords; also tls_key_pw and tls_ca_pw, each also as _pw_file
+//	  tls_pqc_cert: ""              # the same with an ML-DSA certificate: tls_pqc_key, ...
 //	  trusted_proxies: []           # proxies whose X-Forwarded-For counts
 //	  idle_timeout: 30m
 //	  max_session: 12h              # a login lasts no longer than this
@@ -203,9 +206,32 @@ type General struct {
 	Listen        string `yaml:"listen"`
 	// HTTPS is true to serve HTTPS; left out, it is false: plain HTTP,
 	// for instance behind a TLS proxy.
-	HTTPS       *bool         `yaml:"https"`
-	TLSCert     string        `yaml:"tls_cert"`
-	TLSKey      string        `yaml:"tls_key"`
+	HTTPS *bool `yaml:"https"`
+	// The certificate for HTTPS, see Certificate.
+	TLSCert       string `yaml:"tls_cert"`
+	TLSCertPW     string `yaml:"tls_cert_pw"`
+	TLSCertPWFile string `yaml:"tls_cert_pw_file"`
+	TLSKey        string `yaml:"tls_key"`
+	TLSKeyPW      string `yaml:"tls_key_pw"`
+	TLSKeyPWFile  string `yaml:"tls_key_pw_file"`
+	TLSCA         string `yaml:"tls_ca"`
+	TLSCAPW       string `yaml:"tls_ca_pw"`
+	TLSCAPWFile   string `yaml:"tls_ca_pw_file"`
+	// The ML-DSA certificate for clients that can check one, see
+	// PQCCertificate.
+	TLSPQCCert       string `yaml:"tls_pqc_cert"`
+	TLSPQCCertPW     string `yaml:"tls_pqc_cert_pw"`
+	TLSPQCCertPWFile string `yaml:"tls_pqc_cert_pw_file"`
+	TLSPQCKey        string `yaml:"tls_pqc_key"`
+	TLSPQCKeyPW      string `yaml:"tls_pqc_key_pw"`
+	TLSPQCKeyPWFile  string `yaml:"tls_pqc_key_pw_file"`
+	TLSPQCCA         string `yaml:"tls_pqc_ca"`
+	TLSPQCCAPW       string `yaml:"tls_pqc_ca_pw"`
+	TLSPQCCAPWFile   string `yaml:"tls_pqc_ca_pw_file"`
+	// TLSPQCWithoutCross serves the ML-DSA certificate also when clients
+	// that trust only the CA of the other one cannot check it.
+	TLSPQCWithoutCross bool `yaml:"tls_pqc_without_cross"`
+
 	IdleTimeout time.Duration `yaml:"idle_timeout"`
 	// MaxSession ends a login after so long, also while it is used.
 	MaxSession time.Duration `yaml:"max_session"`
@@ -227,6 +253,32 @@ type General struct {
 
 // TLS reports whether the web UI is served over HTTPS.
 func (g General) TLS() bool { return g.HTTPS != nil && *g.HTTPS }
+
+// CertFiles are the files of a certificate for HTTPS, as absolute paths.
+type CertFiles struct {
+	Cert, Key, CA       string
+	CertPW, KeyPW, CAPW Secret
+	// Prefix begins the names of these settings, such as "tls_".
+	Prefix string
+}
+
+// Empty reports whether nothing is configured.
+func (f CertFiles) Empty() bool {
+	return f.Cert == "" && f.Key == "" && f.CA == "" && f.CertPW == Secret{} && f.KeyPW == Secret{} && f.CAPW == Secret{}
+}
+
+// Certificate returns the files of the certificate for HTTPS.
+func (g General) Certificate() CertFiles {
+	return CertFiles{Prefix: "tls_", Cert: g.TLSCert, Key: g.TLSKey, CA: g.TLSCA,
+		CertPW: Secret{g.TLSCertPW, g.TLSCertPWFile}, KeyPW: Secret{g.TLSKeyPW, g.TLSKeyPWFile}, CAPW: Secret{g.TLSCAPW, g.TLSCAPWFile}}
+}
+
+// PQCCertificate returns the files of the ML-DSA certificate for HTTPS.
+func (g General) PQCCertificate() CertFiles {
+	return CertFiles{Prefix: "tls_pqc_", Cert: g.TLSPQCCert, Key: g.TLSPQCKey, CA: g.TLSPQCCA,
+		CertPW: Secret{g.TLSPQCCertPW, g.TLSPQCCertPWFile}, KeyPW: Secret{g.TLSPQCKeyPW, g.TLSPQCKeyPWFile},
+		CAPW: Secret{g.TLSPQCCAPW, g.TLSPQCCAPWFile}}
+}
 
 // WebAuthn configures security keys and passkeys as unlock methods. They
 // are bound to RPID, so they are offered only when it is set.
@@ -271,20 +323,35 @@ func (d Database) Background() bool { return d.Password != "" || d.PasswordFile 
 // maxPasswordFile is the largest password file read, in bytes.
 const maxPasswordFile = 4096
 
-// Secret returns the database's password or background secret, read from
-// PasswordFile if that is set (without the line break at its end); nil when
+// Secret returns the database's password or background secret; empty when
 // the database has none.
-func (d Database) Secret() ([]byte, error) {
-	if d.PasswordFile == "" {
-		return []byte(d.Password), nil
+func (d Database) Secret() ([]byte, error) { return Secret{d.Password, d.PasswordFile}.Read() }
+
+// Secret is a password, or a file that holds it.
+type Secret struct{ Value, File string }
+
+// Path returns the file, "" without one.
+func (s Secret) Path() (string, error) {
+	rest, ok := strings.CutPrefix(s.File, credentials)
+	if !ok {
+		return s.File, nil
 	}
-	path := d.PasswordFile
-	if rest, ok := strings.CutPrefix(path, credentials); ok {
-		dir := os.Getenv("CREDENTIALS_DIRECTORY")
-		if dir == "" {
-			return nil, errors.New("systemd passes no credentials (CREDENTIALS_DIRECTORY is not set); add LoadCredential= to the service")
-		}
-		path = filepath.Join(dir, rest)
+	dir := os.Getenv("CREDENTIALS_DIRECTORY")
+	if dir == "" {
+		return "", errors.New("systemd passes no credentials (CREDENTIALS_DIRECTORY is not set); add LoadCredential= to the service")
+	}
+	return filepath.Join(dir, rest), nil
+}
+
+// Read returns the password, read from the file if there is one (without
+// the line break at its end).
+func (s Secret) Read() ([]byte, error) {
+	if s.File == "" {
+		return []byte(s.Value), nil
+	}
+	path, err := s.Path()
+	if err != nil {
+		return nil, err
 	}
 	f, err := os.Open(path)
 	if err != nil {
@@ -304,9 +371,9 @@ func (d Database) Secret() ([]byte, error) {
 	return b, nil
 }
 
-// credentials at the start of a password_file stands for the folder systemd
+// credentials at the start of a password file's path stands for the folder systemd
 // passes a service's credentials in. It is known only inside the service,
-// so Secret resolves it, not Parse, which "openkca setup" uses as well.
+// so Path resolves it, not Parse, which "openkca setup" uses as well.
 const credentials = "${CREDENTIALS_DIRECTORY}/"
 
 // Config is a parsed and checked configuration. Paths are absolute.
@@ -399,11 +466,12 @@ func (c *Config) check(base string) error {
 	if g.Listen == "" {
 		g.Listen = DefaultListen
 	}
-	if (g.TLSCert == "") != (g.TLSKey == "") {
-		return errors.New("general.tls_cert and general.tls_key go together")
-	}
-	if g.TLSCert != "" {
-		g.TLSCert, g.TLSKey = resolve(base, g.TLSCert), resolve(base, g.TLSKey)
+	// Whether they are good is for the server, and the setup wizard, to say.
+	for _, p := range []*string{&g.TLSCert, &g.TLSKey, &g.TLSCA, &g.TLSCertPWFile, &g.TLSKeyPWFile, &g.TLSCAPWFile,
+		&g.TLSPQCCert, &g.TLSPQCKey, &g.TLSPQCCA, &g.TLSPQCCertPWFile, &g.TLSPQCKeyPWFile, &g.TLSPQCCAPWFile} {
+		if *p = strings.TrimSpace(*p); *p != "" && !strings.HasPrefix(*p, credentials) {
+			*p = resolve(base, *p)
+		}
 	}
 	switch {
 	case g.IdleTimeout == 0:
@@ -637,8 +705,12 @@ func resolve(base, p string) string {
 	return filepath.Join(base, p)
 }
 
-// HasPasswords reports whether the file holds any database password.
+// HasPasswords reports whether the file holds any password.
 func (c *Config) HasPasswords() bool {
+	g := &c.General
+	if g.TLSCertPW != "" || g.TLSKeyPW != "" || g.TLSCAPW != "" || g.TLSPQCCertPW != "" || g.TLSPQCKeyPW != "" || g.TLSPQCCAPW != "" {
+		return true
+	}
 	for _, d := range c.Databases {
 		if d.Password != "" {
 			return true
@@ -647,8 +719,7 @@ func (c *Config) HasPasswords() bool {
 	return false
 }
 
-// CheckPermissions returns a warning when the file holds database
-// passwords and others than its owner may read it. Windows has ACLs, not
+// CheckPermissions returns a warning when the file holds passwords and others than its owner may read it. Windows has ACLs, not
 // mode bits: the MSI restricts the folder instead.
 func (c *Config) CheckPermissions() string {
 	if !c.HasPasswords() || runtime.GOOS == "windows" {
@@ -659,7 +730,7 @@ func (c *Config) CheckPermissions() string {
 		return ""
 	}
 	if fi.Mode().Perm()&0o077 != 0 {
-		return fmt.Sprintf("%s holds database passwords and is readable by others (mode %04o); use chmod 600", c.File, fi.Mode().Perm())
+		return fmt.Sprintf("%s holds passwords and is readable by others (mode %04o); use chmod 600", c.File, fi.Mode().Perm())
 	}
 	return ""
 }

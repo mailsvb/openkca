@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/mailsvb/openkca/internal/i18n"
+	"github.com/mailsvb/openkca/internal/tlscert"
 )
 
 type applied struct {
@@ -157,5 +158,74 @@ func TestWizardApplyFails(t *testing.T) {
 	case <-z.Done():
 		t.Error("Done closed after a failure")
 	default:
+	}
+}
+
+// TestWizardCertificates: with a configuration file, its certificate
+// settings decide about HTTPS.
+func TestWizardCertificates(t *testing.T) {
+	z, calls := newTestWizard(t, nil)
+	var st WizardState
+	z.cfg.State = func() WizardState { return st }
+	yes, no := true, false
+	const httpsOn, httpOn = `value="https" checked`, `value="http" checked`
+	fault := errors.New("general.tls_cert: the password of /etc/web.p12 is wrong")
+	for name, tt := range map[string]struct {
+		st       WizardState
+		want     []string
+		unwanted []string
+	}{
+		"no file":       {WizardState{}, []string{httpsOn, `name="rp_id"`, "self-issued"}, []string{httpOn, "disabled", `name="check"`}},
+		"no settings":   {WizardState{Exists: true}, []string{httpOn}, []string{httpsOn, "disabled", `name="rp_id"`}},
+		"https: false":  {WizardState{Exists: true, HTTPS: &no}, []string{httpOn}, []string{httpsOn, "disabled"}},
+		"https: true":   {WizardState{Exists: true, HTTPS: &yes}, []string{httpsOn}, []string{httpOn, "disabled"}},
+		"valid":         {WizardState{Exists: true, HTTPS: &no, Certs: tlscert.Result{Configured: true}}, []string{httpsOn, "from the configuration file"}, []string{httpOn, "disabled", "self-issued"}},
+		"broken":        {WizardState{Exists: true, HTTPS: &yes, Certs: tlscert.Result{Configured: true, Err: fault}}, []string{httpOn, `value="https" disabled`, fault.Error(), `name="check"`}, []string{httpsOn}},
+		"expired":       {WizardState{Exists: true, Certs: tlscert.Result{Configured: true, Faults: []error{fault}}}, []string{httpOn, `value="https" disabled`, fault.Error()}, []string{httpsOn}},
+		"broken ML-DSA": {WizardState{Exists: true, Certs: tlscert.Result{Configured: true, PQC: fault}}, []string{httpsOn, fault.Error(), `name="check"`, "only with the classic certificate"}, []string{httpOn, "disabled"}},
+	} {
+		st = tt.st
+		_, body := wizardDo(z, "GET", "/setup?token=tok3n", nil)
+		for _, s := range tt.want {
+			if !strings.Contains(body, s) {
+				t.Errorf("%s: no %q", name, s)
+			}
+		}
+		for _, s := range tt.unwanted {
+			if strings.Contains(body, s) {
+				t.Errorf("%s: has %q", name, s)
+			}
+		}
+		// Without the token nobody learns the names of files.
+		for _, target := range []string{"/setup", "/setup?token=x"} {
+			if _, body := wizardDo(z, "GET", target, nil); strings.Contains(body, "/etc/") {
+				t.Errorf("%s: %s says what is wrong", name, target)
+			}
+		}
+	}
+
+	st = WizardState{Exists: true, Certs: tlscert.Result{Configured: true, Err: fault}}
+	if res, body := wizardDo(z, "POST", "/setup", validForm("https")); res.StatusCode != http.StatusUnprocessableEntity ||
+		!strings.Contains(body, "HTTPS cannot be used") || len(*calls) != 0 {
+		t.Errorf("HTTPS with a broken certificate: %d", res.StatusCode)
+	}
+	// Checking again keeps what was typed, but no password.
+	check := validForm("http")
+	check.Set("check", "1")
+	if res, body := wizardDo(z, "POST", "/setup", check); res.StatusCode != http.StatusOK || !strings.Contains(body, fault.Error()) ||
+		!strings.Contains(body, `value="sven"`) || strings.Contains(body, "correct horse") || strings.Contains(body, "are in order") {
+		t.Errorf("still broken: %d", res.StatusCode)
+	}
+	st.Certs.Err = nil
+	if _, body := wizardDo(z, "POST", "/setup", check); !strings.Contains(body, "are in order") || !strings.Contains(body, httpsOn) || len(*calls) != 0 {
+		t.Error("corrected: HTTPS is not offered")
+	}
+	check.Set("token", "x")
+	if res, body := wizardDo(z, "POST", "/setup", check); res.StatusCode != http.StatusForbidden || strings.Contains(body, "/etc/") {
+		t.Errorf("checking without the token: %d", res.StatusCode)
+	}
+	// The file has its own rp_id.
+	if wizardDo(z, "POST", "/setup", validForm("https")); len(*calls) != 1 || (*calls)[0] != (applied{"sven", "correct horse", true, ""}) {
+		t.Errorf("calls %+v", *calls)
 	}
 }
