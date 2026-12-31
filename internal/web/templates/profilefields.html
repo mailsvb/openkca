@@ -13,7 +13,8 @@
     <label for="validn">{{T "editor.period"}}</label>
     <div class="inline-fields">
       <input type="number" id="validn" name="validn" value="{{$f.ValidN}}" min="1" max="100000" data-expiry>
-      <select name="validunit" aria-label="{{T "editor.unit"}}" data-expiry>
+      <select name="validunit" data-validunit aria-label="{{T "editor.unit"}}" data-expiry>
+        <option value="h"{{if eq $f.ValidUnit "h"}} selected{{end}}>{{T "unit.hours"}}</option>
         <option value="d"{{if eq $f.ValidUnit "d"}} selected{{end}}>{{T "unit.days"}}</option>
         <option value="m"{{if eq $f.ValidUnit "m"}} selected{{end}}>{{T "unit.months"}}</option>
         <option value="y"{{if eq $f.ValidUnit "y"}} selected{{end}}>{{T "unit.years"}}</option>
@@ -29,7 +30,7 @@
     {{end}}
     <span></span>
     <div class="checks">
-      <label class="toggle"><input type="checkbox" name="midnight" value="1" data-midnight-switch{{if $f.Midnight}} checked{{end}}><span class="toggle-track" aria-hidden="true"></span><span>{{T "editor.midnight"}}</span></label>
+      <label class="toggle"><input type="checkbox" name="midnight" value="1" data-midnight-switch{{if $f.Midnight}} checked{{end}}{{if eq $f.ValidUnit "h"}} disabled{{end}}><span class="toggle-track" aria-hidden="true"></span><span>{{T "editor.midnight"}}</span></label>
       <label class="toggle"><input type="checkbox" name="noexpiry" value="1" data-noexpiry-switch{{if $f.NoExpiry}} checked{{end}}><span class="toggle-track" aria-hidden="true"></span><span>{{T "cert.noexpiry"}}</span></label>
     </div>
   </div>

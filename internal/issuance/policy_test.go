@@ -657,7 +657,8 @@ func TestValidate(t *testing.T) {
 		{"copycn in profile", func(c *Rules) { c.Profile.Ext.SubAltName = "DNS:copycn" }, "copy the CN"},
 		{"negative backdating", func(c *Rules) { c.Backdate = -1 }, "between 0 and 1440"},
 		{"backdated too much", func(c *Rules) { c.Backdate = MaxBackdate + 1 }, "between 0 and 1440"},
-		{"backdated past half the validity", func(c *Rules) { c.Profile.Validity, c.Backdate = tmpl.Validity{N: 1}, 721 }, "more than half"},
+		{"unknown unit", func(c *Rules) { c.Profile.Validity.Unit = tmpl.Hours + 1 }, "unknown validity unit"},
+		{"too long", func(c *Rules) { c.Profile.Validity.N = maxPeriod + 1 }, "too long"},
 		{"no validity", func(c *Rules) { c.Profile.Validity = tmpl.Validity{} }, "no validity"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -698,6 +699,9 @@ func TestValidity(t *testing.T) {
 		{"just after midnight", tmpl.Validity{N: 7, Midnight: true}, time.Hour, ca, "2026-06-10 00:20:00", "2026-06-09 00:00:00", "2026-06-16 23:59:59"},
 		{"midnight, not backdated", tmpl.Validity{N: 7, Midnight: true}, 0, ca, "2026-06-10 00:20:00", "2026-06-10 00:00:00", "2026-06-17 23:59:59"},
 		{"no expiry", tmpl.Validity{NoExpiry: true, Midnight: true}, time.Hour, ca, "2026-06-10 12:00:00", "2026-06-10 11:00:00", "9999-12-31 23:59:59"},
+		{"hours", tmpl.Validity{N: 160, Unit: tmpl.Hours, Midnight: true}, time.Hour, ca, "2026-06-10 12:00:00", "2026-06-10 11:00:00", "2026-06-17 03:00:00"},
+		{"backdated by half at most", tmpl.Validity{N: 1, Unit: tmpl.Hours}, time.Hour, ca, "2026-06-10 12:00:00", "2026-06-10 11:30:00", "2026-06-10 12:30:00"},
+		{"one day, backdated by a day", tmpl.Validity{N: 1}, 24 * time.Hour, ca, "2026-06-10 12:00:00", "2026-06-10 00:00:00", "2026-06-11 00:00:00"},
 		{"young CA", tmpl.Validity{N: 1, Unit: 1}, 24 * time.Hour, at("2026-06-10 11:59:00"), "2026-06-10 12:00:00", "2026-06-10 11:59:00", "2026-07-10 11:59:00"},
 	} {
 		nb, na := validity(tt.v, tt.backdate, tt.ca, at(tt.now))
@@ -706,8 +710,8 @@ func TestValidity(t *testing.T) {
 		}
 	}
 	c := testConfig()
-	c.Profile.Validity, c.Backdate = tmpl.Validity{N: 1}, 720
+	c.Profile.Validity, c.Backdate = tmpl.Validity{N: 1, Unit: tmpl.Hours}, MaxBackdate
 	if r := c.Validate(); len(r) > 0 {
-		t.Errorf("backdated by half the validity: %v", r)
+		t.Errorf("an hour, backdated by more: %v", r)
 	}
 }

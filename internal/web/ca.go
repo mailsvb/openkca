@@ -10,6 +10,7 @@ import (
 	"github.com/mailsvb/openkca/internal/db"
 	"github.com/mailsvb/openkca/internal/pki"
 	"github.com/mailsvb/openkca/internal/store"
+	"github.com/mailsvb/openkca/internal/tmpl"
 )
 
 // reasonChoice is a revocation reason for select boxes.
@@ -365,11 +366,12 @@ func (s *Server) renewPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	info := pki.DescribeCert(c.DER)
-	days := int(info.NotAfter.Sub(info.NotBefore).Hours()/24 + 0.5)
 	now := time.Now().UTC()
+	n, unit := tmpl.PeriodOf(info.NotBefore, info.NotAfter)
+	_, until := tmpl.Validity{N: n, Unit: unit}.Span(now)
 	s.render(w, r, http.StatusOK, "renew", &page{Title: "renew.title", Tab: "certs", Error: r.URL.Query().Get("error"), Data: map[string]any{
 		"C": c, "Self": c.IssuerID == c.ID, "Reasons": reasonChoices(), "Now": nowLocal(),
-		"NotBefore": now.Format("2006-01-02T15:04"), "NotAfter": now.AddDate(0, 0, days).Format("2006-01-02T15:04"),
+		"NotBefore": now.Format("2006-01-02T15:04"), "NotAfter": until.Format("2006-01-02T15:04"),
 		"NoExpiry": info.NoExpiry, "Published": s.published() && c.IssuerID != c.ID && c.IssuerID != 0,
 		"OCSP": len(s.store.OCSPURLs()) > 0, "AnswersOCSP": c.IssuerID != 0 && s.answersOCSP(dbSession(r).DBName, snap, c.IssuerID),
 	}})

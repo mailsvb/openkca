@@ -203,7 +203,8 @@
   starts from a purpose or template, folds key, validity and extensions
   into one-line summaries and lists where the form differs from its
   purpose:
-  self-signed or signed by a CA, from a request, with subject, validity,
+  self-signed or signed by a CA, from a request, with subject, validity
+  (in hours, days, months or years, or two dates),
   basic constraints, key identifiers, key usage, extended key usage,
   alternative names (including `DNS:copycn` and `email:copy`), CRL
   distribution points, AIA, name constraints, OCSP must-staple and Netscape
@@ -316,7 +317,9 @@
 
 - Create, edit and duplicate templates, apply them (all,
   subject only or extensions only), turn certificates and requests into
-  templates; a CA's default template applies when issuing with it.
+  templates; a CA's default template applies when issuing with it. XCA's
+  template format has no hours: a validity in hours is exported in days,
+  rounded up.
 
 **Import and export**
 

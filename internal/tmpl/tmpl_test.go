@@ -6,6 +6,9 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/mailsvb/openkca/internal/pki"
 )
 
 // qs encodes s as a QDataStream QString.
@@ -83,5 +86,38 @@ func TestEncodeRoundTrip(t *testing.T) {
 	}
 	if n, u := ValidityFromDates(3650); n != 10 || u != 2 {
 		t.Fatalf("validity %d %d", n, u)
+	}
+}
+
+func TestHours(t *testing.T) {
+	from := time.Date(2026, 3, 1, 10, 0, 0, 0, time.UTC)
+	if nb, na := (Validity{N: 30, Unit: Hours, Midnight: true}).Span(from); !nb.Equal(from) || !na.Equal(from.Add(30*time.Hour)) {
+		t.Errorf("30 hours: %s .. %s", nb, na)
+	}
+	for _, tt := range []struct {
+		d       time.Duration
+		n, unit int
+	}{
+		{6 * time.Hour, 6, Hours}, {160 * time.Hour, 160, Hours}, {24 * time.Hour, 1, Days}, {48*time.Hour - time.Second, 2, Days},
+		{30 * time.Minute, 1, Hours}, {time.Minute, 0, Days}, {90*24*time.Hour + time.Hour, 90, Days}, {397 * 24 * time.Hour, 397, Days},
+	} {
+		if n, unit := PeriodOf(from, from.Add(tt.d)); n != tt.n || unit != tt.unit {
+			t.Errorf("%v: %d of unit %d, want %d of %d", tt.d, n, unit, tt.n, tt.unit)
+		}
+	}
+	// Kept in OpenKCA, rounded up to days in the XCA format.
+	x := New(nil, pki.ExtSpec{}, Validity{N: 25, Unit: Hours})
+	if v := x.Validity(); v.N != 25 || v.Unit != Hours {
+		t.Errorf("kept as %+v", v)
+	}
+	got, err := Decode(Encode(x), 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v := got.Validity(); v.N != 2 || v.Unit != Days {
+		t.Errorf("exported as %+v, want 2 days", v)
+	}
+	if v := x.Validity(); v.Unit != Hours {
+		t.Errorf("the export changed the template to %+v", v)
 	}
 }

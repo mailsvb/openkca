@@ -2289,7 +2289,8 @@ window.okcaSmall = window.matchMedia("(max-width: 900px), (max-height: 540px)");
 // 23:59:59 (editor.go snapMidnight, as the page is drawn). Turned off, a
 // field it changed gets its earlier time back. "No well-defined
 // expiration" disables the period and the explicit end ([data-expiry]);
-// they are still sent, so that a template keeps its period.
+// they are still sent, so that a template keeps its period. A period in
+// hours has no midnight: its switch is off then.
 (function () {
   "use strict";
   var TIMES = { start: "00:00", end: "23:59:59" };
@@ -2328,6 +2329,11 @@ window.okcaSmall = window.matchMedia("(max-width: 900px), (max-height: 540px)");
       midnight(el);
     } else if (el.matches("[data-noexpiry-switch]")) {
       expiry(el);
+    } else if (el.matches("[data-validunit]") && el.form) {
+      var m = el.form.querySelector("[data-midnight-switch]");
+      if (!m) { return; }
+      m.disabled = el.value === "h";
+      if (m.disabled && m.checked) { m.checked = false; midnight(m); }
     } else if (el.matches("[data-midnight]") && el.form) {
       var sw = el.form.querySelector("[data-midnight-switch]");
       if (sw && sw.checked) { snap(el); }

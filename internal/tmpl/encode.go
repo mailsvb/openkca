@@ -2,6 +2,7 @@ package tmpl
 
 import (
 	"encoding/binary"
+	"maps"
 	"sort"
 	"strconv"
 	"strings"
@@ -41,15 +42,21 @@ func putQString(b []byte, s string) []byte {
 }
 
 // Encode writes a version 10 template: DER subject, then the settings
-// (without OpenKCA's own keys) as a QDataStream QMap<QString,QString>. Entries are written in descending key
+// (without OpenKCA's own keys, and with a validity in hours, which the
+// format does not know, rounded up to days) as a QDataStream QMap<QString,QString>. Entries are written in descending key
 // order, as Qt 5's QDataStream writes a QMap.
 func Encode(t *Template) []byte {
 	subject := t.Subject
 	if len(subject) == 0 {
 		subject = []byte{0x30, 0x00}
 	}
-	keys := make([]string, 0, len(t.Settings))
-	for k := range t.Settings {
+	settings := t.Settings
+	if v := t.Validity(); v.Unit == Hours {
+		settings = maps.Clone(settings)
+		settings["validN"], settings["validM"] = strconv.Itoa((v.N+23)/24), strconv.Itoa(Days)
+	}
+	keys := make([]string, 0, len(settings))
+	for k := range settings {
 		if !IsOwnKey(k) {
 			keys = append(keys, k)
 		}
@@ -59,13 +66,21 @@ func Encode(t *Template) []byte {
 	b = binary.BigEndian.AppendUint32(b, uint32(len(keys)))
 	for _, k := range keys {
 		b = putQString(b, k)
-		b = putQString(b, t.Settings[k])
+		b = putQString(b, settings[k])
 	}
 	return b
 }
 
-// Validity is the template's validity: validN units of validM (0 days,
-// 1 months, 2 years), midnight and "no well-defined expiration".
+// Units of a Validity: the values of validM. Hours are OpenKCA's own.
+const (
+	Days = iota
+	Months
+	Years
+	Hours
+)
+
+// Validity is the template's validity: validN units of validM, midnight and
+// "no well-defined expiration".
 type Validity struct {
 	N        int
 	Unit     int
@@ -73,14 +88,17 @@ type Validity struct {
 	NoExpiry bool
 }
 
-// Span returns the validity period that starts at from: N days, months
-// or years later; with Midnight from 00:00:00 to 23:59:59 UTC.
+// Span returns the validity period that starts at from: N hours, days,
+// months or years later; with Midnight from 00:00:00 to 23:59:59 UTC, unless
+// it is in hours.
 func (v Validity) Span(from time.Time) (notBefore, notAfter time.Time) {
 	nb, na := from, from
 	switch v.Unit {
-	case 2:
+	case Hours:
+		return nb, nb.Add(time.Duration(v.N) * time.Hour)
+	case Years:
 		na = nb.AddDate(v.N, 0, 0)
-	case 1:
+	case Months:
 		na = nb.AddDate(0, v.N, 0)
 	default:
 		na = nb.AddDate(0, 0, v.N)
@@ -159,6 +177,20 @@ func New(subject []byte, spec pki.ExtSpec, v Validity) *Template {
 	s["validN"], s["validM"] = strconv.Itoa(v.N), strconv.Itoa(v.Unit)
 	s["validMidn"], s["noWellDefinedExpDate"] = bit(v.Midnight), bit(v.NoExpiry)
 	return &Template{Subject: subject, Settings: s}
+}
+
+// maxHours is up to which length a period that is no whole number of days
+// counts in hours.
+const maxHours = 14 * 24
+
+// PeriodOf measures a period in hours if it is short and no whole number of
+// days, else in days, both rounded.
+func PeriodOf(from, to time.Time) (n, unit int) {
+	h := int(to.Sub(from).Round(time.Hour) / time.Hour)
+	if h > 0 && h < maxHours && h%24 != 0 {
+		return h, Hours
+	}
+	return int(to.Sub(from).Hours()/24 + 0.5), Days
 }
 
 // ValidityFromDates derives validN/validM:

@@ -634,8 +634,12 @@ func fitKeyUsage(ku int, keyAlg string) int {
 
 // validity is the validity of a certificate issued now: the profile's,
 // counted from backdate before now, but never from before the CA's own
-// start.
+// start, nor from so early that less than half of it is left.
 func validity(v tmpl.Validity, backdate time.Duration, ca, now time.Time) (nb, na time.Time) {
+	if !v.NoExpiry {
+		_, end := tmpl.Validity{N: v.N, Unit: v.Unit}.Span(now)
+		backdate = min(backdate, end.Sub(now)/2)
+	}
 	from := now.Add(-backdate)
 	if from.Before(ca) {
 		from = ca

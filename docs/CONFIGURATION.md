@@ -513,8 +513,8 @@ OpenKCA asks whether to generate one and then shows it once; when editing,
 an empty password keeps the current one. Certificates start to be valid 60
 minutes before they are issued, so that devices whose clocks are behind
 accept them at once; the length counts from there, and never from before
-the CA's own start. The minutes are set with the validity in expert mode
-(0 to 1440, at most half the validity). Issued certificates are stored like any other,
+the CA's own start or by more than half the validity. The minutes are set
+with the validity in expert mode (0 to 1440). Issued certificates are stored like any other,
 without a private key; the list of connectors counts them.
 
 A connector is served at `/.well-known/est/<label>/` on the web UI's

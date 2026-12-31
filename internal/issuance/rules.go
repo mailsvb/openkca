@@ -11,7 +11,6 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/mailsvb/openkca/internal/pki"
 	"github.com/mailsvb/openkca/internal/store"
@@ -48,10 +47,13 @@ type Rules struct {
 	// none was applied or the profile was changed since.
 	Preset string `json:"preset,omitempty"`
 	// Backdate is how many minutes before it is issued a certificate starts
-	// to be valid, for clients whose clocks are behind. The profile's
-	// validity counts from there.
+	// to be valid, for clients whose clocks are behind, but at most half its
+	// validity, which counts from there.
 	Backdate int `json:"backdate"`
 }
+
+// maxPeriod is the largest number of units of a validity, as in the forms.
+const maxPeriod = 100_000
 
 // Backdating in minutes: the default, and the most that can be set.
 const (
@@ -362,17 +364,16 @@ func (c Rules) Validate() []string {
 		}
 	}
 	v := c.Profile.Validity
-	if v.Unit < 0 || v.Unit > 2 {
+	if v.Unit < tmpl.Days || v.Unit > tmpl.Hours {
 		add("unknown validity unit %d", v.Unit)
 	}
 	if v.N <= 0 && !v.NoExpiry {
 		add("the profile has no validity")
+	} else if v.N > maxPeriod {
+		add("the validity is too long")
 	}
 	if c.Backdate < 0 || c.Backdate > MaxBackdate {
 		add("the minutes the validity starts earlier must be between 0 and %d", MaxBackdate)
-	} else if nb, na := (tmpl.Validity{N: v.N, Unit: v.Unit}).Span(time.Unix(0, 0).UTC()); v.N > 0 && !v.NoExpiry &&
-		2*time.Duration(c.Backdate)*time.Minute > na.Sub(nb) {
-		add("the validity starts %d minutes earlier, which is more than half of it", c.Backdate)
 	}
 	return r
 }
