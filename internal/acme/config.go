@@ -83,12 +83,14 @@ type Config struct {
 	CleanOrders int `json:"clean_orders"`
 	CleanCerts  int `json:"clean_certs"`
 	// Rules decide the keys, names and contents of the certificates.
-	// SAN.Max limits the names of an order.
+	// SAN.Max limits the names of an order. The lifetime in Profile.Validity
+	// is not used: the connector's profiles (db.ACMEProfile) have theirs,
+	// see For.
 	issuance.Rules
 }
 
 // Default is a new connector's configuration: the default rules for names
-// and keys, a 90-day TLS server profile, every challenge type, the
+// and keys, a TLS server profile, every challenge type, the
 // system's DNS server and, after it, public ones.
 func Default() Config {
 	r := issuance.Default()
@@ -111,6 +113,13 @@ func Default() Config {
 		CleanCerts:     30,
 		Rules:          r,
 	}
+}
+
+// For returns the rules for certificates with a profile's lifetime.
+func (c Config) For(lifetime tmpl.Validity) issuance.Rules {
+	r := c.Rules
+	r.Profile.Validity = tmpl.Validity{N: lifetime.N, Unit: lifetime.Unit}
+	return r
 }
 
 // upgrade makes a version 1 or 2 config a current one. What the version did

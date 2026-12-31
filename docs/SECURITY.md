@@ -226,6 +226,8 @@
   - Accounts with ML-DSA keys sign their requests in a way that withstands
     quantum computers; external account bindings (HMAC-SHA-256 with 256-bit
     keys) do in any case. OpenKCA does not require ML-DSA of clients.
+  - Every account can use every profile. The descriptions in the directory
+    show the names of the CAs and the lifetimes to anyone who can reach it.
   - Nonces are valid for an hour. Each carries a MAC made with a key that
     exists only while OpenKCA runs, so handing them out takes no memory and
     a flood of requests for them does not void those of others. Only used

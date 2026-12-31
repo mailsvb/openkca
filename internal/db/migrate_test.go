@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/mailsvb/openkca/internal/audit"
+	"github.com/mailsvb/openkca/internal/tmpl"
 	_ "modernc.org/sqlite"
 )
 
@@ -605,5 +607,123 @@ func TestMigrateIndexes(t *testing.T) {
 		if !slices.Contains(strings.Fields(plan.String()), index) {
 			t.Errorf("%s does not use %s: %s", query, index, plan.String())
 		}
+	}
+}
+
+// TestMigrateProfiles upgrades a schema 9 database: ACME connectors get a
+// profile with their CA and lifetime, which their open orders keep.
+func TestMigrateProfiles(t *testing.T) {
+	ctx := context.Background()
+	sdb, err := sql.Open("sqlite", testDSN(t, "v9.okca"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sdb.SetMaxOpenConns(1)
+	t.Cleanup(func() { sdb.Close() })
+	config := func(validity string) string {
+		return `{"version":3,"eab":true,"profile":{"Name":"x","Validity":` + validity + `},"backdate":15}`
+	}
+	uuid := func(n int) string { return fmt.Sprintf("00000000-0000-7000-8000-%012d", n) }
+	for _, stmt := range slices.Concat(ddl, audit.DDL, acmeDDL, acmeAuthzDDL, []string{ocspDDL, ocspIndexDDL}, indexDDL, []string{
+		fmt.Sprintf("PRAGMA application_id = %d", ApplicationID),
+		"INSERT INTO settings (key, value) VALUES ('schema', '9')",
+		`INSERT INTO items (id, uuid, type, name, created, trashed) VALUES (1, '` + uuid(1) + `', 'cert', 'CA', '2026-01-01T00:00:00Z', NULL),
+			(2, '` + uuid(2) + `', 'cert', 'Trashed CA', '2026-01-01T00:00:00Z', '2026-01-02T00:00:00Z')`,
+	}) {
+		if _, err := sdb.Exec(stmt); err != nil {
+			t.Fatalf("%v: %s", err, stmt)
+		}
+	}
+	for i, c := range []struct {
+		typ, config string
+		ca          any
+	}{
+		{"acme", config(`{"N":47,"Unit":0,"Midnight":true,"NoExpiry":false}`), 1},
+		{"acme", config(`{"N":365,"Unit":0,"Midnight":false,"NoExpiry":true}`), 2},
+		{"acme", config(`{"N":2,"Unit":2,"Midnight":false,"NoExpiry":false}`), nil},
+		{"acme", `not JSON`, 1},
+		{"acme", `{}`, 1},
+		{"est", config(`{"N":7,"Unit":1,"Midnight":true,"NoExpiry":false}`), 1},
+	} {
+		id := i + 1
+		if _, err := sdb.Exec(`INSERT INTO connectors (id, uuid, type, name, label, ca, enabled, config, created, modified)
+			VALUES (?, ?, ?, 'n', ?, ?, 1, ?, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`, id, uuid(id), c.typ, fmt.Sprint("l", id), c.ca, c.config); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, stmt := range []string{
+		`INSERT INTO acme_accounts (id, uuid, connector, status, jwk, thumbprint, created) VALUES
+			(5, '` + uuid(5) + `', 1, 'valid', '{}', 'thumb', '2026-01-01T00:00:00Z')`,
+		`INSERT INTO acme_orders (id, uuid, connector, account, status, names, created, expires, finished) VALUES
+			(7, '` + uuid(7) + `', 1, 5, 'ready', '[]', '2026-01-01T00:00:00Z', '2026-01-02T00:00:00Z', NULL),
+			(8, '` + uuid(8) + `', 1, 5, 'invalid', '[]', '2026-01-01T00:00:00Z', '2026-01-02T00:00:00Z', '2026-01-01T00:00:00Z')`,
+	} {
+		if _, err := sdb.Exec(stmt); err != nil {
+			t.Fatalf("%v: %s", err, stmt)
+		}
+	}
+	if changed, err := Migrate(ctx, sdb, func() error { return nil }); err != nil || !changed {
+		t.Fatalf("migrate: %v %v", changed, err)
+	}
+	d := &DB{SQL: sdb}
+	tx, err := sdb.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var snap Snapshot
+	err = loadConnectors(ctx, tx, &snap)
+	tx.Rollback()
+	if err != nil || len(snap.Connectors) != 6 {
+		t.Fatalf("%d connectors, %v", len(snap.Connectors), err)
+	}
+	for i, want := range []ACMEProfile{
+		{"default", true, 1, tmpl.Validity{N: 47}},
+		{"default", true, 2, tmpl.Validity{N: 100, Unit: tmpl.Years}},
+		{"default", true, 0, tmpl.Validity{N: 2, Unit: tmpl.Years}},
+		{"default", true, 1, tmpl.Validity{N: 90}},
+		{"default", true, 1, tmpl.Validity{N: 90}},
+	} {
+		c := snap.Connectors[i]
+		if len(c.Profiles) != 1 || c.Profiles[0] != want || c.CAID != 0 || *c.DefaultProfile() != want {
+			t.Errorf("connector %d: CA %d, profiles %+v, want %+v", c.ID, c.CAID, c.Profiles, want)
+		}
+	}
+	if got, want := snap.Connectors[0].Config, config(`{"N":90,"Unit":0,"Midnight":false,"NoExpiry":false}`); got != want {
+		t.Errorf("settings\n%s\nwant\n%s", got, want)
+	}
+	if c := snap.Connectors[3]; c.Config != "not JSON" {
+		t.Errorf("unreadable settings became %q", c.Config)
+	}
+	if c := snap.Connectors[5]; c.CAID != 1 || len(c.Profiles) != 0 || !strings.Contains(c.Config, `"N":7,"Unit":1,"Midnight":true`) {
+		t.Errorf("EST connector: %+v", c)
+	}
+	open, err := d.ACME().OrderByID(ctx, 7)
+	if err != nil || open.Profile != "default" || open.CAID != 1 || open.Validity != (tmpl.Validity{N: 47}) {
+		t.Errorf("open order %+v %v", open, err)
+	}
+	if done, err := d.ACME().OrderByID(ctx, 8); err != nil || done.Profile != "default" || done.CAID != 0 {
+		t.Errorf("finished order %+v %v", done, err)
+	}
+
+	// A connector is saved with its profiles; a CA that is purged leaves them.
+	c := snap.Connectors[0]
+	c.Profiles = []ACMEProfile{{"pq", true, 2, tmpl.Validity{N: 160, Unit: tmpl.Hours}}, {"default", false, 1, tmpl.Validity{N: 47}}}
+	if err := d.Write(ctx, func(tx *Tx) error { return tx.UpdateConnector(ctx, c) }); err != nil {
+		t.Fatal(err)
+	}
+	c.Profiles = append(c.Profiles, ACMEProfile{"PQ", false, 1, tmpl.Validity{N: 1}})
+	if err := d.Write(ctx, func(tx *Tx) error { return tx.UpdateConnector(ctx, c) }); err == nil {
+		t.Error("two profiles whose names differ only in case")
+	}
+	if _, err := sdb.Exec("DELETE FROM items WHERE id=1"); err != nil {
+		t.Fatal(err)
+	}
+	var got string
+	if err := sdb.QueryRow(`SELECT group_concat(name || is_default || ifnull(ca, '-') || ' ' || valid_n || '/' || valid_unit, ', ')
+		FROM (SELECT * FROM acme_profiles WHERE connector=1 ORDER BY position)`).Scan(&got); err != nil || got != "pq12 160/3, default0- 47/0" {
+		t.Errorf("profiles %q %v", got, err)
+	}
+	if o, err := d.ACME().OrderByID(ctx, 7); err != nil || o.CAID != 0 {
+		t.Errorf("order of a purged CA: %+v %v", o, err)
 	}
 }

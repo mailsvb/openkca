@@ -578,7 +578,8 @@ curl -u est:<password> -H 'Content-Type: application/pkcs10' --data-binary @csr.
 
 ## ACME connectors
 
-An ACME connector (RFC 8555) is an ACMEv2 server for one CA of a database.
+An ACME connector (RFC 8555) is an ACMEv2 server for one CA of a database,
+or for several with [profiles](#profiles).
 certbot, Caddy, Traefik, acme.sh, cert-manager and other ACME clients get
 and renew certificates from it on their own, once they have proven that
 they control the names. Create one on the database's **Connectors** tab
@@ -591,13 +592,46 @@ https://<this server>/acme/<label>/directory
 
 on the web UI's address. A connector is active under the same conditions as
 an [EST connector](#est-connectors): a database with a `password` in the
-configuration, a valid CA whose key the database protects, a label no other
+configuration, at least one profile with a valid CA whose key the database protects, a label no other
 database uses, and TLS. `est.listen` does not serve ACME.
 
 The preset rules suit a home or lab network: names under `.internal` and
 `.local`, wildcards, private IP addresses, certificates valid 90 days, which
 start an hour before they are issued, as with [EST](#est-connectors). For
 other names, change the DNS patterns of the connector.
+
+### Profiles
+
+The section **Issuing CA** of the form has a tab for each profile: a name, a
+CA and a lifetime in hours, days, months or years. Key types, names and
+extensions are the same for all of them. A new connector has one profile,
+`default`; **+** adds more, up to 20.
+
+- **One profile**: clients see no profiles at all, whatever its name, and a
+  profile a client asks for is ignored.
+- **More than one**: the directory lists them
+  (draft-ietf-acme-profiles-03), each with a text such as "Valid for 90
+  days, issued by Home CA", which has the name in the CA's certificate. A
+  client asks for one by name, for instance with certbot's
+  `--preferred-profile pq`. A name that is not offered is refused with
+  `invalidProfile`.
+- **The default** is for clients that name no profile, as most do. Exactly
+  one profile is the default.
+- **Open orders** keep the CA and lifetime their profile had when the client
+  made them, also when the profile is changed or removed. Reject an order to
+  stop that.
+- **A CA that cannot issue** (expired, in the trash, its key not protected by
+  the database) takes only its profiles out of the directory; the
+  connector's page names them. If it is the default's, orders without a
+  profile are refused: no other CA takes its place.
+
+So one address can serve classic and post-quantum clients: a profile with an
+ECDSA CA as the default, and one with an ML-DSA CA. Allow ML-DSA keys under
+*Key requirements* for the latter.
+
+CRL, OCSP and CA addresses that OpenKCA publishes are those of the CA that
+signs. Addresses typed by hand into the certificate properties go into the
+certificates of every profile; the form warns when the CAs differ.
 
 ### How clients prove a name
 
@@ -733,13 +767,18 @@ directory.
 
 ### Not supported
 
-Renewal information (ARI), certificate profiles, CAA records, and validity
+Renewal information (ARI), CAA records, and validity
 dates chosen by the client. An order with such dates is refused.
 
 ### Connectors from earlier versions
 
 ACME and EST connectors made before certificates were backdated start them
 an hour earlier now. Set the minutes to 0 for the old behavior.
+
+The CA and lifetime of an ACME connector become its profile `default`, which
+clients do not notice; open orders go on. *Midnight* is not available for
+ACME any more, and *No well-defined expiration* becomes 100 years, which end
+with the CA.
 
 Connectors made with 0.23 take on the defaults of the settings that are new:
 the system's DNS server is asked first, new clients must accept the terms of

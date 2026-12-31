@@ -29,6 +29,7 @@ type helpOptions struct {
 	BaseURLs   []string
 	NoNetscape bool
 	Connector  bool // the connector form: only the profile sections
+	ACME       bool // of an ACME connector, whose profiles have the lifetime
 }
 
 // editorHelp lists the info overlays of the editor's sections, worded in
@@ -90,15 +91,19 @@ func editorHelp(t func(string, ...any) string, o helpOptions) []helpSection {
 	if cert {
 		val.Items = append(val.Items, item(t("cert.notbefore"), "editor.info.validity.notbefore"))
 	}
-	val.Items = append(val.Items, item(t("editor.period"), "editor.info.validity.period"))
+	if !o.ACME {
+		val.Items = append(val.Items, item(t("editor.period"), "editor.info.validity.period"))
+	}
 	if o.Connector {
 		val.Items = append(val.Items, item(t("connector.backdate"), "connector.info.backdate"))
 	}
 	if cert {
 		val.Items = append(val.Items, item(t("editor.notafter"), "editor.info.validity.notafter"))
 	}
-	val.Items = append(val.Items, item(t("editor.midnight"), "editor.info.validity.midnight"),
-		item(t("cert.noexpiry"), "editor.info.validity.noexpiry"))
+	if !o.ACME {
+		val.Items = append(val.Items, item(t("editor.midnight"), "editor.info.validity.midnight"),
+			item(t("cert.noexpiry"), "editor.info.validity.noexpiry"))
+	}
 	add(val, !req)
 
 	ext := helpSection{ID: "ext", Title: t("editor.extensions"), Intro: []string{t("editor.info.ext")}, Items: []helpItem{
@@ -154,8 +159,10 @@ func connectorHelp(t func(string, ...any) string, typ string) []helpSection {
 	general := section("general", "connector.general",
 		item("connector.name", "connector.info.general.name"),
 		item("connector.label", labelInfo),
-		item("connector.enabled", "connector.info.general.enabled"),
-		item("connector.col.ca", "connector.info.general.ca"))
+		item("connector.enabled", "connector.info.general.enabled"))
+	if !isACME {
+		general.Items = append(general.Items, item("connector.col.ca", "connector.info.general.ca"))
+	}
 	profile := section("profile", "connector.profile",
 		item("editor.profiles", "editor.info.start.profiles"),
 		item("editor.templates", "connector.info.profile.templates"),
@@ -169,7 +176,13 @@ func connectorHelp(t func(string, ...any) string, typ string) []helpSection {
 		item("connector.keys.composite", "connector.info.keys.composite"),
 		item("connector.keys.minhash", "connector.info.keys.minhash"))
 	if isACME {
+		profile.Intro = []string{t("connector.info.profile.acme")}
 		return []helpSection{general,
+			section("acme_profiles", "connector.col.ca",
+				item("connector.profiles.name", "connector.info.acme_profiles.name"),
+				item("connector.col.ca", "connector.info.general.ca"),
+				item("connector.profiles.lifetime", "connector.info.acme_profiles.lifetime"),
+				item("connector.profiles.default", "connector.info.acme_profiles.default")),
 			section("acme_accounts", "connector.acme.accounts",
 				item("connector.acme.eab", "connector.info.acme_accounts.eab"),
 				item("connector.acme.terms", "connector.info.acme_accounts.terms"),

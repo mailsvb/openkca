@@ -297,7 +297,9 @@
   without a key and linked to their connector; every issue and refusal is
   in the audit log. Connectors work for databases kept open in the
   background ([details](CONFIGURATION.md#est-connectors)).
-- ACME connectors (RFC 8555): each is an ACMEv2 server for one CA at
+- ACME connectors (RFC 8555): each is an ACMEv2 server for one CA, or
+  several with profiles that clients choose from by name (CA and lifetime,
+  also in hours; draft-ietf-acme-profiles), at
   `/acme/<label>/directory`, for certbot, Caddy, Traefik and other clients.
   Accounts with contact update, key change and deactivation, with RSA,
   ECDSA, Ed25519 or post-quantum ML-DSA keys (RFC 9964); optional
@@ -393,7 +395,7 @@
 
 | Database                                | OpenKCA                                       |
 | --------------------------------------- | --------------------------------------------- |
-| OpenKCA `.okca` (schema 9)              | supported                                     |
+| OpenKCA `.okca` (schema 10)             | supported                                     |
 | older OpenKCA `.okca` schema (1 to 8)   | upgraded in place when opened, after a backup |
 | XCA schema 5 to 8 (XCA 2.x and later)   | imported into a new `.okca` on first login    |
 | XCA schema below 5, pre-2.0 format      | refused                                       |
@@ -408,7 +410,7 @@ connectors with their accounts and orders; schema 6 pre-authorizations and
 repeated checks of ACME clients; schema 7 the audit log's result, actor,
 data and chain of hashes (older entries are taken over); schema 8 the OCSP
 responders and each CA's OCSP setting; schema 9 indexes for databases with
-many certificates. An older OpenKCA refuses a database migrated
+many certificates; schema 10 the profiles of ACME connectors. An older OpenKCA refuses a database migrated
 to a newer schema; the backup taken before the migration still opens with it.
 
 An OpenKCA database is an SQLite file with its own schema (`internal/db`)

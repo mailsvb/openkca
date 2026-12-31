@@ -96,7 +96,7 @@ func (fx *acmeFixture) create(mod url.Values) string {
 	v := formValues(fx.t, fx.get(create), "connector")
 	v.Set("c.name", "Web servers")
 	v.Set("c.label", "web")
-	v.Set("c.ca", strconv.FormatInt(fx.caID, 10))
+	v.Set("p.0.ca", strconv.FormatInt(fx.caID, 10))
 	v.Set("action", "save")
 	for k, l := range mod {
 		v[k] = l

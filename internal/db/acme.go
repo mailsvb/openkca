@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/mailsvb/openkca/internal/tmpl"
 )
 
 // States of ACME objects (RFC 8555, 7.1.6). A disabled account is shown to
@@ -86,6 +88,9 @@ type ACMEOrder struct {
 	Contacts    []string // the account's
 	Status      string   // ACMEPending, ACMEReady, ACMEValid, ACMEInvalid
 	Names       []ACMEName
+	Profile     string        // the name of the connector's profile it was made with
+	CAID        int64         // that profile's CA then, 0 = missing
+	Validity    tmpl.Validity // that profile's lifetime then
 	Created     time.Time
 	Expires     time.Time
 	Finished    time.Time
@@ -405,7 +410,8 @@ func (a ACME) Counts(ctx context.Context, connectorID int64) (accounts, orders, 
 
 func (a ACME) orders(ctx context.Context, where, tail string, args ...any) ([]*ACMEOrder, error) {
 	rows, err := a.q.QueryContext(ctx, `SELECT o.id, o.uuid, o.connector, o.account, a.uuid, a.contacts, o.status, o.names, o.created,
-		o.expires, o.finished, o.error, i.id, i.name, i.trashed, c.not_after, o.serial
+		o.expires, o.finished, o.error, i.id, i.name, i.trashed, c.not_after, o.serial,
+		o.profile, o.ca, o.valid_n, o.valid_unit
 		FROM acme_orders o JOIN acme_accounts a ON a.id = o.account
 		LEFT JOIN items i ON i.id = o.cert LEFT JOIN certs c ON c.item = o.cert WHERE `+where+` ORDER BY o.id DESC`+tail, args...)
 	if err != nil {
@@ -416,17 +422,18 @@ func (a ACME) orders(ctx context.Context, where, tail string, args ...any) ([]*A
 	for rows.Next() {
 		o := &ACMEOrder{}
 		var contacts, names, problem string
-		var cert sql.NullInt64
+		var cert, ca sql.NullInt64
 		var created, expires, finished, certName, trashed, certExpires sql.NullString
 		if err := rows.Scan(&o.ID, &o.UUID, &o.ConnectorID, &o.AccountID, &o.AccountUUID, &contacts, &o.Status, &names, &created,
-			&expires, &finished, &problem, &cert, &certName, &trashed, &certExpires, &o.Serial); err != nil {
+			&expires, &finished, &problem, &cert, &certName, &trashed, &certExpires, &o.Serial,
+			&o.Profile, &ca, &o.Validity.N, &o.Validity.Unit); err != nil {
 			return nil, err
 		}
 		if err := errors.Join(json.Unmarshal([]byte(contacts), &o.Contacts), json.Unmarshal([]byte(names), &o.Names)); err != nil {
 			return nil, err
 		}
 		o.Created, o.Expires, o.Finished = parseTime(created), parseTime(expires), parseTime(finished)
-		o.Error = parseProblem(problem)
+		o.Error, o.CAID = parseProblem(problem), ca.Int64
 		o.CertID, o.CertName, o.CertTrashed, o.CertExpires = cert.Int64, certName.String, trashed.Valid, parseTime(certExpires)
 		out = append(out, o)
 	}
@@ -595,9 +602,9 @@ func (a ACME) InsertOrder(ctx context.Context, o *ACMEOrder) (ok bool, err error
 		return false, err
 	}
 	o.Status, o.Created = ACMEPending, time.Now()
-	if o.ID, err = a.insert(ctx, `INSERT INTO acme_orders (uuid, connector, account, status, names, created, expires)
-		VALUES (?, ?, ?, ?, ?, ?, ?)`, o.UUID, o.ConnectorID, o.AccountID, o.Status, toJSON(o.Names), fmtTime(o.Created),
-		fmtTime(o.Expires)); err != nil {
+	if o.ID, err = a.insert(ctx, `INSERT INTO acme_orders (uuid, connector, account, status, names, created, expires,
+		profile, ca, valid_n, valid_unit) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, o.UUID, o.ConnectorID, o.AccountID, o.Status, toJSON(o.Names), fmtTime(o.Created),
+		fmtTime(o.Expires), o.Profile, nullID(o.CAID), o.Validity.N, o.Validity.Unit); err != nil {
 		return false, err
 	}
 	for _, z := range o.Authorizations {

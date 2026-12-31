@@ -255,6 +255,9 @@ func (q *request) serve(label string) error {
 // directory lists the resources (RFC 8555, 7.1.1).
 func (q *request) directory() error {
 	meta := map[string]any{"externalAccountRequired": q.cfg.EAB, "termsOfService": q.h.TermsURL(q.Request, q.cfg)}
+	if q.hasProfiles() {
+		meta["profiles"] = q.profiles()
+	}
 	return q.reply(http.StatusOK, map[string]any{
 		"newNonce":   q.url("new-nonce"),
 		"newAccount": q.url("new-account"),

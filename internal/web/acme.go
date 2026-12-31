@@ -47,6 +47,8 @@ type acmeOrderRow struct {
 	Name    string // its first name, with the number of others
 	Account string
 	Open    bool // it can be rejected
+
+	CA, Lifetime string // what its profile promised, on its page
 }
 
 // acmeChallengeRow is a challenge with what its check looks for.
@@ -155,7 +157,7 @@ func (s *Server) acmeRoutes(m *http.ServeMux) {
 // address names.
 func (s *Server) renderACME(w http.ResponseWriter, r *http.Request, status int, name, title string, c *db.Connector, data map[string]any) {
 	p := &page{Title: title, Tab: "connectors", Data: data}
-	data["C"] = c
+	data["C"], data["HasProfiles"] = c, len(c.Profiles) > 1
 	if data["Base"] = s.connectorPage(r, c); data["P"] == nil {
 		data["P"] = ""
 	}
@@ -410,6 +412,14 @@ func (s *Server) acmeOrder(w http.ResponseWriter, r *http.Request, c *db.Connect
 		thumbprint = a.Thumbprint
 	}
 	data["Authorizations"] = acmeAuthorizationRows(o.Authorizations, thumbprint)
+	row := acmeOrderRowOf(o)
+	if snap, err := dbSession(r).Handle.Snapshot(r.Context()); err == nil && row.Open {
+		t := s.printer(r).T
+		if row.CA, row.Lifetime = t("connector.ca.none"), lifetimeText(t, o.Validity); certByID(snap, o.CAID) != nil {
+			row.CA = certByID(snap, o.CAID).Name
+		}
+	}
+	data["O"] = row
 	s.renderACME(w, r, http.StatusOK, "acmeorder", "acme.order.title", c, data)
 }
 

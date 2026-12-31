@@ -17,12 +17,13 @@
     <input type="text" id="c-label" name="c.label" value="{{$cf.Label}}" pattern="[a-z0-9][a-z0-9\-]{0,62}" placeholder="{{T "connector.label.ph"}}">
     <span></span>
     <label class="toggle"><input type="checkbox" name="c.enabled" value="1"{{if $cf.Enabled}} checked{{end}}><span class="toggle-track" aria-hidden="true"></span><span>{{T "connector.enabled"}}</span></label>
-    <label for="c-ca">{{T "connector.col.ca"}}</label>
+    {{if not $acme}}<label for="c-ca">{{T "connector.col.ca"}}</label>
     <select id="c-ca" name="c.ca">
       {{range .Data.CAs}}<option value="{{.ID}}"{{if eq $cf.CAID .ID}} selected{{end}}>{{.Label}}{{if .Note}} · {{T "connector.ca.unusable"}}{{end}}</option>{{end}}
-    </select>
+    </select>{{end}}
   </div>
 </section>
+{{if $acme}}{{template "acmeprofiles" .}}{{end}}
 
 {{if $acme}}{{template "acmefields" .}}{{else}}
 <section class="card">
@@ -126,9 +127,10 @@
     </div>
   </div>
   {{if .Data.HideProfile}}<dl class="props">
-    <dt>{{T "editor.validity"}}</dt><dd>{{.Data.Sum.Validity}}</dd>
+    {{if not $acme}}<dt>{{T "editor.validity"}}</dt><dd>{{.Data.Sum.Validity}}</dd>{{end}}
     <dt>{{T "editor.extensions"}}</dt><dd>{{.Data.Sum.Ext}}</dd>
   </dl>{{end}}
+  {{if .Data.TypedURLs}}<p class="warn small" role="note">{{T "connector.profiles.typedurls"}}</p>{{end}}
 </section>
 {{template "profilefields" .}}
 

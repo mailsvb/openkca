@@ -84,6 +84,8 @@ func TestProxyNote(t *testing.T) {
 			conn := &db.Connector{Type: tc.typ, Name: "c", Label: "web", CAID: fx.caID, Enabled: true, Config: string(cfg)}
 			if tc.typ == db.ConnectorEST {
 				conn.Config = "{}"
+			} else {
+				conn.Profiles = []db.ACMEProfile{{Name: "default", Default: true, CAID: fx.caID, Validity: acme.Default().Profile.Validity}}
 			}
 			if err := fx.bg.Get("dev").Handle.SaveConnector(t.Context(), conn, "connector.create"); err != nil {
 				t.Fatal(err)
