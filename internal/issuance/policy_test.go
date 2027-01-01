@@ -211,7 +211,8 @@ func TestEvaluate(t *testing.T) {
 
 	tests := []tc{
 		// Keys.
-		{name: "RSA 2048 accepted", key: rsa2048, subject: cn("dev1"),
+		{name: "RSA 2048 refused", key: rsa2048, subject: cn("dev1"), want: []string{"key: at least 3072"}},
+		{name: "RSA 2048 accepted", key: rsa2048, subject: cn("dev1"), cfg: func(c *Rules) { c.Keys.RSAMinBits = 2048 },
 			check: func(t *testing.T, d Decision) {
 				keyAlgIs("RSA:2048")(t, d)
 				kuIs(kuDigitalSignature|kuKeyEncipherment)(t, d)
@@ -222,11 +223,9 @@ func TestEvaluate(t *testing.T) {
 					t.Errorf("ext = %+v", d.Ext)
 				}
 			}},
-		{name: "RSA below minimum", key: rsa2048, subject: cn("dev1"), cfg: func(c *Rules) { c.Keys.RSAMinBits = 3072 },
-			want: []string{"key: at least 3072"}},
-		{name: "RSA 3072 accepted", key: rsa3072, subject: cn("dev1"), cfg: func(c *Rules) { c.Keys.RSAMinBits = 3072 },
+		{name: "RSA 3072 accepted", key: rsa3072, subject: cn("dev1"),
 			check: keyAlgIs("RSA:3072")},
-		{name: "RSA above maximum", key: rsa3072, subject: cn("dev1"), cfg: func(c *Rules) { c.Keys.RSAMaxBits = 2048 },
+		{name: "RSA above maximum", key: rsa3072, subject: cn("dev1"), cfg: func(c *Rules) { c.Keys.RSAMinBits, c.Keys.RSAMaxBits = 2048, 2048 },
 			want: []string{"key: at most 2048"}},
 		{name: "RSA not allowed", key: rsa2048, subject: cn("dev1"), cfg: func(c *Rules) { c.Keys.RSAMinBits = 0 },
 			want: []string{"key: RSA keys are not allowed"}},
@@ -244,8 +243,9 @@ func TestEvaluate(t *testing.T) {
 				keyAlgIs("Ed25519")(t, d)
 				kuIs(kuDigitalSignature)(t, d)
 			}},
-		{name: "ML-DSA-65 refused", key: mldsa65, subject: cn("dev1"), want: []string{"key: ML-DSA-65 keys are not allowed"}},
-		{name: "ML-DSA-65 allowed", key: mldsa65, subject: cn("dev1"), cfg: func(c *Rules) { c.Keys.MLDSA = []string{"ML-DSA-65"} },
+		{name: "ML-DSA-65 refused", key: mldsa65, subject: cn("dev1"), cfg: func(c *Rules) { c.Keys.MLDSA = nil },
+			want: []string{"key: ML-DSA-65 keys are not allowed"}},
+		{name: "ML-DSA-65 accepted", key: mldsa65, subject: cn("dev1"),
 			check: func(t *testing.T, d Decision) {
 				keyAlgIs("ML-DSA:ML-DSA-65")(t, d)
 				kuIs(kuDigitalSignature)(t, d)
@@ -576,6 +576,7 @@ func TestEvaluate(t *testing.T) {
 func TestCheckKeyExponent(t *testing.T) {
 	key := testKey(t, rsa2048).(*rsa.PrivateKey)
 	k := Default().Keys
+	k.RSAMinBits = 2048
 	for _, e := range []int{3, 65538, 65537, 65539} {
 		spki, err := x509.MarshalPKIXPublicKey(&rsa.PublicKey{N: key.N, E: e})
 		if err != nil {

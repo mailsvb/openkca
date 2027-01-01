@@ -231,6 +231,12 @@ type General struct {
 	// TLSPQCWithoutCross serves the ML-DSA certificate also when clients
 	// that trust only the CA of the other one cannot check it.
 	TLSPQCWithoutCross bool `yaml:"tls_pqc_without_cross"`
+	// What clients may use to connect over HTTPS; TLSPolicy is these three
+	// parsed.
+	TLSMinVersion   string    `yaml:"tls_min_version"`
+	TLSCipherSuites []string  `yaml:"tls_cipher_suites"`
+	TLSKeyExchange  []string  `yaml:"tls_key_exchange"`
+	TLSPolicy       TLSPolicy `yaml:"-"`
 
 	IdleTimeout time.Duration `yaml:"idle_timeout"`
 	// MaxSession ends a login after so long, also while it is used.
@@ -472,6 +478,10 @@ func (c *Config) check(base string) error {
 		if *p = strings.TrimSpace(*p); *p != "" && !strings.HasPrefix(*p, credentials) {
 			*p = resolve(base, *p)
 		}
+	}
+	var err error
+	if g.TLSPolicy, err = g.policy(); err != nil {
+		return err
 	}
 	switch {
 	case g.IdleTimeout == 0:

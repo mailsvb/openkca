@@ -162,7 +162,7 @@ func firstRun(ctx context.Context, path string, log *slog.Logger) error {
 	}
 	hs := &http.Server{Handler: wiz, ReadHeaderTimeout: 10 * time.Second, ReadTimeout: time.Minute,
 		IdleTimeout: 2 * time.Minute, MaxHeaderBytes: 64 << 10,
-		TLSConfig: &tls.Config{MinVersion: tls.VersionTLS12, GetCertificate: certs.GetCertificate},
+		TLSConfig: certs.TLSConfig(tls.NoClientCert),
 		// the browser's complaints about the self-issued certificate
 		ErrorLog: slog.NewLogLogger(log.Handler(), slog.LevelDebug)}
 	errc := make(chan error, 1)

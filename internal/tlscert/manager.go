@@ -58,6 +58,11 @@ func loadAll(g config.General, dataDir string, now time.Time) (certs, Result) {
 			return c, r
 		}
 		r.Faults = c.classic.faults
+		if r.Err = checkSuites(g.TLSPolicy.CipherSuites, c.classic.cert, "the certificate in general.tls_cert"); r.Err != nil {
+			return c, r
+		}
+	} else if r.Err = checkSuites(g.TLSPolicy.CipherSuites, nil, "the self-issued certificate"); r.Err != nil {
+		return c, r
 	} else if dataDir != "" {
 		cert, err := selfIssued(dataDir, now)
 		if err != nil {

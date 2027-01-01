@@ -74,6 +74,19 @@ func compositeParts(pq, trad string, bits int, curve string) string {
 	return pq + " + " + trad
 }
 
+// Weak reports whether a CA should have a stronger key: RSA below 3072 bits,
+// or an elliptic curve below 384, such as P-256 and Ed25519, which NIST
+// deprecated in December 2026.
+func (i PublicKeyInfo) Weak() bool {
+	switch i.Algorithm {
+	case "RSA", "RSA-PSS":
+		return i.Bits < 3072
+	case "EC", "Ed25519":
+		return i.Bits > 0 && i.Bits < 384
+	}
+	return false
+}
+
 // DescribePublicKey decodes a DER SubjectPublicKeyInfo. Keys Go cannot parse
 // (other curves, explicit parameters) are described from their ASN.1
 // structure.

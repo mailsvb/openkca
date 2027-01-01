@@ -79,9 +79,10 @@ func checkHealth(ctx context.Context, url string) error {
 	}
 	c := &http.Client{
 		// No proxy. The certificate is self-issued or made for another
-		// name, and nothing secret is sent or believed.
+		// name, and nothing secret is sent or believed. The server may
+		// take only key exchanges Go does not offer by default.
 		Transport: &http.Transport{DisableKeepAlives: true,
-			TLSClientConfig: &tls.Config{InsecureSkipVerify: true}},
+			TLSClientConfig: &tls.Config{InsecureSkipVerify: true, CurvePreferences: config.KeyExchanges()}},
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
 	res, err := c.Do(req)

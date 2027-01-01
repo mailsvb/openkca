@@ -287,7 +287,7 @@ func serve(t *testing.T, m *Manager) string {
 	s.Config.ErrorLog = log.New(io.Discard, "", 0)
 	ln := s.Listener
 	hs := &http.Server{Handler: s.Config.Handler, ErrorLog: s.Config.ErrorLog,
-		TLSConfig: &tls.Config{MinVersion: tls.VersionTLS12, GetCertificate: m.GetCertificate}}
+		TLSConfig: m.TLSConfig(tls.NoClientCert)}
 	go hs.ServeTLS(ln, "", "")
 	t.Cleanup(func() { hs.Close() })
 	_, port, _ := net.SplitHostPort(ln.Addr().String())

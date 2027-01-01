@@ -23,6 +23,7 @@ import (
 
 	"github.com/mailsvb/openkca/internal/acme"
 	"github.com/mailsvb/openkca/internal/db"
+	"github.com/mailsvb/openkca/internal/pki"
 	"github.com/mailsvb/openkca/internal/store"
 )
 
@@ -523,5 +524,29 @@ func TestProofs(t *testing.T) {
 	f.h.now = func() time.Time { return soon.Add(time.Minute) }
 	if z, err := c.GetAuthorization(ctx, b.URI); err != nil || z.Status != client.StatusExpired {
 		t.Errorf("expired proof: %+v %v", z, err)
+	}
+}
+
+// TestLargestKey: the request for a certificate with the largest signatures
+// there are fits into what a client may send.
+func TestLargestKey(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, func(c *acme.Config) { c.Keys.SLHDSA = []string{"SLH-DSA-SHA2-256f"} })
+	c := f.registered()
+	o := f.accepted(c, client.DomainIDs("a.internal")...)
+	key, err := pki.GenerateKey(pki.KeySpec{Type: "SLH-DSA", Param: "SLH-DSA-SHA2-256f"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	exts, err := pki.BuildExtensions(pki.ExtSpec{SubAltName: "DNS:a.internal"}, pki.ExtContext{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	der, err := pki.CreateRequest(pki.EmptyName, exts, key, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := c.CreateOrderCert(context.Background(), o.FinalizeURL, der, true); err != nil {
+		t.Errorf("a request of %d bytes: %v", len(der), err)
 	}
 }

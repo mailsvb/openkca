@@ -181,6 +181,7 @@ func TestWizardCertificates(t *testing.T) {
 		"https: true":   {WizardState{Exists: true, HTTPS: &yes}, []string{httpsOn}, []string{httpOn, "disabled"}},
 		"valid":         {WizardState{Exists: true, HTTPS: &no, Certs: tlscert.Result{Configured: true}}, []string{httpsOn, "from the configuration file"}, []string{httpOn, "disabled", "self-issued"}},
 		"broken":        {WizardState{Exists: true, HTTPS: &yes, Certs: tlscert.Result{Configured: true, Err: fault}}, []string{httpOn, `value="https" disabled`, fault.Error(), `name="check"`}, []string{httpsOn}},
+		"wrong suites":  {WizardState{Exists: true, HTTPS: &yes, Certs: tlscert.Result{Err: fault}}, []string{httpOn, `value="https" disabled`, fault.Error()}, []string{httpsOn}},
 		"expired":       {WizardState{Exists: true, Certs: tlscert.Result{Configured: true, Faults: []error{fault}}}, []string{httpOn, `value="https" disabled`, fault.Error()}, []string{httpsOn}},
 		"broken ML-DSA": {WizardState{Exists: true, Certs: tlscert.Result{Configured: true, PQC: fault}}, []string{httpsOn, fault.Error(), `name="check"`, "only with the classic certificate"}, []string{httpOn, "disabled"}},
 	} {

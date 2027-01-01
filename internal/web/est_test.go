@@ -974,3 +974,26 @@ func TestConnectorOtherType(t *testing.T) {
 		t.Error("not deleted")
 	}
 }
+
+// TestESTLargestKey: the request for a certificate with the largest
+// signatures there are fits into what a client may send.
+func TestESTLargestKey(t *testing.T) {
+	fx := newESTFixture(t)
+	pass := fx.createConnector(t, url.Values{"c.slhdsa.SLH-DSA-SHA2-256f": {"1"}})
+	key, err := pki.GenerateKey(pki.KeySpec{Type: "SLH-DSA", Param: "SLH-DSA-SHA2-256f"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	name, err := pki.BuildName([]pki.DNAttr{{Name: "CN", Value: "dev1.example.com"}}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	csr, err := pki.CreateRequest(name, nil, key, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := estPost(t, fx.ts.Client(), fx.ts.URL+"/.well-known/est/"+fx.label+"/simpleenroll", "est", pass, csr)
+	if b := body(t, r); r.StatusCode != http.StatusOK {
+		t.Errorf("a request of %d bytes: %d %s", len(csr), r.StatusCode, b)
+	}
+}
