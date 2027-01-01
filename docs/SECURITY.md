@@ -279,6 +279,13 @@
   A client that accepts both kinds is as safe as the weaker one: an attacker
   who can forge classic signatures can still show it a classic certificate.
   Only clients that trust the ML-DSA CA alone are out of their reach.
+- Connections use TLS 1.2 or 1.3 with Go's safe cipher suites, and
+  post-quantum key exchange with clients that have it. `config.yaml` can
+  [demand more](CONFIGURATION.md#tls-versions-and-cipher-suites), but not
+  less than TLS 1.2 or a cipher suite known to be insecure.
+- CAs with a weak key (RSA below 3072 bits, or an elliptic curve below 384,
+  such as P-256 and Ed25519) are marked where a connector uses them. They keep
+  working.
 - Faulty certificate settings never lead to plain HTTP: OpenKCA stops. In the
   setup wizard HTTP is a choice, and what is wrong is shown only with the
   setup token.

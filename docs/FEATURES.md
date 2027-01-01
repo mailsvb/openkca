@@ -46,7 +46,9 @@
 - HTTPS with your own certificate from PEM or PKCS#12 files, and a
   post-quantum ML-DSA certificate next to it: each client gets the one it can
   check, with a cross certificate also those that trust only the classic CA.
-  Renewed files are used without a restart.
+  Renewed files are used without a restart. The oldest TLS version, the key
+  exchanges (also post-quantum ones only) and the cipher suites of TLS 1.2
+  [can be set](CONFIGURATION.md#tls-versions-and-cipher-suites).
 - New security keys and passkeys may use post-quantum ML-DSA signatures
   where the authenticator offers them.
 - One gesture for the server and the databases: a database can let a
@@ -290,7 +292,8 @@
   `cacerts`, `csrattrs`, `simpleenroll` (HTTP Basic) and `simplereenroll`
   (the current certificate) at `/.well-known/est/<label>/`. Each connector
   sets the key types a request may use (RSA sizes, EC curves, EdDSA,
-  ML-DSA, SLH-DSA, composite keys, the weakest request signature hash),
+  ML-DSA, SLH-DSA, composite keys, the weakest request signature hash; from
+  the start RSA from 3072 bits, P-256, P-384 and ML-DSA),
   rules for every subject attribute (required, optional, fixed or
   forbidden, with a pattern), the alternative names it takes over (DNS
   patterns, IP ranges, e-mail domains, URI prefixes, a limit, the CN as
@@ -300,7 +303,7 @@
   (changeable) for clients whose clocks are behind. Issued certificates are stored
   without a key and linked to their connector; every issue and refusal is
   in the audit log. Connectors work for databases kept open in the
-  background ([details](CONFIGURATION.md#est-connectors)).
+  background ([details](CONNECTORS.md#est)).
 - ACME connectors (RFC 8555): each is an ACMEv2 server for one CA, or
   several with profiles that clients choose from by name (CA and lifetime,
   also in hours; draft-ietf-acme-profiles), at
@@ -321,7 +324,7 @@
   rejected or deleted in the web UI, and an order's page shows every
   authorization with its challenges and the log of each check. Old orders
   and expired certificates are cleaned up
-  ([guide](ACME.md), [details](CONFIGURATION.md#acme-connectors)).
+  ([guide](ACME.md), [details](CONNECTORS.md#acme)).
 
 **Templates**
 

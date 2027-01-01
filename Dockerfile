@@ -5,7 +5,7 @@
 # 1000:1000 and keeps its configuration and databases in the volume
 # /var/lib/openkca (config.yaml and the data folder data/). On an empty
 # volume it serves the setup wizard over HTTPS on 9080, which asks for the
-# one-time token in the log (docs/CONFIGURATION.md#container). The CRLs
+# one-time token in the log (docs/INSTALLATION.md#container). The CRLs
 # are on 9081 by default. The health check is the binary itself, as there
 # is no curl or shell: it requests /healthz with the configured port and
 # scheme, or from the setup wizard.

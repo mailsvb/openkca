@@ -6,7 +6,7 @@ look after their own certificates, and then through everything else an ACME
 connector can do.
 
 It explains things in the order you need them. Every setting in detail is in
-the [configuration reference](CONFIGURATION.md#acme-connectors).
+the [connector reference](CONNECTORS.md#acme).
 
 Contents:
 
@@ -275,6 +275,19 @@ spec:
 OpenKCA and the cluster both have to reach the names: with `http01`, the
 name must lead to the ingress from OpenKCA's side too.
 
+### Clients with RSA keys
+
+New connectors accept RSA keys from 3072 bits. Most clients use ECDSA unless
+you ask for RSA. These two then make 2048 bits, which is refused:
+
+| Client | What to set |
+| --- | --- |
+| certbot with `--key-type rsa` | add `--rsa-key-size 3072` |
+| cert-manager, which uses RSA unless told otherwise | `privateKey: {algorithm: ECDSA, size: 384}` in the Certificate, or `size: 3072` for RSA |
+
+If a device can only do 2048 bits, lower the limit under **Key requirements**
+of the connector.
+
 ## Choose how names are proven
 
 A proof is called a **challenge**. The client picks one that the connector
@@ -439,10 +452,12 @@ works without the others:
 | Where | What to do |
 | --- | --- |
 | **Certificates for clients** | create a CA with an ML-DSA key and add a [profile](#profiles-several-cas-at-one-address) for it |
-| **Keys of clients** | tick ML-DSA under **Key requirements** of the connector |
+| **Keys of clients** | nothing for new connectors; in older ones tick ML-DSA under **Key requirements** |
 | **OpenKCA's own HTTPS** | add a second certificate with `tls_pqc_cert` ([how to](CONFIGURATION.md#post-quantum-certificate)) |
 
-Accounts with ML-DSA keys are accepted without any setting.
+Accounts with ML-DSA keys are accepted without any setting. To require
+post-quantum encryption for every connection, see
+[TLS versions and cipher suites](CONFIGURATION.md#tls-versions-and-cipher-suites).
 
 With lego, for instance, a certificate with an ML-DSA key from an ML-DSA CA:
 
@@ -467,8 +482,9 @@ messages.
 | --- | --- | --- |
 | A certificate error before anything else | the client does not trust OpenKCA's HTTPS certificate, or it has another name | [Step 2](#2-give-openkca-a-certificate-for-its-own-name), and give the client your root CA |
 | The directory is not found or not available | the connector is not active | its page says why, for instance *Inactive: the database is not open in the background* |
-| `unauthorized`, or connection errors right after the directory | a proxy changes the host name | pass on `Host`, or set [`acme.base_url`](CONFIGURATION.md#behind-a-proxy) |
+| `unauthorized`, or connection errors right after the directory | a proxy changes the host name | pass on `Host`, or set [`acme.base_url`](CONNECTORS.md#behind-a-proxy) |
 | `"…" is not an allowed DNS name` | the name fits no pattern | add it to **DNS patterns** |
+| `the RSA key has 2048 bits, at least 3072 are required` | the client makes too small a key | [set a larger one](#clients-with-rsa-keys) |
 | `externalAccountRequired`, or a message about *external account binding* | the connector wants a binding key | [create one](#only-clients-you-invited) |
 | `this server does not offer the profile` | wrong name, or its CA cannot issue | compare it with the connector's page |
 | The client waits, then gives up | OpenKCA cannot check the name | the order's page: is the name in DNS, is the port open, does a firewall block OpenKCA? |
