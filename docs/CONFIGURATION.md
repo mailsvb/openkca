@@ -669,6 +669,10 @@ curl -u est:<password> -H 'Content-Type: application/pkcs10' --data-binary @csr.
 
 ## ACME connectors
 
+New to this? The [ACME guide](ACME.md) explains it step by step, from the
+first connector to clients that renew on their own. This section is the
+reference.
+
 An ACME connector (RFC 8555) is an ACMEv2 server for one CA of a database,
 or for several with [profiles](#profiles).
 certbot, Caddy, Traefik, acme.sh, cert-manager and other ACME clients get
@@ -912,34 +916,10 @@ instance issued by your own CA, and let the clients trust that CA. The CA to
 trust is the one of OpenKCA's web address, which need not be the one the
 connector issues from.
 
-### certbot
+### Setting up clients
 
-```sh
-export REQUESTS_CA_BUNDLE=/etc/ssl/my-root-ca.pem   # only if the system does not trust it
-certbot certonly --standalone --agree-tos -d nas.internal \
-  --server https://ca.example.org/acme/<label>/directory \
-  --eab-kid <key ID> --eab-hmac-key <key>           # only with binding keys
-```
-
-### Caddy
-
-```
-{
-    acme_ca https://ca.example.org/acme/<label>/directory
-    acme_ca_root /etc/ssl/my-root-ca.pem
-    acme_eab {
-        key_id  <key ID>
-        mac_key <key>
-    }
-}
-
-nas.internal {
-    reverse_proxy 127.0.0.1:8080
-}
-```
-
-Leave out `acme_ca_root` if the system trusts the CA, and `acme_eab` if the
-connector does not ask for binding keys.
+The [ACME guide](ACME.md#set-up-your-clients) has working examples for
+certbot, Caddy, Traefik, acme.sh, lego and cert-manager.
 
 ### Behind a proxy
 
