@@ -88,12 +88,25 @@ func (t *Tx) Revoke(ctx context.Context, caID int64, r RevocationRow) error {
 		caID, r.Serial, date, optTime(r.InvalDate), r.Reason, expires); err != nil {
 		return err
 	}
+	if Compromised(r.Reason) {
+		keys, err := t.blockRevoked(ctx, caID, r.Serial)
+		if err != nil {
+			return err
+		}
+		if err := t.recordBlocked(ctx, r.Serial, keys); err != nil {
+			return err
+		}
+	}
 	return t.touchCertsWithSerial(ctx, caID, r.Serial)
 }
 
-// Unrevoke removes a revocation.
+// Unrevoke removes a revocation, and with it the block of the key that came
+// with it.
 func (t *Tx) Unrevoke(ctx context.Context, caID int64, serial string) error {
 	if _, err := t.ExecContext(ctx, "DELETE FROM revocations WHERE ca=? AND serial=?", caID, serial); err != nil {
+		return err
+	}
+	if err := t.unblockRevoked(ctx, caID, serial); err != nil {
 		return err
 	}
 	return t.touchCertsWithSerial(ctx, caID, serial)
@@ -234,6 +247,15 @@ func (t *Tx) InsertImportedCRL(ctx context.Context, name, comment string, der []
 		if n, _ := res.RowsAffected(); n > 0 {
 			if err := t.touchCertsWithSerial(ctx, issuer.Int64, serial); err != nil {
 				return 0, 0, err
+			}
+			if Compromised(e.ReasonCode) {
+				keys, err := t.blockRevoked(ctx, issuer.Int64, serial)
+				if err != nil {
+					return 0, 0, err
+				}
+				if err := t.recordBlocked(ctx, serial, keys); err != nil {
+					return 0, 0, err
+				}
 			}
 		}
 	}

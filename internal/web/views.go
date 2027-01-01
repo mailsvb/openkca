@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"crypto/sha256"
 	"errors"
 	"fmt"
@@ -479,9 +480,13 @@ type detail struct {
 	CRLURLs    []string // a CA's published CRL, one per base URL
 	CertURLs   []string // a CA's published certificate, one per base URL
 	// keys: the header's overlays
-	Export      *exportForm // the export dialog, nil when nothing can be exported
-	Dialog      string      // the overlay open on load (?dialog=)
-	DialogError string      // its error, a message key
+	Export *exportForm // the export dialog, nil when nothing can be exported
+	Dialog string      // the overlay open on load (?dialog=)
+	// a key that is blocked, or can be
+	Blocked     *db.BlockedKey
+	KeyCerts    []link // the certificates with the key that can be revoked
+	SameKey     []link // those but this one
+	DialogError string // its error, a message key
 	// row menus: the item's actions in a table
 	P        string // prefix of the dialogs' and fields' ids
 	ListBack string // the page of the table, where the actions return to
@@ -502,8 +507,8 @@ type usedRow struct {
 // itemDialogs are the overlays of a key or certificate page that ?dialog=
 // can open.
 var itemDialogs = map[string][]string{
-	"key":      {"export", "rename", "password", "check", "delete"},
-	"cert":     {"export", "rename", "delete", "revoke", "torequest", "crlnow", "ocsp", "caprops"},
+	"key":      {"export", "rename", "password", "check", "delete", "block"},
+	"cert":     {"export", "rename", "delete", "revoke", "torequest", "crlnow", "ocsp", "caprops", "block"},
 	"request":  {"export", "rename", "delete"},
 	"crl":      {"export", "rename", "delete"},
 	"template": {"export", "rename", "delete"},
@@ -526,6 +531,8 @@ func (d *detail) hasDialog(name string) bool {
 		return ca && d.KeyPrivate && d.KeyOwnPass
 	case "caprops":
 		return ca
+	case "block":
+		return d.Blocked == nil
 	case "revoke":
 		return d.HasIssuer && d.Status.Revoked == nil
 	}
@@ -613,7 +620,7 @@ func (s *Server) itemMenu(w http.ResponseWriter, r *http.Request) {
 // the address it returned to.
 func itemMessages(p *page, q url.Values) {
 	switch n := q.Get("notice"); n {
-	case "created", "saved", "keypw", "revoked", "unrevoked", "crlsigned", "ocspissued":
+	case "created", "saved", "keypw", "revoked", "unrevoked", "crlsigned", "ocspissued", "blocked":
 		p.Notice = "item.notice." + n
 	case "deleted":
 		p.Notice = "list.deleted.notice"
@@ -819,7 +826,32 @@ func (s *Server) itemDetail(w http.ResponseWriter, r *http.Request) (*detail, st
 		d.Reasons = reasonChoices()
 		d.Now = nowLocal()
 	}
+	if err := d.keyState(r.Context(), ds.Handle, snap); err != nil {
+		s.fail(w, r, err)
+		return nil, "", false
+	}
 	return d, tab, true
+}
+
+// keyState reads whether the item's key is blocked, and the certificates with
+// it that can be revoked.
+func (d *detail) keyState(ctx context.Context, h *store.Handle, snap *db.Snapshot) error {
+	spki := store.KeyOf(snap, d.Item.ID)
+	if spki == nil {
+		return nil
+	}
+	var err error
+	if d.Blocked, err = h.DB.BlockedKey(ctx, spki); err != nil {
+		return err
+	}
+	certs, err := h.RevocableCerts(ctx, snap, spki)
+	for _, c := range certs {
+		d.KeyCerts = append(d.KeyCerts, link{c.ID, c.Name})
+		if c.ID != d.Item.ID {
+			d.SameKey = append(d.SameKey, link{c.ID, c.Name})
+		}
+	}
+	return err
 }
 
 // checkKey decrypts a private key in memory and checks it against the

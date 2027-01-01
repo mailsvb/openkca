@@ -378,7 +378,11 @@ func (h *Handler) enroll(w http.ResponseWriter, r *http.Request, t *target, old 
 		ConnectorID: t.c.ID, Action: action, Detail: "connector " + t.c.Label}, kr)
 	if err != nil {
 		h.reject(r, t, err.Error())
-		return fail(http.StatusBadRequest, "%v", err)
+		status := http.StatusBadRequest
+		if blocked := (*store.BlockedKeyError)(nil); errors.As(err, &blocked) {
+			status = http.StatusForbidden
+		}
+		return fail(status, "%v", err)
 	}
 	h.opt.Log.Info("EST certificate issued", "db", t.bg.Name, "label", t.c.Label, "subject", name, "client", h.opt.ClientIP(r))
 	p7, err := codec.PKCS7([][]byte{der})

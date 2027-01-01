@@ -256,6 +256,9 @@ func (h *Handle) Issue(ctx context.Context, p IssueParams, kr *vault.Keyring) (i
 	if err != nil {
 		return 0, err
 	}
+	if err := h.checkKeys(ctx, spki, ca); err != nil {
+		return 0, err
+	}
 	exts, err := pki.BuildExtensions(h.store.withPublished(p.Ext, ca), ectx)
 	if err != nil {
 		return 0, err

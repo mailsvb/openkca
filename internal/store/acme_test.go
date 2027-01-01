@@ -159,7 +159,7 @@ func TestACMEAccounts(t *testing.T) {
 func TestACMEBindingKeys(t *testing.T) {
 	ctx := context.Background()
 	f := newACME(t)
-	k, secret, err := f.h.CreateEABKey(ctx, f.c, "web server", f.kr)
+	k, secret, err := f.h.CreateEABKey(ctx, f.c, "web server", db.EABOptions{MaxAccounts: 1}, f.kr)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -198,13 +198,13 @@ func TestACMEBindingKeys(t *testing.T) {
 		t.Errorf("%d accounts, %d refused", made, used)
 	}
 	stored, _ = f.h.DB.ACME().EABKey(ctx, f.c.ID, k.UUID)
-	if stored.Secret != nil || stored.Used.IsZero() || stored.AccountUUID == "" {
+	if stored.Secret != nil || stored.Used.IsZero() || stored.Accounts != 1 {
 		t.Errorf("used key: %+v", stored)
 	}
 
 	// An account made without a binding gets one later.
 	a := f.account("late")
-	k2, _, err := f.h.CreateEABKey(ctx, f.c, "late", f.kr)
+	k2, _, err := f.h.CreateEABKey(ctx, f.c, "late", db.EABOptions{MaxAccounts: 1}, f.kr)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -214,7 +214,7 @@ func TestACMEBindingKeys(t *testing.T) {
 	}
 
 	// A new data key re-seals the unused ones.
-	k3, secret3, err := f.h.CreateEABKey(ctx, f.c, "unused", f.kr)
+	k3, secret3, err := f.h.CreateEABKey(ctx, f.c, "unused", db.EABOptions{MaxAccounts: 1}, f.kr)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -63,6 +63,9 @@ func (h *Handle) IssueCSR(ctx context.Context, p CSRIssue, kr *vault.Keyring) (i
 	if _, err := pki.ParsePublicKey(spki); err != nil {
 		return 0, nil, fmt.Errorf("OpenKCA cannot issue certificates for this key type: %w", err)
 	}
+	if err := h.checkKeys(ctx, spki, findCert(snap, p.SignerID)); err != nil {
+		return 0, nil, err
+	}
 	// An empty subject is allowed when SANs carry the identity
 	// (RFC 5280 4.1.2.6); BuildExtensions then marks the SANs critical.
 	var subject []byte

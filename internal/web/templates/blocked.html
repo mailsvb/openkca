@@ -1,0 +1,83 @@
+{{define "blocked"}}{{template "head" .}}
+{{$db := .DB.Name}}
+{{template "backhead" (dict "Back" (print "/db/" $db "/keys") "BackT" "nav.backto.keys" "Title" (T "blocked.title"))}}
+<p class="muted">{{T "blocked.help"}}</p>
+<div class="tablewrap">
+<table class="list">
+  <thead><tr><th class="col-name">{{T "blocked.col.key"}}</th><th>{{T "fp.sha256"}}</th><th>{{T "blocked.col.why"}}</th><th>{{T "blocked.col.when"}}</th><th>{{T "tab.certs"}}</th></tr></thead>
+  <tbody>
+  {{range .Data.Rows}}
+  <tr>
+    <td class="col-name"><a href="/db/{{$db}}/blocked/{{.ID}}">{{or .Name .Info.Algorithm}}</a><div class="muted small">{{.Info.Algorithm}} {{or .Info.Curve .Info.Bits}}</div></td>
+    <td class="mono small">{{slice .Info.SHA256 0 23}}…</td>
+    <td>{{T (print "blocked.reason." .Reason)}}</td>
+    <td>{{time .Created}}</td>
+    <td>{{len .Certs}}{{if .Valid}} · <span class="badge badge-warn">{{T "blocked.valid" .Valid}}</span>{{end}}</td>
+  </tr>
+  {{else}}
+  <tr><td colspan="5" class="muted">{{T "blocked.none"}}</td></tr>
+  {{end}}
+  </tbody>
+</table>
+</div>
+{{template "foot" .}}{{end}}
+
+{{define "blockedkey"}}{{template "head" .}}
+{{$db := .DB.Name}}{{$k := .Data.K}}{{$csrf := .CSRF}}{{$now := .Data.Now}}{{$url := print "/db/" $db "/blocked/" $k.ID}}
+<div class="page-head page-head-back item-head">
+  <a class="back-button" href="/db/{{$db}}/blocked" aria-label="{{T "nav.backto.blocked"}}" title="{{T "nav.backto.blocked"}}">{{template "icon" "back"}}</a>
+  <h1>{{T "blocked.title.one"}}</h1>
+  <details class="menu keymenu">
+    <summary class="button secondary" title="{{T "actions.options"}}" aria-label="{{T "actions.options"}}">{{template "icon" "options"}}<span class="btn-label">{{T "actions.options"}}</span></summary>
+    <dialog class="menu-panel" aria-label="{{T "actions.options"}}">{{template "menuhead" (T "actions.options")}}
+      <a class="menu-item" href="{{$url}}?dialog=unblock" data-open-dialog="dlg-unblock">{{template "icon" "check-circle"}}{{T "blocked.unblock"}}</a>
+      {{if $k.Valid}}<a class="menu-item danger" href="{{$url}}?dialog=revoke" data-open-dialog="dlg-revoke">{{template "icon" "alert-circle"}}{{T "blocked.revoke"}}</a>{{end}}
+    {{template "menufoot"}}
+  </details>
+</div>
+<section class="card">
+  <h2>{{T "overview.heading"}}</h2>
+  <dl class="props">
+    <dt>{{T "key.algorithm"}}</dt><dd>{{template "pubkey" $k.Info}}</dd>
+    <dt>{{T "blocked.col.why"}}</dt><dd>{{T (print "blocked.reason." $k.Reason)}}</dd>
+    {{with $k.Serial}}<dt>{{T "blocked.serial"}}</dt><dd class="mono">{{.}}</dd>{{end}}
+    <dt>{{T "blocked.col.when"}}</dt><dd>{{time $k.Created}}</dd>
+    <dt>{{T "fp.sha256"}}</dt><dd class="mono small">{{$k.Info.SHA256}}</dd>
+  </dl>
+</section>
+<section class="card">
+  <h2>{{T "blocked.certs"}}</h2>
+  {{if $k.Certs}}
+  <div class="tablewrap">
+  <table class="list">
+    <thead><tr><th class="col-name">{{T "col.name"}}</th><th>{{T "acme.col.status"}}</th><th>{{T "cert.notafter"}}</th><th>{{T "cert.serial"}}</th></tr></thead>
+    <tbody>{{range $k.Certs}}
+      <tr>
+        <td class="col-name">{{if .Trashed}}{{.Name}} <span class="muted small">{{T "acme.cert.trashed"}}</span>{{else}}<a href="/db/{{$db}}/item/{{.ID}}">{{.Name}}</a>{{end}}</td>
+        <td>{{if .Revoked}}{{T "status.revoked"}}{{else if .NotAfter.After $now}}<span class="badge badge-warn">{{T "blocked.cert.valid"}}</span>{{else}}{{T "blocked.cert.expired"}}{{end}}</td>
+        <td>{{time .NotAfter}}</td>
+        <td class="mono small">{{.Serial}}</td>
+      </tr>{{end}}
+    </tbody>
+  </table>
+  </div>
+  {{else}}<p class="muted">{{T "blocked.certs.none"}}</p>{{end}}
+</section>
+{{$d := dict "P" "" "Dialog" .Data.Dialog "Item" (dict "Name" "")}}
+{{template "dialoghead" (dict "ID" "unblock" "D" $d "Icon" "check-circle" "Title" "blocked.unblock")}}
+      <form method="post" action="{{$url}}/unblock">
+        <input type="hidden" name="csrf" value="{{$csrf}}">
+        <p>{{T "blocked.unblock.help"}}</p>
+        <div class="dialog-actions"><button type="submit" class="secondary" formmethod="dialog">{{T "dialog.cancel"}}</button><button type="submit">{{T "blocked.unblock"}}</button></div>
+      </form>
+{{template "dialogfoot"}}
+{{if $k.Valid}}
+{{template "dialoghead" (dict "ID" "revoke" "D" $d "Icon" "alert-circle" "Title" "blocked.revoke" "Danger" true)}}
+      <form method="post" action="{{$url}}/revoke">
+        <input type="hidden" name="csrf" value="{{$csrf}}">
+        <p>{{T "blocked.revoke.help"}}</p>
+        <div class="dialog-actions"><button type="submit" class="secondary" formmethod="dialog">{{T "dialog.cancel"}}</button><button type="submit" class="danger">{{T "blocked.revoke"}}</button></div>
+      </form>
+{{template "dialogfoot"}}
+{{end}}
+{{template "foot" .}}{{end}}

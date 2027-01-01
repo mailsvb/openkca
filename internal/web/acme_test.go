@@ -422,14 +422,14 @@ func TestACMEPages(t *testing.T) {
 	if r, b := fx.post(page+"/eab", url.Values{"keyname": {" "}}); r.StatusCode != http.StatusBadRequest || !strings.Contains(b, "Enter a name") {
 		t.Errorf("key without a name: %d", r.StatusCode)
 	}
-	r, b := fx.post(page+"/eab", url.Values{"keyname": {"nas <1>"}})
+	r, b := fx.post(page+"/eab", url.Values{"keyname": {"nas <1>"}, "accounts": {"1"}})
 	m := passwordRE.FindStringSubmatch(strings.ReplaceAll(b, ` id="eab-secret"`, ""))
 	c, _ := fx.connector()
 	keys, _ := fx.bg.Get("dev").Handle.DB.ACME().EABKeys(ctx, c.ID)
 	if r.StatusCode != http.StatusOK || m == nil || len(keys) != 1 || keys[0].Name != "nas <1>" {
 		t.Fatalf("create key: %d, %d keys", r.StatusCode, len(keys))
 	}
-	fx.wants("new key", b, keys[0].UUID, "--eab-hmac-key "+m[1], "nas &lt;1&gt;", "Not used yet")
+	fx.wants("new key", b, keys[0].UUID, "--eab-hmac-key "+m[1], "nas &lt;1&gt;", "Active", "0 of 1")
 	if strings.Contains(fx.get(page+"/eab"), m[1]) {
 		t.Error("the key is shown again")
 	}
@@ -454,7 +454,8 @@ func TestACMEPages(t *testing.T) {
 	fx.wants("account", fx.get(account), a.Thumbprint, "<dd>ECDSA P-256</dd>", "nas.internal &#43;1", order)
 	fx.wants("orders", fx.get(page+"/orders"), "nas.internal &#43;1", order, "Pending")
 	fx.wants("connector", fx.get(page), page+"/accounts", page+"/orders", page+"/eab")
-	fx.wants("eab", fx.get(page+"/eab"), account)
+	fx.wants("eab", fx.get(page+"/eab"), "1 of 1", "Used", page+"/eab/"+keys[0].UUID)
+	fx.wants("eab key", fx.get(page+"/eab/"+keys[0].UUID), account)
 	z, err := cl.GetAuthorization(ctx, o.AuthzURLs[0])
 	if err != nil {
 		t.Fatal(err)

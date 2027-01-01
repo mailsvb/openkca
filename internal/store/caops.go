@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"slices"
 	"strings"
 	"time"
 
@@ -20,6 +21,9 @@ type Revocation struct {
 	InvalDate time.Time // zero = none
 	Action    string    // audit action, "" = cert.revoke
 	Detail    string    // added to the audit detail
+	// SameKey also revokes the other valid certificates with the same key,
+	// when the reason says that the key is compromised.
+	SameKey bool
 }
 
 func (h *Handle) issuerOf(snap *db.Snapshot, certID int64) (*db.Cert, *db.Cert, error) {
@@ -52,11 +56,21 @@ func (h *Handle) Revoke(ctx context.Context, certID int64, r Revocation) (err er
 	if r.Detail != "" {
 		detail += ", " + r.Detail
 	}
+	var others []*db.Cert
+	if r.SameKey && db.Compromised(r.Reason) {
+		if others, err = h.RevocableCerts(ctx, snap, KeyOf(snap, certID)); err != nil {
+			return err
+		}
+		others = slices.DeleteFunc(others, func(o *db.Cert) bool { return o.ID == certID })
+	}
 	err = h.DB.Write(ctx, func(tx *db.Tx) error {
 		if err := tx.Revoke(ctx, ca.ID, db.RevocationRow{Serial: c.Serial, Date: time.Now(), InvalDate: r.InvalDate, Reason: r.Reason}); err != nil {
 			return err
 		}
-		return tx.Record(ctx, db.AuditEntry{Action: action, ItemID: certID, Detail: detail, Data: revocationData(c.Serial, r.Reason)})
+		if err := tx.Record(ctx, db.AuditEntry{Action: action, ItemID: certID, Detail: detail, Data: revocationData(c.Serial, r.Reason)}); err != nil {
+			return err
+		}
+		return h.revokeKeyCerts(ctx, tx, snap, others)
 	})
 	h.changed(ctx)
 	return err
@@ -288,6 +302,13 @@ func (h *Handle) Renew(ctx context.Context, certID int64, o RenewOptions, kr *va
 		if signer = findCert(snap, old.IssuerID); signer == nil {
 			return 0, errors.New("the issuer of this certificate is not in the database")
 		}
+	}
+	if err := h.checkKeys(ctx, KeyOf(snap, certID), signer); err != nil {
+		return 0, err
+	}
+	// The new certificate has the same key.
+	if o.Revoke != nil && !self && db.Compromised(o.Revoke.Reason) {
+		return 0, &BlockedKeyError{}
 	}
 	k := findKey(snap, signer.KeyID)
 	if !k.Usable() {

@@ -361,6 +361,9 @@ func (q *request) verify(byKey, byBoth bool) error {
 	if q.account.Status != db.ACMEValid {
 		return accountClosed(q.account)
 	}
+	if err := q.keyAllowed(q.key); err != nil {
+		return err
+	}
 	if q.cfg.EAB && q.account.Binding == "" {
 		return externalAccountRequired()
 	}
@@ -371,10 +374,24 @@ func (q *request) verify(byKey, byBoth bool) error {
 }
 
 func accountClosed(a *db.ACMEAccount) *problem {
+	if a.EABRevoked {
+		return unauthorized("the binding key of the account was revoked")
+	}
 	if a.Status == db.ACMEDisabled {
 		return unauthorized("the account is disabled")
 	}
 	return unauthorized("the account is deactivated")
+}
+
+// keyAllowed refuses an account key that is blocked.
+func (q *request) keyAllowed(k *acme.JWK) error {
+	var blocked *store.BlockedKeyError
+	if err := q.store.RefuseBlocked(q.Context(), k.SPKI()); errors.As(err, &blocked) {
+		return fail(http.StatusForbidden, "badPublicKey", "%v", err)
+	} else if err != nil {
+		return err
+	}
+	return nil
 }
 
 func externalAccountRequired() *problem {

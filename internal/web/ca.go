@@ -27,13 +27,21 @@ func reasonChoices() []reasonChoice {
 	return out
 }
 
+// blockedError is the message key for a refusal because of a blocked key.
+func blockedError(e *store.BlockedKeyError) string {
+	if e.CA {
+		return "blocked.error.ca"
+	}
+	return "blocked.error.key"
+}
+
 func parseRevocation(r *http.Request) (store.Revocation, error) {
 	var rv store.Revocation
 	code, err := strconv.Atoi(r.PostFormValue("reason"))
 	if err != nil || code < 0 || code >= len(pki.ReasonNames) || pki.ReasonNames[code] == "" {
 		return rv, errors.New("invalid reason")
 	}
-	rv.Reason = code
+	rv.Reason, rv.SameKey = code, r.PostFormValue("samekey") != ""
 	if s := r.PostFormValue("invaldate"); s != "" {
 		if rv.InvalDate, err = parseLocal(s); err != nil {
 			return rv, err
@@ -404,10 +412,14 @@ func (s *Server) renewSubmit(w http.ResponseWriter, r *http.Request) {
 	}
 	snap, _ := ds.Handle.Snapshot(r.Context())
 	kr := ds.Keyring()
+	var blocked *store.BlockedKeyError
 	nid, err := ds.Handle.Renew(r.Context(), id, o, kr, keyPasswords(r, snap))
 	switch {
 	case errors.Is(err, store.ErrNeedKeyPassword):
 		http.Redirect(w, r, back+"editor.error.keypass", http.StatusSeeOther)
+		return
+	case errors.As(err, &blocked):
+		http.Redirect(w, r, back+blockedError(blocked), http.StatusSeeOther)
 		return
 	case err != nil:
 		s.log.Warn("renewal failed", "id", id, "err", err)

@@ -52,8 +52,10 @@ const ApplicationID = 0x6f6b6331
 // certificates; schema 9 indexes for databases with many certificates;
 // schema 10 the profiles of ACME connectors, which hold their CAs, and what
 // an order was promised; schema 11 when ACME clients should renew and which
-// certificate an order replaces.
-const Schema = 12
+// certificate an order replaces; schema 12 the CAA records found for an order
+// and dns-persist-01; schema 13 the limits of binding keys and the blocked
+// keys.
+const Schema = 13
 
 var ddl = []string{
 	`CREATE TABLE settings (
@@ -176,7 +178,7 @@ func Create(ctx context.Context, db *sql.DB, settings map[string]string, methods
 		return err
 	}
 	defer sqlTx.Rollback()
-	for _, stmt := range slices.Concat(ddl, audit.DDL, acmeDDL, acmeAuthzDDL, []string{ocspDDL, ocspIndexDDL}, indexDDL, acmeProfilesDDL, acmeRenewalDDL, acmeDNSDDL) {
+	for _, stmt := range slices.Concat(ddl, audit.DDL, acmeDDL, acmeAuthzDDL, []string{ocspDDL, ocspIndexDDL}, indexDDL, acmeProfilesDDL, acmeRenewalDDL, acmeDNSDDL, bindingsDDL, blockedDDL) {
 		if _, err := sqlTx.ExecContext(ctx, stmt); err != nil {
 			return fmt.Errorf("db: create: %w", err)
 		}
@@ -206,6 +208,9 @@ func Create(ctx context.Context, db *sql.DB, settings map[string]string, methods
 	}
 	return commitWrite(ctx, &Tx{Tx: sqlTx}, func(t *Tx) error {
 		if err := fn(t); err != nil {
+			return err
+		}
+		if _, err := t.blockRevoked(ctx, 0, ""); err != nil {
 			return err
 		}
 		return t.fillRevocationExpiry(ctx)
@@ -666,7 +671,7 @@ type step func(ctx context.Context, t *Tx) error
 // steps upgrade schema MinMigratable+i to MinMigratable+i+1. Append a
 // step for every schema change (and raise Schema to match); a reset before
 // the first release empties the list again.
-var steps = []step{migrateConnectors, migrateServerPasskey, migrateBackground, migrateACME, migrateProofs, migrateAudit, migrateOCSP, migrateIndexes, migrateProfiles, migrateRenewals, migrateDNS}
+var steps = []step{migrateConnectors, migrateServerPasskey, migrateBackground, migrateACME, migrateProofs, migrateAudit, migrateOCSP, migrateIndexes, migrateProfiles, migrateRenewals, migrateDNS, migrateKeys}
 
 // MinMigratable is the oldest OpenKCA schema Migrate upgrades.
 const MinMigratable = 1

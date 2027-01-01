@@ -885,12 +885,16 @@ func (s *Server) issue(w http.ResponseWriter, r *http.Request, snap *db.Snapshot
 	p.KeyPass = keyPasswords(r, snap)
 	id, err := ds.Handle.Issue(r.Context(), p, ds.Keyring())
 	var miss *store.MissingAttrError
+	var blocked *store.BlockedKeyError
 	switch {
 	case errors.Is(err, store.ErrNeedKeyPassword):
 		fail("editor.error.keypass")
 		return
 	case errors.As(err, &miss):
 		fail("editor.error.mandatory", miss.Attr)
+		return
+	case errors.As(err, &blocked):
+		fail(blockedError(blocked))
 		return
 	case err != nil:
 		fail("editor.error.input", err.Error())
