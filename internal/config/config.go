@@ -74,8 +74,8 @@ import (
 // FileName is the configuration file looked for next to the executable.
 const FileName = "config.yaml"
 
-// packagedPath is the configuration file of a package (rpm, MSI), set at
-// build time; $VAR and ${VAR} in it are expanded:
+// packagedPath is the configuration file of the container image, set at
+// build time (see the Dockerfile):
 //
 //	-ldflags "-X github.com/mailsvb/openkca/internal/config.packagedPath=/var/lib/openkca/config.yaml"
 var packagedPath string
@@ -395,20 +395,11 @@ type Config struct {
 	Databases []Database
 }
 
-// PackagedPath is the configuration file of the package this binary was
-// built for, read by its service; "" for a plain binary.
-func PackagedPath() string {
-	if packagedPath == "" {
-		return ""
-	}
-	return filepath.Clean(os.ExpandEnv(packagedPath))
-}
-
-// DefaultPath is the package's configuration file in a package build,
-// otherwise config.yaml in the folder of the running executable.
+// DefaultPath is the configuration file in the volume for the container
+// image, otherwise config.yaml in the folder of the running executable.
 func DefaultPath() (string, error) {
-	if p := PackagedPath(); p != "" {
-		return p, nil
+	if packagedPath != "" {
+		return packagedPath, nil
 	}
 	exe, err := os.Executable()
 	if err != nil {
@@ -729,8 +720,8 @@ func (c *Config) HasPasswords() bool {
 	return false
 }
 
-// CheckPermissions returns a warning when the file holds passwords and others than its owner may read it. Windows has ACLs, not
-// mode bits: the MSI restricts the folder instead.
+// CheckPermissions returns a warning when the file holds passwords and
+// others than its owner may read it. Windows has ACLs, not mode bits.
 func (c *Config) CheckPermissions() string {
 	if !c.HasPasswords() || runtime.GOOS == "windows" {
 		return ""

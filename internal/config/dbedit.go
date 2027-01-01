@@ -25,8 +25,8 @@ var ErrPasswordFile = errors.New("the database's password comes from its passwor
 // longer opens it on its own; the database stays listed.
 //
 // The file is checked before it is written and keeps its owner; with a
-// password in it, its mode becomes 0600 (except on Windows, whose folder
-// ACLs the installer restricts). A failure leaves it as it was (WriteFile).
+// password in it, its mode becomes 0600 (except on Windows, which has ACLs).
+// A failure leaves it as it was (WriteFile).
 func SetDatabasePassword(file, dbPath, name, password string) error {
 	b, err := os.ReadFile(file)
 	if err != nil {

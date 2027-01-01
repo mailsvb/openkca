@@ -208,13 +208,12 @@ general:
 func TestPackagedPath(t *testing.T) {
 	defer func(p string) { packagedPath = p }(packagedPath)
 	packagedPath = ""
-	if p, err := DefaultPath(); err != nil || filepath.Base(p) != FileName || PackagedPath() != "" {
+	if p, err := DefaultPath(); err != nil || filepath.Base(p) != FileName {
 		t.Fatalf("plain binary: %q %v", p, err)
 	}
-	t.Setenv("OKCA_TEST_DIR", "/srv/okca")
-	packagedPath = "${OKCA_TEST_DIR}/conf/../config.yaml"
-	if p, err := DefaultPath(); err != nil || p != filepath.Clean("/srv/okca/config.yaml") || PackagedPath() != p {
-		t.Fatalf("package: %q %v", p, err)
+	packagedPath = "/var/lib/openkca/config.yaml"
+	if p, err := DefaultPath(); err != nil || p != packagedPath {
+		t.Fatalf("container: %q %v", p, err)
 	}
 }
 

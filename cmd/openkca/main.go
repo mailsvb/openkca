@@ -11,9 +11,7 @@
 //	openkca version                   print the version
 //
 // The configuration file defaults to config.yaml next to the executable, or
-// to the package's (/var/lib/openkca/config.yaml for the rpm and the
-// container). On Windows the MSI's service runs "openkca serve" under the
-// service control manager.
+// to /var/lib/openkca/config.yaml in the container.
 //
 // The first start, without a configuration file in a writable folder,
 // serves a setup wizard over HTTPS on :9080 with the self-issued
@@ -68,9 +66,6 @@ func main() {
 // command runs the command that args, the command line without the program's
 // name, asks for.
 func command(args []string) error {
-	if ran, err := runAsService(args); ran || err != nil {
-		return err
-	}
 	cmd := "serve"
 	if len(args) > 0 && (!strings.HasPrefix(args[0], "-") || args[0] == "--version" || args[0] == "-version") {
 		cmd, args = args[0], args[1:]
@@ -167,11 +162,11 @@ func serve(args []string) error {
 	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
 		dir := filepath.Dir(path)
 		if err := canWrite(dir); err != nil {
-			return fmt.Errorf("there is no configuration file %s and it cannot be written: %w", path, withAdminHint(err))
+			return fmt.Errorf("there is no configuration file %s and it cannot be written: %w", path, withAccessHint(err))
 		}
 		first = true
 	} else if cfg, err := config.Load(path); err != nil {
-		return err
+		return withAccessHint(err)
 	} else {
 		first = noAccount(cfg)
 	}

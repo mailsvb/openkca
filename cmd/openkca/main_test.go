@@ -342,12 +342,12 @@ func TestFolderWithoutPermission(t *testing.T) {
 	os.Mkdir(closed, 0o700)
 	ro(closed, 0o500)
 	path := filepath.Join(closed, "new", config.FileName)
-	wantError(t, "new folder", command([]string{"setup", "-config", path, "-password", "serverpass1"}), adminHint)
-	wantError(t, "first start", command([]string{"serve", "-config", path}), adminHint)
+	wantError(t, "new folder", command([]string{"setup", "-config", path, "-password", "serverpass1"}), accessHint)
+	wantError(t, "first start", command([]string{"serve", "-config", path}), accessHint)
 	cert, key := writePair(t, dir)
 	copyTLS := []string{"-https", "-tls-cert", cert, "-tls-key", key, "-copy-tls", "-password", "serverpass1"}
-	wantError(t, "TLS files, new folder", command(append([]string{"setup", "-config", path}, copyTLS...)), adminHint)
-	wantError(t, "TLS files", command(append([]string{"setup", "-config", filepath.Join(closed, config.FileName)}, copyTLS...)), adminHint)
+	wantError(t, "TLS files, new folder", command(append([]string{"setup", "-config", path}, copyTLS...)), accessHint)
+	wantError(t, "TLS files", command(append([]string{"setup", "-config", filepath.Join(closed, config.FileName)}, copyTLS...)), accessHint)
 	if err := canWrite(closed); !errors.Is(err, os.ErrPermission) {
 		t.Errorf("can write: %v", err)
 	}
@@ -357,9 +357,9 @@ func TestFolderWithoutPermission(t *testing.T) {
 	before, _ := os.ReadFile(path)
 	state := filepath.Join(filepath.Dir(path), config.DataDirName, auth.StateDir)
 	ro(state, 0o500)
-	wantError(t, "account", command([]string{"setup", "-config", path, "-password", "serverpass2", "-port", "1234"}), adminHint)
+	wantError(t, "account", command([]string{"setup", "-config", path, "-password", "serverpass2", "-port", "1234"}), accessHint)
 	withStdin(t, "serverpass2\n")
-	wantError(t, "set-password", command([]string{"set-password", "-config", path}), adminHint)
+	wantError(t, "set-password", command([]string{"set-password", "-config", path}), accessHint)
 	os.Chmod(state, 0o700)
 	checkAdmin(t, path, "admin", "serverpass1")
 	if after, _ := os.ReadFile(path); string(after) != string(before) {
@@ -368,11 +368,12 @@ func TestFolderWithoutPermission(t *testing.T) {
 	// The configuration cannot be written, or not even read.
 	ro(path, 0o400)
 	ro(filepath.Dir(path), 0o500)
-	wantError(t, "configuration", command([]string{"setup", "-config", path, "-port", "1234"}), adminHint)
+	wantError(t, "configuration", command([]string{"setup", "-config", path, "-port", "1234"}), accessHint)
 	os.RemoveAll(state)
 	wantError(t, "HTTPS at the first start", applyFirstRun(path, "sven", []byte("serverpass1"), true, ""), "general.https cannot be set to true")
 	os.Chmod(path, 0)
-	wantError(t, "unreadable", command([]string{"setup", "-config", path, "-port", "1234"}), adminHint)
+	wantError(t, "unreadable", command([]string{"setup", "-config", path, "-port", "1234"}), accessHint)
+	wantError(t, "unreadable for the server", command([]string{"serve", "-config", path}), accessHint)
 
 	// The old server password cannot become an account.
 	path, _ = oldConfig(t, "serverpass1")
