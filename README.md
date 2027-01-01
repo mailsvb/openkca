@@ -77,6 +77,7 @@ ports later. Every setting is explained in `config.example.yaml`.
 | --- | --- |
 | [Features](docs/FEATURES.md) | everything OpenKCA does, database format |
 | [Configuration](docs/CONFIGURATION.md) | all settings, CRL publishing, data folder |
+| [ACME guide](docs/ACME.md) | automatic certificates step by step: certbot, Caddy, Traefik and others |
 | [Security](docs/SECURITY.md) | password handling, encryption, web hardening |
 | [Development](docs/DEVELOPMENT.md) | building, releases, translations, tests |
 

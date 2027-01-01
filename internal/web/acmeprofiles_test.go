@@ -214,7 +214,9 @@ func TestRenewEarly(t *testing.T) {
 		return page, fx.order()
 	}
 	order, o := issue()
-	fx.wants("order", fx.get(order), "<dt>To be renewed</dt>", o.Finished.AddDate(0, 0, 60).UTC().Format("2006-01-02"), "dlg-renew")
+	// Two thirds of the lifetime, of which the backdated hour has passed.
+	due := o.Finished.Add((90*24 - 1) * time.Hour * 2 / 3)
+	fx.wants("order", fx.get(order), "<dt>To be renewed</dt><dd>"+due.UTC().Format("2006-01-02"), "dlg-renew")
 	fx.wants("dialog", fx.get(order+"?dialog=renew"), `id="dlg-renew" aria-labelledby="dlg-renew-h" open`)
 	fx.wants("renewed", fx.follow(order+"/renew", url.Values{}), "The client is asked to renew", "Early: the administrator asked for it",
 		time.Now().UTC().Format("2006-01-02")+" ")

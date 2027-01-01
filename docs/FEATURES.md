@@ -321,7 +321,7 @@
   rejected or deleted in the web UI, and an order's page shows every
   authorization with its challenges and the log of each check. Old orders
   and expired certificates are cleaned up
-  ([details](CONFIGURATION.md#acme-connectors)).
+  ([guide](ACME.md), [details](CONFIGURATION.md#acme-connectors)).
 
 **Templates**
 
