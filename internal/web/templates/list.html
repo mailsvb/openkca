@@ -43,6 +43,7 @@
   <span class="muted small" data-open-issuer-count></span>
   <button type="button" class="secondary" data-open-issuer-close>{{T "list.openissuer.close"}}</button>
 </div>{{end}}
+{{if or (eq .Tab "keys") (eq .Tab "certs")}}<p class="muted small"><a href="/db/{{.DB.Name}}/blocked">{{T "blocked.title"}}</a></p>{{end}}
 {{if .Data.Trashed}}<p class="muted small"><a href="/db/{{.DB.Name}}/trash">{{T "list.trashed" .Data.Trashed}}</a></p>{{end}}
 
 {{$d := dict "Dialog" .Data.Dialog "Item" (dict "Name" "")}}

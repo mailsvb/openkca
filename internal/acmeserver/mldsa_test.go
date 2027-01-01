@@ -15,6 +15,7 @@ import (
 	"testing"
 
 	"github.com/mailsvb/openkca/internal/acme"
+	"github.com/mailsvb/openkca/internal/db"
 	"github.com/mailsvb/openkca/internal/pki"
 )
 
@@ -190,7 +191,7 @@ func TestMLDSAKeyChange(t *testing.T) {
 func TestMLDSABinding(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t, func(c *acme.Config) { c.EAB = true })
-	k, secret, err := f.d.Handle.CreateEABKey(t.Context(), f.c, "one", f.d.Keyring())
+	k, secret, err := f.d.Handle.CreateEABKey(t.Context(), f.c, "one", db.EABOptions{MaxAccounts: 1}, f.d.Keyring())
 	if err != nil {
 		t.Fatal(err)
 	}

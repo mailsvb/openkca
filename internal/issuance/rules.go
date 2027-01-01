@@ -405,6 +405,10 @@ func compilePattern(p string) (*regexp.Regexp, error) {
 	return regexp.Compile(`^(?:` + p + `)$`)
 }
 
+// ValidDomainPattern reports whether p is a pattern of host names: "*",
+// "*.host" or "host".
+func ValidDomainPattern(p string) bool { return validDomainPattern(p) }
+
 // validDomainPattern accepts "*", "*.host" and "host".
 func validDomainPattern(p string) bool {
 	p = strings.TrimSpace(p)

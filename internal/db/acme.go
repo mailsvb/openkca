@@ -53,11 +53,26 @@ type ACMEEABKey struct {
 	UUID        string
 	ConnectorID int64
 	Name        string
-	Secret      []byte // sealed MAC key, nil once used
+	Secret      []byte // sealed MAC key, nil once it registers no more
 	Created     time.Time
-	Used        time.Time // zero = not yet
-	AccountUUID string    // the account it registered, "" = none or deleted
+	EABOptions
+	Registered int       // accounts it has registered, deleted ones too
+	Accounts   int       // those there are
+	LastUsed   time.Time // when it registered the last one, zero = not yet
+	Used       time.Time // since when it has no secret any more, zero = it has
+	Revoked    time.Time // zero = not
 }
+
+// EABOptions are what a binding key may be limited to.
+type EABOptions struct {
+	Expires     time.Time // it registers no accounts after that, zero = no end
+	MaxAccounts int       // 0 = no limit
+	Names       []string  // host name patterns and networks its accounts may use, none = the connector's
+	Profiles    []string  // names of the profiles they may use, none = all
+}
+
+// Expired reports whether the key registers no more accounts at now.
+func (k *ACMEEABKey) Expired(now time.Time) bool { return !k.Expires.IsZero() && !k.Expires.After(now) }
 
 // ACMEAccount is an account of an ACME connector.
 type ACMEAccount struct {
@@ -72,6 +87,10 @@ type ACMEAccount struct {
 	Client      string // the address that registered it
 	EABKeyID    int64  // 0 = none or deleted
 	EABName     string
+	EABUUID     string
+	EABRevoked  bool
+	EABNames    []string // see EABOptions
+	EABProfiles []string
 	Binding     string // the client's external account binding (JWS), "" = none
 	Created     time.Time
 	LastUsed    time.Time
@@ -234,8 +253,10 @@ func (a ACME) insert(ctx context.Context, query string, args ...any) (int64, err
 // --- External account binding keys ---
 
 func (a ACME) eabKeys(ctx context.Context, where string, args ...any) ([]*ACMEEABKey, error) {
-	rows, err := a.q.QueryContext(ctx, `SELECT k.id, k.uuid, k.connector, k.name, k.secret, k.created, k.used, a.uuid
-		FROM acme_eab_keys k LEFT JOIN acme_accounts a ON a.eab_key = k.id WHERE `+where+` ORDER BY k.id DESC`, args...)
+	rows, err := a.q.QueryContext(ctx, `SELECT k.id, k.uuid, k.connector, k.name, k.secret, k.created, k.used,
+		k.expires, k.max_accounts, k.registered, k.names, k.profiles, k.last_used, k.revoked,
+		(SELECT COUNT(*) FROM acme_accounts a WHERE a.binding_key = k.id)
+		FROM acme_eab_keys k WHERE `+where+` ORDER BY k.id DESC`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -243,11 +264,17 @@ func (a ACME) eabKeys(ctx context.Context, where string, args ...any) ([]*ACMEEA
 	var out []*ACMEEABKey
 	for rows.Next() {
 		k := &ACMEEABKey{}
-		var created, used, account sql.NullString
-		if err := rows.Scan(&k.ID, &k.UUID, &k.ConnectorID, &k.Name, &k.Secret, &created, &used, &account); err != nil {
+		var created, used, expires, last, revoked sql.NullString
+		var names, profiles string
+		if err := rows.Scan(&k.ID, &k.UUID, &k.ConnectorID, &k.Name, &k.Secret, &created, &used,
+			&expires, &k.MaxAccounts, &k.Registered, &names, &profiles, &last, &revoked, &k.Accounts); err != nil {
 			return nil, err
 		}
-		k.Created, k.Used, k.AccountUUID = parseTime(created), parseTime(used), account.String
+		if err := errors.Join(json.Unmarshal([]byte(names), &k.Names), json.Unmarshal([]byte(profiles), &k.Profiles)); err != nil {
+			return nil, err
+		}
+		k.Created, k.Used, k.Expires = parseTime(created), parseTime(used), parseTime(expires)
+		k.LastUsed, k.Revoked = parseTime(last), parseTime(revoked)
 		out = append(out, k)
 	}
 	return out, rows.Err()
@@ -280,34 +307,71 @@ func (a ACME) EABKey(ctx context.Context, connectorID int64, uuid string) (*ACME
 // secret for it.
 func (a ACME) InsertEABKey(ctx context.Context, k *ACMEEABKey) (err error) {
 	k.Created = time.Now()
-	k.ID, err = a.insert(ctx, `INSERT INTO acme_eab_keys (uuid, connector, name, secret, created) VALUES (?, ?, ?, ?, ?)`,
-		k.UUID, k.ConnectorID, k.Name, k.Secret, fmtTime(k.Created))
+	k.ID, err = a.insert(ctx, `INSERT INTO acme_eab_keys (uuid, connector, name, secret, created, expires, max_accounts, names, profiles)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, k.UUID, k.ConnectorID, k.Name, k.Secret, fmtTime(k.Created), optTime(k.Expires),
+		k.MaxAccounts, listJSON(k.Names), listJSON(k.Profiles))
 	return err
 }
 
-// UseEABKey uses up a key and erases its secret; false when it was used
-// already.
-func (a ACME) UseEABKey(ctx context.Context, id int64, at time.Time) (bool, error) {
-	return a.changed(ctx, "UPDATE acme_eab_keys SET used=?, secret=NULL WHERE id=? AND used IS NULL", fmtTime(at), id)
+// eabSpent takes the secret of a key that has registered all the accounts it
+// may.
+const eabSpent = "UPDATE acme_eab_keys SET used=?, secret=NULL WHERE id=? AND used IS NULL AND max_accounts > 0 AND registered >= max_accounts"
+
+// SetEABOptions changes the name and the limits of a key that is not
+// revoked. One that has registered all accounts it may has no secret any
+// more: its number of accounts stays. So does that of one that now has.
+func (a ACME) SetEABOptions(ctx context.Context, id int64, name string, o EABOptions, now time.Time) (bool, error) {
+	ok, err := a.changed(ctx, `UPDATE acme_eab_keys SET name=?, expires=?, names=?, profiles=?,
+		max_accounts = CASE WHEN used IS NULL THEN ? ELSE max_accounts END WHERE id=? AND revoked IS NULL`,
+		name, optTime(o.Expires), listJSON(o.Names), listJSON(o.Profiles), o.MaxAccounts, id)
+	if !ok || err != nil {
+		return ok, err
+	}
+	_, err = a.q.ExecContext(ctx, eabSpent, fmtTime(now), id)
+	return true, err
 }
 
-// SetEABSecret replaces the sealed secret of an unused key.
+// RevokeEABKey ends a key for good and erases its secret; false when it was
+// revoked already.
+func (a ACME) RevokeEABKey(ctx context.Context, id int64, at time.Time) (bool, error) {
+	return a.changed(ctx, "UPDATE acme_eab_keys SET revoked=?, used=COALESCE(used, ?), secret=NULL WHERE id=? AND revoked IS NULL",
+		fmtTime(at), fmtTime(at), id)
+}
+
+// AccountsOfKey lists the accounts of a binding key, newest first.
+func (a ACME) AccountsOfKey(ctx context.Context, keyID int64) ([]*ACMEAccount, error) {
+	return a.accounts(ctx, "a.binding_key=?", keyID)
+}
+
+// UseEABKey counts an account that a key registers, and erases its secret
+// with the last one; false when it registers no more.
+func (a ACME) UseEABKey(ctx context.Context, id int64, at time.Time) (bool, error) {
+	ok, err := a.changed(ctx, `UPDATE acme_eab_keys SET registered=registered+1, last_used=? WHERE id=? AND used IS NULL
+		AND (expires IS NULL OR expires > ?)`, fmtTime(at), id, fmtTime(at))
+	if !ok || err != nil {
+		return ok, err
+	}
+	_, err = a.q.ExecContext(ctx, eabSpent, fmtTime(at), id)
+	return true, err
+}
+
+// SetEABSecret replaces the sealed secret of a key that has one.
 func (a ACME) SetEABSecret(ctx context.Context, id int64, secret []byte) error {
 	_, err := a.q.ExecContext(ctx, "UPDATE acme_eab_keys SET secret=? WHERE id=? AND used IS NULL", secret, id)
 	return err
 }
 
-// DeleteEABKey removes a key; an account it registered stays.
+// DeleteEABKey removes a key without accounts: theirs would lose its limits.
 func (a ACME) DeleteEABKey(ctx context.Context, id int64) (bool, error) {
-	return a.changed(ctx, "DELETE FROM acme_eab_keys WHERE id=?", id)
+	return a.changed(ctx, "DELETE FROM acme_eab_keys WHERE id=? AND NOT EXISTS (SELECT 1 FROM acme_accounts WHERE binding_key=acme_eab_keys.id)", id)
 }
 
 // --- Accounts ---
 
 func (a ACME) accounts(ctx context.Context, where string, args ...any) ([]*ACMEAccount, error) {
 	rows, err := a.q.QueryContext(ctx, `SELECT a.id, a.uuid, a.connector, a.status, a.contacts, a.jwk, a.thumbprint, a.terms,
-		a.client, a.eab_key, k.name, a.binding, a.created, a.last_used, (SELECT COUNT(*) FROM acme_orders o WHERE o.account = a.id)
-		FROM acme_accounts a LEFT JOIN acme_eab_keys k ON k.id = a.eab_key WHERE `+where+` ORDER BY a.id DESC`, args...)
+		a.client, a.binding_key, k.name, k.uuid, k.revoked IS NOT NULL, k.names, k.profiles, a.binding, a.created, a.last_used, (SELECT COUNT(*) FROM acme_orders o WHERE o.account = a.id)
+		FROM acme_accounts a LEFT JOIN acme_eab_keys k ON k.id = a.binding_key WHERE `+where+` ORDER BY a.id DESC`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -317,15 +381,20 @@ func (a ACME) accounts(ctx context.Context, where string, args ...any) ([]*ACMEA
 		c := &ACMEAccount{}
 		var contacts string
 		var key sql.NullInt64
-		var name, created, used sql.NullString
+		var name, uuid, names, profiles, created, used sql.NullString
 		if err := rows.Scan(&c.ID, &c.UUID, &c.ConnectorID, &c.Status, &contacts, &c.JWK, &c.Thumbprint, &c.Terms,
-			&c.Client, &key, &name, &c.Binding, &created, &used, &c.Orders); err != nil {
+			&c.Client, &key, &name, &uuid, &c.EABRevoked, &names, &profiles, &c.Binding, &created, &used, &c.Orders); err != nil {
 			return nil, err
 		}
 		if err := json.Unmarshal([]byte(contacts), &c.Contacts); err != nil {
 			return nil, err
 		}
-		c.EABKeyID, c.EABName = key.Int64, name.String
+		c.EABKeyID, c.EABName, c.EABUUID = key.Int64, name.String, uuid.String
+		if key.Valid {
+			if err := errors.Join(json.Unmarshal([]byte(names.String), &c.EABNames), json.Unmarshal([]byte(profiles.String), &c.EABProfiles)); err != nil {
+				return nil, err
+			}
+		}
 		c.Created, c.LastUsed = parseTime(created), parseTime(used)
 		out = append(out, c)
 	}
@@ -355,7 +424,9 @@ func acmeKeyErr(err error) error {
 	return err
 }
 
-func contactsJSON(l []string) string {
+func contactsJSON(l []string) string { return listJSON(l) }
+
+func listJSON(l []string) string {
 	if l == nil {
 		l = []string{}
 	}
@@ -371,15 +442,17 @@ func (a ACME) InsertAccount(ctx context.Context, c *ACMEAccount) error {
 	now := time.Now()
 	c.UUID, c.Status, c.Created, c.LastUsed = u, ACMEValid, now, now
 	c.ID, err = a.insert(ctx, `INSERT INTO acme_accounts (uuid, connector, status, contacts, jwk, thumbprint, terms, client,
-		eab_key, binding, created, last_used) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, u, c.ConnectorID, c.Status,
+		binding_key, binding, created, last_used) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, u, c.ConnectorID, c.Status,
 		contactsJSON(c.Contacts), c.JWK, c.Thumbprint, c.Terms, c.Client, nullID(c.EABKeyID), c.Binding, fmtTime(now), fmtTime(now))
 	return acmeKeyErr(err)
 }
 
 // SetAccountStatus changes an account's status from one to another; false
-// when it was not in the first.
+// when it was not in the first. Without its binding key no account becomes
+// valid again.
 func (a ACME) SetAccountStatus(ctx context.Context, id int64, from, to string) (bool, error) {
-	return a.changed(ctx, "UPDATE acme_accounts SET status=? WHERE id=? AND status=?", to, id, from)
+	return a.changed(ctx, `UPDATE acme_accounts SET status=? WHERE id=? AND status=? AND (? <> 'valid'
+		OR NOT EXISTS (SELECT 1 FROM acme_eab_keys k WHERE k.id = acme_accounts.binding_key AND k.revoked IS NOT NULL))`, to, id, from, to)
 }
 
 // SetAccountContacts replaces a valid account's contacts.
@@ -403,7 +476,7 @@ func (a ACME) SetAccountKey(ctx context.Context, id int64, old, jwk, thumbprint 
 // BindAccount records the external account binding of an account without
 // one.
 func (a ACME) BindAccount(ctx context.Context, id, eabKeyID int64, binding string) (bool, error) {
-	return a.changed(ctx, "UPDATE acme_accounts SET eab_key=?, binding=? WHERE id=? AND binding=''", nullID(eabKeyID), binding, id)
+	return a.changed(ctx, "UPDATE acme_accounts SET binding_key=?, binding=? WHERE id=? AND binding=''", nullID(eabKeyID), binding, id)
 }
 
 // TouchAccount records that an account was used.

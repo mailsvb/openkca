@@ -93,6 +93,9 @@ func (q *request) checkName(n db.ACMEName) (db.ACMEName, *problem) {
 	if reason != "" {
 		return refuse("rejectedIdentifier", "%s", reason)
 	}
+	if !acme.BindingAllows(q.account.EABNames, db.ACMEName{Type: n.Type, Value: norm}) {
+		return refuse("rejectedIdentifier", "the binding key of the account does not allow %q", n.Value)
+	}
 	if len(q.cfg.Offered(n.Type, strings.HasPrefix(norm, "*."))) == 0 {
 		return refuse("rejectedIdentifier", "this server has no way to verify %q: the challenge type it needs is not enabled", n.Value)
 	}
@@ -198,7 +201,7 @@ func (q *request) newOrder(string, string) error {
 		return err
 	}
 	o := &db.ACMEOrder{ConnectorID: q.c.ID, AccountID: q.account.ID, Profile: profile.Name, CAID: profile.CAID, Validity: profile.Validity,
-		Asked: m.Profile != "" && q.hasProfiles(), Replaces: m.Replaces, Expires: q.h.now().Add(time.Duration(q.cfg.OrderHours) * time.Hour)}
+		Asked: q.hasProfiles() && (m.Profile != "" || profile.Name != q.c.DefaultProfile().Name), Replaces: m.Replaces, Expires: q.h.now().Add(time.Duration(q.cfg.OrderHours) * time.Hour)}
 	proofs, err := q.acme().Proofs(q.Context(), q.account.ID, q.h.now().Add(minProof))
 	if err != nil {
 		return err
@@ -388,6 +391,12 @@ func (q *request) finalize(o *db.ACMEOrder) error {
 	}
 	if bytes.Equal(spki, q.key.SPKI()) {
 		return badCSR("the certificate's key must not be the account's key")
+	}
+	var blocked *store.BlockedKeyError
+	if err := q.store.RefuseBlocked(ctx, spki); errors.As(err, &blocked) {
+		return badCSR("%v", err)
+	} else if err != nil {
+		return err
 	}
 	if !q.usable(o.CAID) {
 		if q.hasProfiles() {

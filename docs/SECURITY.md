@@ -226,7 +226,8 @@
   - Accounts with ML-DSA keys sign their requests in a way that withstands
     quantum computers; external account bindings (HMAC-SHA-256 with 256-bit
     keys) do in any case. OpenKCA does not require ML-DSA of clients.
-  - Every account can use every profile. The descriptions in the directory
+  - Every account can use every profile, unless its binding key limits them.
+    The descriptions in the directory
     show the names of the CAs and the lifetimes to anyone who can reach it.
   - A `dns-persist-01` record is as good as a proof for as long as it is in
     DNS: whoever has the account's key gets certificates for the name. It
@@ -271,7 +272,17 @@
     pre-authorizations included.
     Failures of unknown clients go to the server log, not to the audit log.
   - Binding keys are sealed with the database's data key, shown once and
-    erased when used.
+    erased when they have registered their last account or are revoked. One that
+    can register several accounts stays in the database until then, and whoever
+    gets hold of it can register: give it a last day and limit its names.
+  - Revoking a binding key locks out all its accounts, but the certificates they
+    have stay valid unless you revoke them, too.
+- A key that may be compromised is blocked: no connector and nobody in the
+  web UI gets another certificate for it ([Blocked
+  keys](CONNECTORS.md#blocked-keys)). The key is compared, not the certificate
+  or the file it came in. The list is per database: block a key in each that
+  uses it. It says nothing about keys nobody has reported, and OpenKCA does not
+  check keys against public lists of compromised ones.
 - HTTPS (`https: true`, off by default for a TLS proxy in front), HSTS, strict Content Security Policy without inline
   scripts, `SameSite=Strict` cookies plus CSRF tokens.
 - An ML-DSA certificate can stand next to the classic one

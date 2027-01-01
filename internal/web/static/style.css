@@ -838,6 +838,7 @@ dialog.dialog .dialog-content { align-self: stretch; align-content: start; min-h
 .dialog-close { margin: -.4rem -.6rem 0 0; }
 .dialog-content { grid-column: 1 / -1; display: grid; gap: .9rem; margin-top: .9rem; }
 .dialog-content form { display: grid; gap: .6rem; margin: 0; }
+.dialog-content form > ul, .dialog-content form > p:has(+ ul), .dialog-content form > p:has(> label) { margin: 0; }
 .dialog-content input:not([type=radio]):not([type=checkbox]) { width: 100%; }
 .dialog-content .error { margin: 0; }
 .dialog-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: .6rem; margin-top: .3rem; }
@@ -962,6 +963,7 @@ table.hide-kind .col-kind { display: none; }
 .grid-form > input, .grid-form > select { width: 100%; max-width: 560px; }
 /* hidden rows (expert fields): .checks and others set a display of their own */
 .grid-form > [hidden] { display: none; }
+.grid-form > p.small { margin: 0 0 6px; }
 pre.cmd { white-space: pre-wrap; overflow-wrap: anywhere; }
 .filterlinks { display: flex; flex-wrap: wrap; gap: 4px; margin: 0 0 12px; }
 .filterlinks a { padding: 4px 12px; border-radius: 999px; color: var(--muted); text-decoration: none; }

@@ -218,6 +218,7 @@ type Cert struct {
 	// listing many certificates needs no parsing.
 	Subject             []byte
 	NotBefore, NotAfter time.Time
+	Blocked             bool // its key is on the list of blocked keys
 }
 
 // Request is a PKCS#10 certificate signing request.
@@ -471,7 +472,7 @@ func loadCerts(ctx context.Context, tx *sql.Tx, s *Snapshot) error {
 func loadCertsWhere(ctx context.Context, tx *sql.Tx, s *Snapshot, cond string, args ...any) error {
 	rows, err := tx.QueryContext(ctx, `SELECT `+itemCols+`, c.serial, li.id, c.ca, c.der, lk.id,
 		a.cert IS NOT NULL, a.uuid, lt.id, a.crl_next, a.crl_number, a.crl_days, a.dn_policy, a.ocsp, c.connector,
-		c.subject, c.not_before, c.not_after
+		c.subject, c.not_before, c.not_after, EXISTS (SELECT 1 FROM blocked_keys b WHERE b.fingerprint = c.key_fingerprint)
 		FROM certs c JOIN items i ON i.id = c.item
 		`+live("li", "c.issuer")+` `+live("lk", "c.key")+`
 		LEFT JOIN authorities a ON a.cert = c.item `+live("lt", "a.template")+`
@@ -487,7 +488,7 @@ func loadCertsWhere(ctx context.Context, tx *sql.Tx, s *Snapshot, cond string, a
 		var hasAuth bool
 		dest := append(itemDest(&c.Item, &typ, &source, &created, &trashed), &c.Serial, &issuer, &c.CA, &c.DER, &key,
 			&hasAuth, &authUUID, &tmplID, &crlNext, &crlNo, &crlDays, &dnPolicy, &ocsp, &conn,
-			&c.Subject, &notBefore, &notAfter)
+			&c.Subject, &notBefore, &notAfter, &c.Blocked)
 		if err := rows.Scan(dest...); err != nil {
 			return err
 		}

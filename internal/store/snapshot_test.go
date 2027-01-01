@@ -80,7 +80,7 @@ func TestSnapshotExtended(t *testing.T) {
 		name string
 		do   func() error
 	}{
-		{"revoking", func() error { return h.Revoke(ctx, id, Revocation{Reason: 1}) }},
+		{"revoking", func() error { return h.Revoke(ctx, id, Revocation{Reason: 4}) }},
 		{"signing a CRL", func() error { _, err := h.SignCRLNow(ctx, rootID, kr, nil); return err }},
 		{"signing the next CRL", func() error { _, err := h.SignCRLNow(ctx, rootID, kr, nil); return err }},
 		{"issuing a responder", func() error { return h.IssueOCSPResponder(ctx, rootID, 30, kr, nil) }},

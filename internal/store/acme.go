@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/mailsvb/openkca/internal/db"
@@ -16,8 +17,8 @@ var (
 	// ErrACMEState: the object is not (any more) in a state that allows the
 	// change.
 	ErrACMEState = errors.New("the state of the ACME object does not allow this")
-	// ErrEABUsed: the external account binding key registered an account
-	// already.
+	// ErrEABUsed: the external account binding key registers no more
+	// accounts.
 	ErrEABUsed = errors.New("the external account binding key has been used")
 	// ErrACMEReplaced: another order replaces the certificate already.
 	ErrACMEReplaced = errors.New("the certificate is replaced by another order")
@@ -41,7 +42,7 @@ func eabAAD(uuid string) []byte { return []byte("acme-eab:" + uuid) }
 
 // CreateEABKey makes an external account binding key for a connector and
 // returns it with its MAC key, which cannot be read again.
-func (h *Handle) CreateEABKey(ctx context.Context, c *db.Connector, name string, kr *vault.Keyring) (*db.ACMEEABKey, []byte, error) {
+func (h *Handle) CreateEABKey(ctx context.Context, c *db.Connector, name string, o db.EABOptions, kr *vault.Keyring) (*db.ACMEEABKey, []byte, error) {
 	if name == "" {
 		return nil, nil, errors.New("the name must not be empty")
 	}
@@ -51,7 +52,7 @@ func (h *Handle) CreateEABKey(ctx context.Context, c *db.Connector, name string,
 	}
 	secret := make([]byte, 32)
 	rand.Read(secret)
-	k := &db.ACMEEABKey{UUID: u, ConnectorID: c.ID, Name: name}
+	k := &db.ACMEEABKey{UUID: u, ConnectorID: c.ID, Name: name, EABOptions: o}
 	if k.Secret, err = kr.Seal(secret, eabAAD(u)); err != nil {
 		return nil, nil, err
 	}
@@ -59,7 +60,7 @@ func (h *Handle) CreateEABKey(ctx context.Context, c *db.Connector, name string,
 		if err := tx.ACME().InsertEABKey(ctx, k); err != nil {
 			return err
 		}
-		return tx.Audit(ctx, "acme.eab_create", 0, acmeText(c, "key", u)+" ("+name+")")
+		return tx.Audit(ctx, "acme.eab_create", 0, acmeText(c, "key", u)+" ("+name+")"+eabText(o))
 	})
 	if err != nil {
 		return nil, nil, err
@@ -67,7 +68,114 @@ func (h *Handle) CreateEABKey(ctx context.Context, c *db.Connector, name string,
 	return k, secret, nil
 }
 
-// OpenEABKey returns the MAC key of an unused external account binding key.
+// eabText describes the limits of a binding key in the audit log.
+func eabText(o db.EABOptions) string {
+	s := ", accounts: unlimited"
+	if o.MaxAccounts > 0 {
+		s = fmt.Sprintf(", accounts: %d", o.MaxAccounts)
+	}
+	if !o.Expires.IsZero() {
+		s += ", expires " + o.Expires.UTC().Format(time.RFC3339)
+	}
+	if len(o.Names) > 0 {
+		s += ", names: " + strings.Join(o.Names, " ")
+	}
+	if len(o.Profiles) > 0 {
+		s += ", profiles: " + strings.Join(o.Profiles, " ")
+	}
+	return s
+}
+
+// ChangeEABKey gives a binding key another name and other limits; those of
+// names and profiles count from the next order of its accounts.
+func (h *Handle) ChangeEABKey(ctx context.Context, c *db.Connector, k *db.ACMEEABKey, name string, o db.EABOptions) error {
+	if name == "" {
+		return errors.New("the name must not be empty")
+	}
+	return h.acmeChange(ctx, "acme.eab_change", acmeText(c, "key", k.UUID)+" ("+name+")"+eabText(o), func(tx *db.Tx) (bool, error) {
+		return tx.ACME().SetEABOptions(ctx, k.ID, name, o, time.Now())
+	})
+}
+
+// RevokeEABKey ends a binding key for good, with its accounts: they are
+// disabled, cannot be enabled again, and their open orders end. With certs
+// their valid certificates are revoked in the same transaction. It returns how
+// many accounts it disabled and how many certificates it revoked.
+func (h *Handle) RevokeEABKey(ctx context.Context, c *db.Connector, k *db.ACMEEABKey, certs bool) (disabled, revoked int, err error) {
+	snap, err := h.Snapshot(ctx)
+	if err != nil {
+		return 0, 0, err
+	}
+	err = h.DB.Write(ctx, func(tx *db.Tx) error {
+		now := time.Now()
+		ok, err := tx.ACME().RevokeEABKey(ctx, k.ID, now)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return ErrACMEState
+		}
+		l, err := tx.ACME().AccountsOfKey(ctx, k.ID)
+		if err != nil {
+			return err
+		}
+		for _, a := range l {
+			ok, err := tx.ACME().SetAccountStatus(ctx, a.ID, db.ACMEValid, db.ACMEDisabled)
+			if err != nil {
+				return err
+			}
+			if ok {
+				disabled++
+				if _, err := tx.ACME().CloseAccountOrders(ctx, a.ID, &db.ACMEProblem{Type: acmeErrUnauthorized, Status: 403,
+					Detail: "the binding key of the account was revoked"}, now); err != nil {
+					return err
+				}
+			}
+			if certs {
+				n, err := h.revokeACMECerts(ctx, tx, snap, c, a)
+				if err != nil {
+					return err
+				}
+				revoked += n
+			}
+		}
+		return tx.Audit(ctx, "acme.eab_revoke", 0, fmt.Sprintf("%s (%s), accounts disabled: %d, certificates revoked: %d",
+			acmeText(c, "key", k.UUID), k.Name, disabled, revoked))
+	})
+	if err != nil {
+		return 0, 0, err
+	}
+	h.changed(ctx)
+	return disabled, revoked, nil
+}
+
+// revokeACMECerts revokes the valid certificates of an account.
+func (h *Handle) revokeACMECerts(ctx context.Context, tx *db.Tx, snap *db.Snapshot, c *db.Connector, a *db.ACMEAccount) (revoked int, err error) {
+	ids, err := tx.ACME().ValidCerts(ctx, a.ID, time.Now())
+	if err != nil {
+		return 0, err
+	}
+	for _, id := range ids {
+		crt, ca, err := h.issuerOf(snap, id)
+		if err != nil {
+			return 0, fmt.Errorf("certificate %d: %w", id, err)
+		}
+		if revocationOf(snap, crt) != nil {
+			continue
+		}
+		if err := tx.Revoke(ctx, ca.ID, db.RevocationRow{Serial: crt.Serial, Date: time.Now()}); err != nil {
+			return 0, err
+		}
+		if err := tx.Audit(ctx, "cert.revoke", id, fmt.Sprintf("serial %s, reason 0, with %s", crt.Serial,
+			acmeText(c, "account", a.UUID))); err != nil {
+			return 0, err
+		}
+		revoked++
+	}
+	return revoked, nil
+}
+
+// OpenEABKey returns the MAC key of a binding key that registers accounts.
 func OpenEABKey(k *db.ACMEEABKey, kr *vault.Keyring) ([]byte, error) {
 	if k.Secret == nil {
 		return nil, ErrEABUsed
@@ -75,14 +183,15 @@ func OpenEABKey(k *db.ACMEEABKey, kr *vault.Keyring) ([]byte, error) {
 	return kr.Open(k.Secret, eabAAD(k.UUID))
 }
 
-// DeleteEABKey removes an external account binding key.
+// DeleteEABKey removes an external account binding key without accounts;
+// ErrACMEState when it has some.
 func (h *Handle) DeleteEABKey(ctx context.Context, c *db.Connector, k *db.ACMEEABKey) error {
 	return h.acmeChange(ctx, "acme.eab_delete", acmeText(c, "key", k.UUID)+" ("+k.Name+")", func(tx *db.Tx) (bool, error) {
 		return tx.ACME().DeleteEABKey(ctx, k.ID)
 	})
 }
 
-// resealEAB seals the unused binding keys with a new data key.
+// resealEAB seals the secrets of the binding keys with a new data key.
 func resealEAB(ctx context.Context, tx *db.Tx, old, nk *vault.Keyring) error {
 	keys, err := tx.ACME().SealedEABKeys(ctx)
 	if err != nil {
@@ -234,26 +343,8 @@ func (h *Handle) DeleteACMEAccount(ctx context.Context, c *db.Connector, a *db.A
 	}
 	err = h.acmeChange(ctx, "acme.account_delete", acmeText(c, "account", a.UUID), func(tx *db.Tx) (bool, error) {
 		if revoke {
-			ids, err := tx.ACME().ValidCerts(ctx, a.ID, time.Now())
-			if err != nil {
+			if revoked, err = h.revokeACMECerts(ctx, tx, snap, c, a); err != nil {
 				return false, err
-			}
-			for _, id := range ids {
-				crt, ca, err := h.issuerOf(snap, id)
-				if err != nil {
-					return false, fmt.Errorf("certificate %d: %w", id, err)
-				}
-				if revocationOf(snap, crt) != nil {
-					continue
-				}
-				if err := tx.Revoke(ctx, ca.ID, db.RevocationRow{Serial: crt.Serial, Date: time.Now()}); err != nil {
-					return false, err
-				}
-				if err := tx.Audit(ctx, "cert.revoke", id, fmt.Sprintf("serial %s, reason 0, with %s", crt.Serial,
-					acmeText(c, "account", a.UUID))); err != nil {
-					return false, err
-				}
-				revoked++
 			}
 		}
 		return tx.ACME().DeleteAccount(ctx, a.ID)

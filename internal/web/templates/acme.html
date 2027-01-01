@@ -143,11 +143,15 @@
 
 {{define "acmeaccounts"}}{{template "head" .}}
 {{template "acmehead" .}}{{$base := .Data.Base}}
+{{template "acmeaccounttable" (dict "Rows" .Data.Rows "Base" $base)}}
+{{template "foot" .}}{{end}}
+
+{{define "acmeaccounttable"}}{{$base := .Base}}
 <div class="tablewrap">
 <table class="list">
   <thead><tr><th class="col-name">{{T "acme.col.account"}}</th><th>{{T "acme.col.status"}}</th><th>{{T "acme.col.eab"}}</th><th>{{T "acme.col.orders"}}</th><th>{{T "acme.col.created"}}</th><th>{{T "acme.col.lastused"}}</th>{{template "rowmenuth"}}</tr></thead>
   <tbody>
-  {{range .Data.Rows}}
+  {{range .Rows}}
   <tr>
     <td class="col-name"><a href="{{$base}}/accounts/{{.UUID}}">{{.Name}}</a></td>
     <td>{{template "acmeaccountstatus" .Status}}</td>
@@ -163,7 +167,7 @@
   </tbody>
 </table>
 </div>
-{{template "foot" .}}{{end}}
+{{end}}
 
 {{define "acmeaccount"}}{{template "head" .}}
 {{$db := .DB.Name}}{{$a := .Data.A}}{{$base := .Data.Base}}
@@ -183,7 +187,7 @@
     <dt>{{T "acme.col.status"}}</dt><dd>{{T (print "acme.account.status." $a.Status)}}</dd>
     <dt>{{T "acme.account.keytype"}}</dt><dd>{{$a.KeyType}}</dd>
     <dt>{{T "acme.account.thumbprint"}}</dt><dd class="mono">{{$a.Thumbprint}}</dd>
-    <dt>{{T "acme.col.eab"}}</dt><dd>{{if $a.EABName}}{{$a.EABName}}{{else if $a.Binding}}{{T "acme.account.eab.deleted"}}{{else}}{{T "acme.none"}}{{end}}</dd>
+    <dt>{{T "acme.col.eab"}}</dt><dd>{{if $a.EABName}}<a href="{{$base}}/eab/{{$a.EABUUID}}">{{$a.EABName}}</a>{{if $a.EABRevoked}} · {{T "status.revoked"}}{{end}}{{else if $a.Binding}}{{T "acme.account.eab.deleted"}}{{else}}{{T "acme.none"}}{{end}}</dd>
     <dt>{{T "acme.account.terms"}}</dt><dd>{{if $a.Terms}}{{T "val.yes"}}{{else}}{{T "val.no"}}{{end}}</dd>
     <dt>{{T "acme.account.client"}}</dt><dd class="mono">{{$a.Client}}</dd>
     <dt>{{T "acme.col.created"}}</dt><dd>{{time $a.Created}}</dd>
@@ -259,7 +263,7 @@
 {{if .Data.P}}<a class="menu-item" href="{{$url}}">{{template "icon" "account"}}{{T "rowmenu.details"}}</a>{{end}}
 <a class="menu-item" href="{{.Data.Base}}/orders?account={{$a.UUID}}">{{template "icon" "requests"}}{{T "acme.orders.title"}}</a>
 {{if eq $a.Status "valid"}}<a class="menu-item" href="{{$url}}?dialog=disable" data-open-dialog="dlg-{{.Data.P}}disable">{{template "icon" "alert-circle"}}{{T "acme.account.disable"}}</a>{{end}}
-{{if eq $a.Status "disabled"}}<form method="post" action="{{$url}}/enable">{{template "backhidden" .}}
+{{if and (eq $a.Status "disabled") (not $a.EABRevoked)}}<form method="post" action="{{$url}}/enable">{{template "backhidden" .}}
   <button type="submit" class="menu-item">{{template "icon" "check-circle"}}{{T "acme.account.enable"}}</button></form>{{end}}
 <hr class="menu-sep">
 <a class="menu-item danger" href="{{$url}}?dialog=delete" data-open-dialog="dlg-{{.Data.P}}delete">{{template "icon" "trash"}}{{T "acme.account.delete"}}</a>
@@ -472,33 +476,129 @@
 <p class="muted">{{if .Data.Required}}{{T "acme.eab.help"}}{{else}}{{T "acme.eab.help.off"}}{{end}}</p>
 <section class="card">
   <h2>{{T "acme.eab.new"}}</h2>
-  {{with .Data.FormError}}<p class="error" role="alert">{{T .}}</p>{{end}}
-  <form method="post" action="{{$base}}/eab" class="inline-fields">
-    <input type="hidden" name="csrf" value="{{$csrf}}">
-    <label for="keyname">{{T "acme.eab.name"}}</label>
-    <input type="text" id="keyname" name="keyname" size="40" maxlength="200" required placeholder="{{T "acme.eab.name.ph"}}" autocomplete="off">
-    <button type="submit">{{T "acme.eab.create"}}</button>
-  </form>
+  {{template "acmeeabform" (dict "F" .Data.F "URL" (print $base "/eab") "CSRF" $csrf "Submit" "acme.eab.create")}}
 </section>
 <div class="tablewrap">
 <table class="list">
-  <thead><tr><th class="col-name">{{T "acme.eab.name"}}</th><th>{{T "acme.eab.kid"}}</th><th>{{T "acme.col.status"}}</th><th>{{T "acme.col.created"}}</th>{{template "rowmenuth"}}</tr></thead>
+  <thead><tr><th class="col-name">{{T "acme.eab.name"}}</th><th>{{T "acme.col.status"}}</th><th>{{T "acme.eab.accounts"}}</th><th>{{T "acme.eab.limits"}}</th><th>{{T "acme.eab.kid"}}</th><th>{{T "acme.col.created"}}</th>{{template "rowmenuth"}}</tr></thead>
   <tbody>
   {{range .Data.Rows}}
   <tr>
-    <td class="col-name">{{.Name}}</td>
+    <td class="col-name"><a href="{{$base}}/eab/{{.UUID}}">{{.Name}}</a></td>
+    <td>{{template "acmeeabstate" .State}}</td>
+    <td>{{template "acmeeabcount" .}}</td>
+    <td class="small">{{range .Names}}<div class="mono">{{.}}</div>{{end}}{{range .Profiles}}<div>{{T "acme.col.profile"}} {{.}}</div>{{end}}{{if not .Expires.IsZero}}<div>{{T "acme.eab.until" (time .Expires)}}</div>{{end}}</td>
     <td class="mono small">{{.UUID}}</td>
-    <td>{{if .Used.IsZero}}{{T "acme.eab.unused"}}{{else if .AccountUUID}}<a href="{{$base}}/accounts/{{.AccountUUID}}">{{T "acme.eab.used" (time .Used)}}</a>{{else}}{{T "acme.eab.used" (time .Used)}}{{end}}</td>
     <td>{{time .Created}}</td>
-    {{template "rowmenuhead" (dict "ID" .ID "Name" .Name)}}
-      <form method="post" action="{{$base}}/eab/{{.UUID}}/delete"><input type="hidden" name="csrf" value="{{$csrf}}">
-        <button type="submit" class="menu-item danger">{{template "icon" "trash"}}{{T "acme.eab.delete"}}</button></form>
-    {{template "rowmenufoot"}}
+    {{template "rowmenu" (dict "ID" .ID "Name" .Name "Href" (print $base "/eab/" .UUID) "Src" (print $base "/eab/" .UUID "/menu"))}}
   </tr>
   {{else}}
-  <tr><td colspan="4" class="muted">{{T "acme.eab.none"}}</td><td></td></tr>
+  <tr><td colspan="6" class="muted">{{T "acme.eab.none"}}</td><td></td></tr>
   {{end}}
   </tbody>
 </table>
 </div>
 {{template "foot" .}}{{end}}
+
+{{define "acmeeabstate"}}<span class="badge{{if eq . "active"}} badge-supported{{else if eq . "revoked"}} badge-invalid{{else}} badge-warn{{end}}">{{T (print "acme.eab.state." .)}}</span>{{end}}
+{{define "acmeeabcount"}}{{if .MaxAccounts}}{{T "acme.eab.count" .Registered .MaxAccounts}}{{else}}{{.Registered}}{{end}}{{end}}
+
+{{/* acmeeabform: the name and the limits of a binding key: F (an eabForm),
+     URL, CSRF and Submit, the label of its button. */}}
+{{define "acmeeabform"}}{{$f := .F}}
+  {{with $f.Error}}<p class="error" role="alert">{{if $f.ErrorArg}}{{T . $f.ErrorArg}}{{else}}{{T .}}{{end}}</p>{{end}}
+  <form method="post" action="{{.URL}}" id="eabkey">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <div class="grid-form">
+      <label for="keyname">{{T "acme.eab.name"}}</label>
+      <input type="text" id="keyname" name="keyname" value="{{$f.Name}}" maxlength="200" required placeholder="{{T "acme.eab.name.ph"}}" autocomplete="off">
+      <label for="eab-accounts">{{T "acme.eab.accounts"}}</label>
+      <input type="number" id="eab-accounts" name="accounts" value="{{$f.Accounts}}" min="1" max="1000000"{{if $f.Spent}} disabled{{end}} aria-describedby="eab-accounts-help">
+      <span></span>
+      <p class="muted small" id="eab-accounts-help">{{if $f.Spent}}{{T "acme.eab.accounts.spent"}}{{else}}{{T "acme.eab.accounts.help"}}{{end}}</p>
+      <label for="eab-expires">{{T "acme.eab.expires"}}</label>
+      <input type="date" id="eab-expires" name="expires" value="{{$f.Expires}}" aria-describedby="eab-expires-help">
+      <span></span>
+      <p class="muted small" id="eab-expires-help">{{T "acme.eab.expires.help"}}</p>
+      <label for="eab-names">{{T "acme.eab.names"}}</label>
+      <input type="text" id="eab-names" name="names" value="{{$f.Names}}" class="mono" placeholder="{{T "acme.eab.names.ph"}}" autocapitalize="none" spellcheck="false" aria-describedby="eab-names-help">
+      <span></span>
+      <p class="muted small" id="eab-names-help">{{T "acme.eab.names.help"}}</p>
+      {{if $f.Choices}}
+      <span class="muted">{{T "acme.eab.profiles"}}</span>
+      <div><div class="checks">{{range $f.Choices}}<label><input type="checkbox" name="profile" value="{{.Name}}"{{if .Checked}} checked{{end}}> {{.Name}}{{if .Gone}} <span class="muted small">{{T "acme.eab.profiles.gone"}}</span>{{end}}</label>{{end}}</div>
+      <p class="muted small">{{T "acme.eab.profiles.help"}}</p></div>
+      {{end}}
+    </div>
+    <div class="actionbar"><button type="submit">{{T .Submit}}</button></div>
+  </form>
+{{end}}
+
+{{define "acmeeabkey"}}{{template "head" .}}
+{{$k := .Data.K}}{{$base := .Data.Base}}
+<div class="page-head page-head-back item-head">
+  <a class="back-button" href="{{$base}}/eab" aria-label="{{T "nav.backto.eab"}}" title="{{T "nav.backto.eab"}}">{{template "icon" "back"}}</a>
+  <h1 title="{{$k.Name}}">{{$k.Name}} {{template "acmeeabstate" $k.State}}</h1>
+  <details class="menu keymenu">
+    <summary class="button secondary" title="{{T "actions.options"}}" aria-label="{{T "actions.options"}}">{{template "icon" "options"}}<span class="btn-label">{{T "actions.options"}}</span></summary>
+    <dialog class="menu-panel" aria-label="{{T "actions.options"}}">{{template "menuhead" (T "actions.options")}}{{template "acmeeabactions" .}}{{template "menufoot"}}
+  </details>
+</div>
+<section class="card">
+  <h2>{{T "acme.eab.title.one"}}</h2>
+  <dl class="props">
+    <dt>{{T "acme.eab.kid"}}</dt><dd class="mono">{{$k.UUID}}</dd>
+    <dt>{{T "acme.col.status"}}</dt><dd>{{T (print "acme.eab.state." $k.State)}} <span class="muted small">{{T (print "acme.eab.state.help." $k.State)}}</span></dd>
+    <dt>{{T "acme.eab.accounts"}}</dt><dd>{{template "acmeeabcount" $k}}</dd>
+    <dt>{{T "acme.col.created"}}</dt><dd>{{time $k.Created}}</dd>
+    {{if not $k.LastUsed.IsZero}}<dt>{{T "acme.eab.lastused"}}</dt><dd>{{time $k.LastUsed}}</dd>{{end}}
+    {{if not $k.Revoked.IsZero}}<dt>{{T "cert.revokedon"}}</dt><dd>{{time $k.Revoked}}</dd>{{end}}
+  </dl>
+</section>
+{{if $k.Revoked.IsZero}}
+<section class="card">
+  <h2>{{T "acme.eab.settings"}}</h2>
+  {{template "acmeeabform" (dict "F" .Data.F "URL" (print $base "/eab/" $k.UUID "/change") "CSRF" .CSRF "Submit" "actions.save")}}
+  <p class="muted small">{{T "acme.eab.change.help"}}</p>
+</section>
+{{end}}
+<section class="card">
+  <h2>{{T "acme.accounts.title"}}</h2>
+  {{if .Data.Accounts}}{{template "acmeaccounttable" (dict "Rows" .Data.Accounts "Base" $base)}}{{else}}<p class="muted">{{T "acme.accounts.none"}}</p>{{end}}
+</section>
+{{template "acmeeabdialogs" .}}
+{{template "foot" .}}{{end}}
+
+{{define "acmeeabrowmenu"}}
+<div data-rowmenu-items>{{template "acmeeabactions" .}}</div>
+<div data-rowmenu-dialogs>{{template "acmeeabdialogs" .}}</div>
+{{end}}
+
+{{define "acmeeabactions"}}{{$k := .Data.K}}{{$url := print .Data.Base "/eab/" $k.UUID}}
+{{if .Data.P}}<a class="menu-item" href="{{$url}}">{{template "icon" "keys"}}{{T "rowmenu.details"}}</a>{{end}}
+{{if $k.Revoked.IsZero}}<a class="menu-item danger" href="{{$url}}?dialog=revoke" data-open-dialog="dlg-{{.Data.P}}revoke">{{template "icon" "alert-circle"}}{{T "acme.eab.revoke"}}</a>{{end}}
+{{if not $k.Accounts}}<a class="menu-item danger" href="{{$url}}?dialog=delete" data-open-dialog="dlg-{{.Data.P}}delete">{{template "icon" "trash"}}{{T "acme.eab.delete"}}</a>{{end}}
+{{end}}
+
+{{define "acmeeabdialogs"}}{{$k := .Data.K}}{{$url := print .Data.Base "/eab/" $k.UUID}}
+{{$d := dict "P" .Data.P "Dialog" .Data.Dialog "Item" (dict "Name" $k.Name)}}
+{{if $k.Revoked.IsZero}}
+{{template "dialoghead" (dict "ID" "revoke" "D" $d "Icon" "alert-circle" "Title" "acme.eab.revoke" "Danger" true)}}
+      <form method="post" action="{{$url}}/revoke">
+        {{template "backhidden" .}}
+        <p>{{T "acme.eab.revoke.help" $k.Accounts}}</p>
+        {{if $k.Accounts}}<p><label><input type="checkbox" name="revoke" value="1"> {{T "acme.eab.revoke.certs"}}</label></p>{{end}}
+        <div class="dialog-actions"><button type="submit" class="secondary" formmethod="dialog">{{T "dialog.cancel"}}</button><button type="submit" class="danger">{{T "acme.eab.revoke"}}</button></div>
+      </form>
+{{template "dialogfoot"}}
+{{end}}
+{{if not $k.Accounts}}
+{{template "dialoghead" (dict "ID" "delete" "D" $d "Icon" "trash" "Title" "acme.eab.delete" "Danger" true)}}
+      <form method="post" action="{{$url}}/delete">
+        {{template "backhidden" .}}
+        <p>{{T "acme.eab.delete.help"}}</p>
+        <div class="dialog-actions"><button type="submit" class="secondary" formmethod="dialog">{{T "dialog.cancel"}}</button><button type="submit" class="danger">{{T "acme.eab.delete"}}</button></div>
+      </form>
+{{template "dialogfoot"}}
+{{end}}
+{{end}}

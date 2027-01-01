@@ -409,10 +409,33 @@ many home networks that is enough. You can go further:
 
 Switch on **Accounts need a binding key (EAB)** in the connector. Then create
 a key for each client under **Binding keys** on the connector's page. It
-consists of a key ID and a key, is shown once and is good for one account.
+consists of a key ID and a key. Copy the key at once: it is not shown again.
 
-Clients that registered before are refused until they register again with a
-key.
+Each key can have limits. All are optional, and you can change them later:
+
+| Field | What it does | Left empty |
+| --- | --- | --- |
+| **Accounts** | how many accounts the key can register; the form starts with 1 | any number |
+| **Expires** | the last day on which it registers accounts (UTC); accounts it has registered go on | never |
+| **Allowed names** | the names its accounts can get, such as `*.lab.internal`, `nas.internal` or `10.0.0.0/8` | all the connector allows |
+| **Allowed profiles** | the profiles its accounts can use; with a single one, clients need not ask for it | all |
+
+`*.lab.internal` stands for every name below `lab.internal`, but not for
+`lab.internal` itself. Limits only narrow what the connector allows, and a
+change counts from the client's next order.
+
+> [!TIP]
+> **One key for many machines?** Clear **Accounts**, limit the names and set a
+> last day. If one key per machine is practical, take that: you can then lock
+> out a single one.
+
+**To lock a client out for good**, open its binding key and choose **Revoke
+key**. The key and all accounts registered with it are blocked and their open
+orders end. Tick the box to revoke their certificates as well. This cannot be
+undone; to lock out one client for a while, disable its account instead.
+
+Clients that registered before you switched binding keys on are refused until
+they register again with a key.
 
 ### Only domains that allow this CA
 
@@ -442,6 +465,33 @@ The connector's page leads to all **Accounts** and **Orders**.
   is written to the audit log.
 - **Revoke a certificate**, and the client is asked to replace it at once. To
   stop it, disable its account first.
+- **Block a key** that may have been stolen. See below.
+
+### When a certificate's key was stolen
+
+Revoke the certificate with the reason **Key compromise**. OpenKCA then also
+**blocks its key**: no certificate is issued for it any more. If other valid
+certificates have the same key, the dialog lists them and can revoke them, too.
+
+The same happens when a client reports it, for instance:
+
+```sh
+certbot revoke --cert-path /etc/letsencrypt/live/nas.internal/cert.pem \
+  --reason keycompromise --server https://ca.internal:9080/acme/home/directory
+```
+
+Most clients make a new key for each certificate and need nothing else. One
+that keeps its key is refused until it makes a new one:
+
+| Client | What to do |
+| --- | --- |
+| certbot | `certbot renew --cert-name nas.internal --force-renewal --new-key` |
+| acme.sh | `acme.sh --renew -d nas.internal --force --always-force-new-domain-key` |
+| cert-manager | `rotationPolicy: Always` under `privateKey`, the default since 1.18 |
+
+All blocked keys are listed under **Blocked keys** on the Keys page. There you
+can unblock one that was blocked by mistake. More about it:
+[Blocked keys](CONNECTORS.md#blocked-keys).
 
 ## Post-quantum certificates
 
@@ -486,6 +536,10 @@ messages.
 | `"…" is not an allowed DNS name` | the name fits no pattern | add it to **DNS patterns** |
 | `the RSA key has 2048 bits, at least 3072 are required` | the client makes too small a key | [set a larger one](#clients-with-rsa-keys) |
 | `externalAccountRequired`, or a message about *external account binding* | the connector wants a binding key | [create one](#only-clients-you-invited) |
+| `the external account binding is not valid`, or its key *was revoked* or *has expired* | the binding key was mistyped or registers no more accounts | check the key, or create another |
+| `the binding key of the account was revoked` | the account is blocked for good | register a new account with another key, if the client may come back |
+| `the binding key of the account does not allow …` | the name or profile is not among the key's limits | change them on the binding key's page |
+| `this key is blocked as it may be compromised` | the certificate's or account's key is [blocked](#when-a-certificates-key-was-stolen) | have the client make a new key |
 | `this server does not offer the profile` | wrong name, or its CA cannot issue | compare it with the connector's page |
 | The client waits, then gives up | OpenKCA cannot check the name | the order's page: is the name in DNS, is the port open, does a firewall block OpenKCA? |
 | `the CAA records of … do not allow this certificate` | the domain names other CAs only | [add a record](#only-domains-that-allow-this-ca) for your CA |

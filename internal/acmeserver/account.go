@@ -87,6 +87,9 @@ func (q *request) newAccount(string, string) error {
 	if old != nil && old.Status != db.ACMEValid {
 		return accountClosed(old)
 	}
+	if err := q.keyAllowed(q.key); err != nil {
+		return err
+	}
 	// An account from before the binding was required can still get one.
 	bind := q.cfg.EAB && !m.OnlyReturnExisting && (old == nil || old.Binding == "")
 	if old != nil && (!bind || m.Binding == nil) {
@@ -124,7 +127,7 @@ func (q *request) newAccount(string, string) error {
 	got, created, err := q.store.CreateACMEAccount(ctx, q.c, a)
 	switch {
 	case errors.Is(err, store.ErrEABUsed):
-		return unauthorized("the key ID of the external account binding has been used")
+		return unauthorized("the key of the external account binding registers no more accounts")
 	case err != nil:
 		return err
 	case !created:
@@ -143,7 +146,7 @@ func compact(b json.RawMessage) string {
 }
 
 // binding checks an external account binding: signed with the MAC key of
-// an unused binding key of this connector, for this address and the
+// a binding key of this connector that registers accounts, for this address and the
 // account's key (RFC 8555, 7.3.4).
 func (q *request) binding(raw json.RawMessage) (*db.ACMEEABKey, error) {
 	if raw == nil {
@@ -166,6 +169,9 @@ func (q *request) binding(raw json.RawMessage) (*db.ACMEEABKey, error) {
 	if err != nil {
 		return nil, err
 	}
+	if k != nil && !k.Revoked.IsZero() {
+		return nil, unauthorized("the key of the external account binding was revoked")
+	}
 	// The same answer for unknown, used and wrong keys.
 	refused := unauthorized("the external account binding is not valid: unknown or used key ID, or wrong MAC key")
 	if k == nil || k.Secret == nil {
@@ -184,6 +190,9 @@ func (q *request) binding(raw json.RawMessage) (*db.ACMEEABKey, error) {
 		return nil, malformed("%v", err)
 	} else if err != nil {
 		return nil, refused
+	}
+	if k.Expired(q.h.now()) {
+		return nil, unauthorized("the key of the external account binding has expired")
 	}
 	return k, nil
 }
@@ -308,6 +317,9 @@ func (q *request) keyChange(string, string) error {
 	}
 	if old, err := acme.ParseJWK(m.OldKey); err != nil || old.Thumbprint != q.account.Thumbprint {
 		return malformed("the inner request names another old key")
+	}
+	if err := q.keyAllowed(k); err != nil {
+		return err
 	}
 	ctx := q.Context()
 	err = q.store.ChangeACMEKey(ctx, q.c, q.account, k.JSON, k.Thumbprint)

@@ -2,7 +2,6 @@ package web
 
 import (
 	"context"
-	"encoding/base64"
 	"errors"
 	"net/http"
 	"net/netip"
@@ -160,11 +159,11 @@ func (s *Server) acmeRoutes(m *http.ServeMux) {
 	m.HandleFunc("GET"+base+"orders/{uuid}/menu", s.acmeHandler(s.acmeOrder))
 	m.HandleFunc("POST"+base+"orders/{uuid}/{action}", s.acmeHandler(s.acmeOrderAction))
 	m.HandleFunc("POST"+base+"renew", s.acmeHandler(s.acmeRenew))
-	m.HandleFunc("GET"+base+"eab", s.acmeHandler(func(w http.ResponseWriter, r *http.Request, c *db.Connector) {
-		s.renderEAB(w, r, http.StatusOK, c, nil, "", "")
-	}))
+	m.HandleFunc("GET"+base+"eab", s.acmeHandler(s.acmeEABKeys))
 	m.HandleFunc("POST"+base+"eab", s.acmeHandler(s.acmeEABCreate))
-	m.HandleFunc("POST"+base+"eab/{uuid}/delete", s.acmeHandler(s.acmeEABDelete))
+	m.HandleFunc("GET"+base+"eab/{uuid}", s.acmeHandler(s.acmeEABKey))
+	m.HandleFunc("GET"+base+"eab/{uuid}/menu", s.acmeHandler(s.acmeEABKey))
+	m.HandleFunc("POST"+base+"eab/{uuid}/{action}", s.acmeHandler(s.acmeEABAction))
 }
 
 // renderACME renders a page of connector c, with the notice or error the
@@ -178,9 +177,9 @@ func (s *Server) renderACME(w http.ResponseWriter, r *http.Request, status int, 
 	q := r.URL.Query()
 	switch n := "acme.notice." + q.Get("notice"); n {
 	case "acme.notice.disabled", "acme.notice.enabled", "acme.notice.deleted", "acme.notice.accepted", "acme.notice.rejected",
-		"acme.notice.renew", "acme.notice.orderdeleted", "acme.notice.keydeleted", "acme.notice.proofdeactivated":
+		"acme.notice.renew", "acme.notice.orderdeleted", "acme.notice.keydeleted", "acme.notice.keychanged", "acme.notice.proofdeactivated":
 		p.Notice = n
-	case "acme.notice.revoked":
+	case "acme.notice.revoked", "acme.notice.keyrevoked":
 		p.Notice, p.NoticeArg = n, q.Get("n")
 	}
 	if q.Get("error") == "acme.error.state" {
@@ -575,48 +574,4 @@ func (s *Server) acmeOrderAction(w http.ResponseWriter, r *http.Request, c *db.C
 	if err == nil {
 		s.log.Info("ACME order changed", "db", ds.DBName, "label", c.Label, "order", o.UUID, "names", store.ACMENames(o.Names), "action", action)
 	}
-}
-
-// renderEAB shows a connector's binding keys; created and secret are a new
-// key, shown this once.
-func (s *Server) renderEAB(w http.ResponseWriter, r *http.Request, status int, c *db.Connector, created *db.ACMEEABKey, secret, errKey string) {
-	l, err := dbSession(r).Handle.DB.ACME().EABKeys(r.Context(), c.ID)
-	if err != nil {
-		s.fail(w, r, err)
-		return
-	}
-	cfg, _ := acme.Parse([]byte(c.Config))
-	s.renderACME(w, r, status, "acmeeab", "acme.eab.title", c, map[string]any{"Rows": l, "Created": created, "Secret": secret,
-		"Required": cfg.EAB, "FormError": errKey, "URL": s.acme.BaseURL(r) + acmeserver.PathPrefix + c.Label + "/directory"})
-}
-
-func (s *Server) acmeEABCreate(w http.ResponseWriter, r *http.Request, c *db.Connector) {
-	ds := dbSession(r)
-	name := strings.TrimSpace(r.PostFormValue("keyname"))
-	if name == "" || len(name) > 200 {
-		s.renderEAB(w, r, http.StatusBadRequest, c, nil, "", "acme.error.keyname")
-		return
-	}
-	k, secret, err := ds.Handle.CreateEABKey(r.Context(), c, name, ds.Keyring())
-	if err != nil {
-		s.fail(w, r, err)
-		return
-	}
-	s.log.Info("ACME binding key created", "db", ds.DBName, "label", c.Label, "key", k.UUID)
-	s.renderEAB(w, r, http.StatusOK, c, k, base64.RawURLEncoding.EncodeToString(secret), "")
-}
-
-func (s *Server) acmeEABDelete(w http.ResponseWriter, r *http.Request, c *db.Connector) {
-	ds := dbSession(r)
-	k, err := ds.Handle.DB.ACME().EABKey(r.Context(), c.ID, r.PathValue("uuid"))
-	if err != nil {
-		s.fail(w, r, err)
-		return
-	}
-	if k == nil {
-		http.NotFound(w, r)
-		return
-	}
-	err = ds.Handle.DeleteEABKey(r.Context(), c, k)
-	s.acmeDone(w, r, s.connectorPage(r, c)+"/eab", err, "keydeleted")
 }

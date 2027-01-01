@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
+	"strings"
 
 	"github.com/mailsvb/openkca/internal/db"
 	"github.com/mailsvb/openkca/internal/pki"
@@ -51,11 +53,25 @@ func describeProfile(p db.ACMEProfile, ca *db.Cert) string {
 }
 
 // profile finds the profile for a new order that asks for name, "" for
-// none.
+// none. A binding key may limit its accounts to some profiles: then the
+// default is the only one they may use, if it is not the connector's.
 func (q *request) profile(name string) (*db.ACMEProfile, error) {
 	def := q.c.DefaultProfile()
 	if def == nil {
 		return nil, unavailable()
+	}
+	if allowed := q.account.EABProfiles; len(allowed) > 0 {
+		switch {
+		case name != "" && q.hasProfiles():
+			if !slices.Contains(allowed, name) {
+				return nil, invalidProfile("the binding key of the account does not allow the profile %q, but %s", name, strings.Join(allowed, ", "))
+			}
+		case slices.Contains(allowed, def.Name):
+		case len(allowed) == 1 && q.hasProfiles():
+			name = allowed[0]
+		default:
+			return nil, invalidProfile("the binding key of the account does not allow the default profile: ask for one of %s", strings.Join(allowed, ", "))
+		}
 	}
 	if name == "" || !q.hasProfiles() {
 		if !q.usable(def.CAID) {

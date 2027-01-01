@@ -333,6 +333,7 @@ func (s *Server) routes() {
 	m.HandleFunc("POST /db/{name}/connectors/delete", s.requireServer(s.requireDB(s.connectorsDelete)))
 	m.HandleFunc("GET /db/{name}/connectors/{id}", s.requireServer(s.requireDB(s.connectorView)))
 	s.acmeRoutes(m)
+	s.blockedRoutes(m)
 	m.HandleFunc("GET /db/{name}/connectors/{id}/edit", s.requireServer(s.requireDB(s.connectorEdit)))
 	m.HandleFunc("POST /db/{name}/connectors/{id}/edit", s.requireServer(s.requireDB(s.connectorSave)))
 	m.HandleFunc("POST /db/{name}/connectors/{id}/toggle", s.requireServer(s.requireDB(s.connectorToggle)))

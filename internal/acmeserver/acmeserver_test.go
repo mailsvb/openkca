@@ -351,7 +351,7 @@ func TestExternalAccountBinding(t *testing.T) {
 	f.configure(func(c *acme.Config) { c.EAB = true })
 	newKey := func(name string) *client.ExternalAccountBinding {
 		t.Helper()
-		k, secret, err := f.d.Handle.CreateEABKey(ctx, f.c, name, f.d.Keyring())
+		k, secret, err := f.d.Handle.CreateEABKey(ctx, f.c, name, db.EABOptions{MaxAccounts: 1}, f.d.Keyring())
 		if err != nil {
 			t.Fatal(err)
 		}

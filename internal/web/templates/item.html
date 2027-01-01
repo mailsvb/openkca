@@ -7,6 +7,7 @@
   {{template "itemmenu" .}}
 </div>
 
+{{with $d.Blocked}}<p class="warn" role="note">{{T "blocked.note"}} <a href="/db/{{$db}}/blocked/{{.ID}}">{{T "rowmenu.details"}}</a></p>{{end}}
 {{if eq $d.Kind "cert"}}{{$c := $d.CertInfo}}
 <section class="card">
   <h2>{{T "overview.heading"}}</h2>
@@ -215,6 +216,7 @@
 <hr class="menu-sep">
 {{if and (eq $d.Kind "cert") $d.HasIssuer}}{{if $d.Status.Revoked}}<form method="post" action="/db/{{$db}}/item/{{$id}}/unrevoke">{{template "itemhidden" $}}<button type="submit" class="menu-item">{{template "icon" "refresh"}}{{T "actions.unrevoke"}}</button></form>
 {{else}}<a class="menu-item danger" href="/db/{{$db}}/item/{{$id}}?dialog=revoke" data-open-dialog="dlg-{{$p}}revoke">{{template "icon" "alert-circle"}}{{T "actions.revoke"}}</a>{{end}}{{end}}
+{{if and (or (eq $d.Kind "cert") (eq $d.Kind "key")) (not $d.Blocked)}}<a class="menu-item danger" href="/db/{{$db}}/item/{{$id}}?dialog=block" data-open-dialog="dlg-{{$p}}block">{{template "icon" "lock"}}{{T "blocked.block"}}</a>{{end}}
 <a class="menu-item danger" href="/db/{{$db}}/item/{{$id}}?dialog=delete" data-open-dialog="dlg-{{$p}}delete">{{template "icon" "trash"}}{{T "actions.delete.short"}}</a>
 {{end}}
 
@@ -317,10 +319,26 @@
         <select id="{{$p}}rv-reason" name="reason">{{range $d.Reasons}}<option value="{{.Code}}">{{T (print "reason." .Name)}}</option>{{end}}</select>
         <label for="{{$p}}rv-inval">{{T "rev.invaldate"}}</label>
         <input type="datetime-local" id="{{$p}}rv-inval" name="invaldate" value="{{$d.Now}}">
+        {{if not $d.Blocked}}<p class="muted small">{{T "blocked.revokehint"}}</p>{{end}}
+        {{if $d.SameKey}}<p>{{T "blocked.samekey" (len $d.SameKey)}}</p>
+        <ul class="small">{{range $d.SameKey}}<li><a href="/db/{{$db}}/item/{{.ID}}">{{.Name}}</a></li>{{end}}</ul>
+        <p><label><input type="checkbox" name="samekey" value="1"> {{T "blocked.samekey.revoke"}}</label></p>{{end}}
         <div class="dialog-actions"><button type="submit" class="secondary" formmethod="dialog" formnovalidate>{{T "dialog.cancel"}}</button><button type="submit" class="danger">{{T "actions.revoke"}}</button></div>
       </form>
 {{template "dialogfoot"}}
 {{end}}
+{{end}}
+{{if and (or (eq $d.Kind "cert") (eq $d.Kind "key")) (not $d.Blocked)}}
+{{template "dialoghead" (dict "ID" "block" "D" $d "Icon" "lock" "Title" "blocked.block" "Danger" true)}}
+      <form method="post" action="/db/{{$db}}/item/{{$id}}/block">
+        {{template "itemhidden" $}}
+        <p>{{T "blocked.block.help"}}</p>
+        {{if $d.KeyCerts}}<p>{{T "blocked.block.certs" (len $d.KeyCerts)}}</p>
+        <ul class="small">{{range $d.KeyCerts}}<li><a href="/db/{{$db}}/item/{{.ID}}">{{.Name}}</a></li>{{end}}</ul>
+        <p><label><input type="checkbox" name="revoke" value="1"> {{T "blocked.block.revoke"}}</label></p>{{end}}
+        <div class="dialog-actions"><button type="submit" class="secondary" formmethod="dialog">{{T "dialog.cancel"}}</button><button type="submit" class="danger">{{T "blocked.block"}}</button></div>
+      </form>
+{{template "dialogfoot"}}
 {{end}}
 {{template "dialoghead" (dict "ID" "delete" "D" $d "Icon" "trash" "Title" "actions.delete" "Danger" true)}}
       <form method="post" action="/db/{{$db}}/item/{{$id}}/delete">

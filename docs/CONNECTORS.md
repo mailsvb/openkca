@@ -65,6 +65,35 @@ so take P-384 or ML-DSA where you can choose.
 **A CA with a weak key** (RSA below 3072 bits, Ed25519, or a curve such as
 P-256) is marked in the form and on the connector's page. It keeps working.
 
+### Blocked keys
+
+A key that may be compromised gets no certificates any more. This counts for
+the whole database: EST and ACME connectors, the web UI, renewals, and the
+keys of ACME accounts. The message tells the client to make a new key.
+
+**A key is blocked**
+
+- automatically, when a certificate with it is revoked with the reason *Key
+  compromise* or *CA compromise*, in the web UI, by an ACME client, or in a CRL
+  you import;
+- by hand, with **Block key** in the menu of a certificate or key.
+  Certificates stay valid then, unless you tick the box to revoke them.
+
+**The list** is under *Blocked keys* on the Keys and Certificates pages. It
+shows when and why a key was blocked and which certificates have it. It
+outlives them: a key stays blocked when its certificates are deleted.
+
+**A CA whose key is blocked** issues nothing, and its connectors become
+inactive. It still signs CRLs and the certificate of its OCSP responder, so that
+others learn what is revoked.
+
+**To unblock a key**, open it in the list. Undoing the revocation that blocked
+it does the same. Both blocking and unblocking are in the audit log.
+
+> [!NOTE]
+> The update to this version blocks the keys of all certificates already
+> revoked as compromised.
+
 ### Certificates
 
 - **They start an hour before they are issued**, so that devices whose clocks
@@ -353,9 +382,28 @@ The connector's page counts them and leads to them, as does its row menu:
 - **Orders**: accept a pending order to issue without a proof (this is
   logged), reject it, or delete it.
 - **Binding keys (EAB)**: with *Accounts need a binding key* on, a client
-  registers only with a key ID and key you created. The key is shown once
-  and is good for one account. Accounts registered before this was switched
-  on are refused until they register again with a key.
+  registers only with a key ID and key you created. Accounts registered
+  before this was switched on are refused until they register again with a
+  key.
+
+A binding key can have a last day, a number of accounts, allowed names and
+allowed profiles; the [ACME guide](ACME.md#only-clients-you-invited) explains
+them. In detail:
+
+- **Accounts count when they register**, also if they are deleted later. When
+  the last one has registered, the key is erased and can register no more, so
+  its number of accounts cannot be raised; create another key.
+- **Names and profiles are checked with every new order** and, for names, with
+  every pre-authorization. Open orders keep what they were started with. They are
+  checked also when *Accounts need a binding key* is off again.
+- **With a single allowed profile**, clients that ask for none get that one.
+  With several, they get the connector's default, or have to ask for one if the
+  default is not among them.
+- **Revoking a key** blocks it and its accounts and ends their open orders. Such
+  an account cannot be enabled again, and a key that has accounts cannot be
+  deleted, so that the reason stays visible.
+- **Keys from earlier versions** stay as they are: good for one account, without
+  other limits.
 
 Orders and expired pre-authorizations are deleted after 90 days, orders not
 before their certificate has expired, and expired certificates go to the trash after 30 days. Both can be
