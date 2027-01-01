@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/url"
 	"os"
@@ -408,8 +409,13 @@ func TestSecurityKeyLogin(t *testing.T) {
 		return st, regexp.MustCompile(`"(challenge|id)":"[^"]*"`).ReplaceAllString(string(raw), "")
 	}
 	_, real := options("anna")
-	same := 0
-	for _, name := range []string{"admin", "nobody", "x", "y", "z"} {
+	// The made-up keys are one or, for every fourth name, two; which names
+	// have two differs from server to server.
+	same, names := 0, []string{"admin"}
+	for i := range 40 {
+		names = append(names, fmt.Sprintf("nobody%d", i))
+	}
+	for _, name := range names {
 		st, got := options(name)
 		if st != http.StatusOK {
 			t.Fatalf("%s: %d", name, st)
@@ -418,8 +424,8 @@ func TestSecurityKeyLogin(t *testing.T) {
 			same++
 		}
 	}
-	if same < 2 {
-		t.Errorf("the answer differs for users without a security key: %s", real)
+	if same < len(names)/4 {
+		t.Errorf("the answer differs for users without a security key, %d of %d are alike: %s", same, len(names), real)
 	}
 	if st, _ := options(" "); st != http.StatusBadRequest {
 		t.Errorf("without a username: %d", st)
