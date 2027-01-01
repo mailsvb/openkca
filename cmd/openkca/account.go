@@ -122,5 +122,6 @@ func setPassword(args []string) error {
 	if _, err := writeSettings(cur, cur.values, admin{cur.admin.username, auth.HashPassword(pw)}); err != nil {
 		return err
 	}
-	return afterSetup(path, !stdinIsTerminal())
+	restartNotice()
+	return nil
 }

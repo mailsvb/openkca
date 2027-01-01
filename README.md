@@ -26,48 +26,31 @@ the box. An existing `.xdb` database is imported on first login.
 
 ## Get it
 
-Grab a binary for Linux, Windows or macOS (Apple silicon) from the
-[releases page](https://github.com/mailsvb/openkca/releases), the Windows
-installer (`.msi`, runs OpenKCA as a service;
-[details](docs/INSTALLATION.md#windows-msi)), or install the rpm on
-openSUSE and SLES (Fedora and RHEL: see the
-[package page](https://mailsvb.github.io/openkca/)):
+OpenKCA is made to run as a container. The image is a minimal one built on
+`scratch`, for amd64 and arm64:
 
 ```sh
-sudo zypper addrepo https://mailsvb.github.io/openkca/rpm/openkca.repo
-sudo zypper refresh && sudo zypper install openkca
-sudo journalctl -u openkca | grep setup_token   # → https://<host>:9080/, enter the token
+docker run -d --name openkca --restart unless-stopped \
+  -p 9080:9080 -p 9081:9081 -v openkca:/var/lib/openkca \
+  --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges \
+  ghcr.io/mailsvb/openkca
+docker logs openkca                     # shows a one-time setup token
 ```
 
-The service is configured in `/var/lib/openkca/config.yaml`
-([details](docs/INSTALLATION.md#linux-rpm-package)).
+Open `https://<host>:9080/` and enter the token. The setup wizard asks for the
+administrator's username and password, HTTPS or plain HTTP and the host name
+for passkeys. The [installation guide](docs/INSTALLATION.md) has a Compose
+file and everything else.
 
-Or run the container image, a minimal one built on `scratch`
-([details](docs/INSTALLATION.md#container)):
+**Without a container**, take the single executable for Linux, Windows or
+macOS (Apple silicon) from the
+[releases page](https://github.com/mailsvb/openkca/releases) and start it. It
+keeps `config.yaml` and the folder `data` next to itself and prints the token
+to the console.
 
-```sh
-docker run -d --name openkca -p 9080:9080 -p 9081:9081 -v openkca:/var/lib/openkca \
-  --read-only --tmpfs /tmp --cap-drop ALL ghcr.io/mailsvb/openkca
-docker logs openkca                     # → https://<host>:9080/, enter the token
-```
-
-## Run it
-
-```sh
-./openkca                # first start: prints a setup token → https://localhost:9080/
-```
-
-The first start has no configuration yet: OpenKCA serves a setup wizard
-over HTTPS on port 9080 with a self-issued certificate and prints a
-one-time setup token to the console. Open `https://localhost:9080/` (or
-the machine's address from elsewhere) and paste the token. The wizard also
-asks for the administrator's username and password, HTTPS or plain HTTP and
-the host name for passkeys, writes
-`config.yaml` next to the binary (the CRL server on 9081, the data folder
-`data/` beside it), starts OpenKCA on the same port and sends the browser
-there. A `config.yaml` that is there already is used, also its certificate.
-Run `./openkca setup` to use your own certificate or change the
-ports later. Every setting is explained in `config.example.yaml`.
+**From an rpm or MSI:** there are no new ones after 0.27.1. Your data
+[moves into the container](docs/INSTALLATION.md#move-from-the-rpm-or-msi) in
+a few steps.
 
 > **Security note:** a database password in `config.yaml` is stored in plain
 > text and keeps that CA's keys unlocked while OpenKCA runs. Set one only for
@@ -78,7 +61,7 @@ ports later. Every setting is explained in `config.example.yaml`.
 | Document | Covers |
 | --- | --- |
 | [Features](docs/FEATURES.md) | everything OpenKCA does, database format |
-| [Installation](docs/INSTALLATION.md) | packages, first start, container, commands, backups |
+| [Installation](docs/INSTALLATION.md) | container, first start, moving from the rpm or MSI, commands, backups |
 | [Configuration](docs/CONFIGURATION.md) | `config.yaml` step by step: HTTPS, proxies, TLS, databases, CRLs and OCSP |
 | [ACME guide](docs/ACME.md) | automatic certificates step by step: certbot, Caddy, Traefik and others |
 | [Connectors](docs/CONNECTORS.md) | EST and ACME in detail |

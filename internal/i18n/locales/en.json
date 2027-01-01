@@ -4,7 +4,7 @@
   "setup.title": "First start",
   "setup.subtitle": "Finish the first start: create the administrator account and choose how OpenKCA is reached.",
   "setup.token": "Setup token",
-  "setup.token.help": "The one-time token the server printed to its console and log (journalctl -u openkca, docker logs).",
+  "setup.token.help": "The one-time token the server printed to its log (docker logs openkca) or console.",
   "setup.username": "Administrator's username",
   "setup.username.help": "You sign in with it. It can be changed later in your profile.",
   "setup.password": "Password",

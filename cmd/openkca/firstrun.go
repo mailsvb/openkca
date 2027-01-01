@@ -74,7 +74,7 @@ func applyFirstRun(path, username string, pw []byte, https bool, rpID string) er
 			// The account is written first and ends the first start.
 			f, err := os.OpenFile(path, os.O_WRONLY, 0)
 			if err != nil {
-				return fmt.Errorf("general.https cannot be set to %t: %w", https, withAdminHint(err))
+				return fmt.Errorf("general.https cannot be set to %t: %w", https, withAccessHint(err))
 			}
 			f.Close()
 		}

@@ -11,13 +11,11 @@ Requires Go 1.27 or later (the toolchain is downloaded automatically by older
 CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=$(cat VERSION)" -o openkca ./cmd/openkca
 ```
 
-A package build also sets the configuration file its service reads, so that
-`openkca setup` finds it without `--config` (`$VAR` and `${VAR}` are
-expanded at run time):
+The container image also sets the configuration file in the volume, so that
+`openkca setup` finds it without `--config`:
 
 ```sh
--X github.com/mailsvb/openkca/internal/config.packagedPath=/var/lib/openkca/config.yaml  # rpm
--X 'github.com/mailsvb/openkca/internal/config.packagedPath=${ProgramData}\OpenKCA\config.yaml'  # MSI
+-X github.com/mailsvb/openkca/internal/config.packagedPath=/var/lib/openkca/config.yaml
 ```
 
 ## Versions and releases
@@ -29,20 +27,20 @@ expanded at run time):
   `X.Y.Z` to build exactly that version, or leave it empty to increase the
   fix number of `VERSION` by one. The release is
   tested, built, tagged `v<version>` and published as a GitHub release with
-  the archives (Linux amd64 and arm64, Windows amd64, macOS arm64), the
-  signed rpm packages, the Windows MSI and their SHA-256 checksums;
-  `VERSION` on `main` is then set to the released version.
-- After a release the rpm repository on GitHub Pages
-  (`https://mailsvb.github.io/openkca/`) is rebuilt from the rpms of the
-  five newest releases by `packaging/repo/build.sh`, with `repomd.xml`
-  signed.
-- After a release, the container image `ghcr.io/mailsvb/openkca` is also
+  the executables (Linux amd64 and arm64, Windows amd64, macOS arm64) and
+  their SHA-256 checksums; `VERSION` on `main` is then set to the released
+  version.
+- After a release, the container image `ghcr.io/mailsvb/openkca` is
   built from the `Dockerfile` for linux/amd64 and arm64 and pushed with the
   tags `<version>`, `<major>.<minor>` and `latest`, an SBOM and a signed
   build provenance attestation. The Go version is the `toolchain` line of
   `go.mod` (the Dockerfile's `GO_VERSION` default is used by the test
   workflow, so keep it in step). A new GHCR package is private: make it
   public once under the package's settings.
+- `.github/workflows/test.yml` checks formatting and runs `go vet` and
+  `go test -race` on every push to `main`, and builds the container image,
+  runs its binary and waits for its health check. It also measures the
+  [test coverage](#test-coverage).
 
 The image holds only the static binary, an empty `/tmp`, the data volume
 `/var/lib/openkca` (owned by 1000:1000) and the licenses. `.dockerignore`
@@ -53,44 +51,9 @@ licenses into the build. Build it locally with BuildKit (`docker buildx`):
 docker build --build-arg VERSION=$(cat VERSION) -t openkca .
 ```
 
-The rpm package is described by `packaging/linux/nfpm.yaml` (built with
-[nfpm](https://nfpm.goreleaser.com)): the binary, the `openkca` systemd
-service running as the `openkca` user and `/var/lib/openkca`. On the first
-install the postinstall script writes no configuration: it starts the
-service, which serves the first-start setup wizard, and points to the
-wizard's address in the journal (an rpm scriptlet cannot ask questions).
-An upgrade from 0.13.0 or earlier moves `/etc/openkca` and the databases
-into place.
-
-The Windows MSI is described by `packaging/windows/openkca.wxs` and
-`ui.wxs` and built with [WiX](https://wixtoolset.org) v5 on a Windows
-runner: `openkca.exe` in `C:\Program Files\OpenKCA`, run as the `OpenKCA`
-service (LocalSystem) with its configuration and data in
-`C:\ProgramData\OpenKCA`, which only SYSTEM and Administrators can open.
-The first install asks for HTTPS, the TLS files, the ports and the server
-password and runs `openkca setup` with them (a deferred custom action that
-keeps its command line out of the log); upgrades skip the dialog and keep
-the configuration. The MSI is not code-signed, so SmartScreen warns about
-it. Build it on Windows with:
-
-```sh
-dotnet tool install --global wix --version 5.0.2
-for ext in UI Util Firewall; do wix extension add --global WixToolset.$ext.wixext/5.0.2; done
-wix build packaging/windows/openkca.wxs packaging/windows/ui.wxs -arch x64 \
-  -d Version=$(cat VERSION) -d BinDir=<folder with openkca.exe> -d RepoDir=. \
-  -ext WixToolset.UI.wixext -ext WixToolset.Util.wixext -ext WixToolset.Firewall.wixext \
-  -o openkca.msi
-```
-
-Releases need two repository secrets, the same as go-fs's:
-`PACKAGE_SIGNING_KEY`, the armored PGP private key
-(`gpg --armor --export-secret-keys <key id>`), and
-`PACKAGE_SIGNING_PASSPHRASE` if the key has one. GitHub Pages must be set to
-deploy from GitHub Actions (Settings → Pages → Source).
-- `.github/workflows/test.yml` checks formatting and runs `go vet` and
-  `go test -race` on every push to `main`, and builds the container image,
-  runs its binary and waits for its health check. It also measures the
-  [test coverage](#test-coverage).
+Up to 0.27.1 there were also rpm packages and a Windows MSI. Their repository
+on GitHub Pages (`https://mailsvb.github.io/openkca/`) still offers the last
+versions; nothing updates it any more.
 
 ## Private keys
 
@@ -141,8 +104,7 @@ OpenKCA's keys, encrypt to them, verify their signatures and import their
 revocation certificates, and read keys gpg generated in each export form.
 
 The tests of the command line start the server in the test's own process, type
-into a pseudo terminal and use a `systemctl` of their own, so they change
-nothing on the computer. Those that need file permissions are skipped for
+into a pseudo terminal. Those that need file permissions are skipped for
 root.
 
 ### Test coverage
@@ -158,8 +120,7 @@ tests run:
 
 The report is information only: a lower number does not fail the run. A
 statement counts as covered whichever package's test runs it. The tests run on
-Linux, so code only for Windows, such as the service in
-`cmd/openkca/service_windows.go`, is not in the number at all.
+Linux, so the little code only for other systems is not in the number.
 
 `packaging/coverage` writes the report. It is kept on the `coverage` branch, which
 has no sources and is not meant to be merged; `history.csv` there holds all
@@ -188,8 +149,7 @@ OpenKCA is under the BSD 3-Clause License (`LICENSE`).
 `THIRD_PARTY_LICENSES` holds the notices and licenses of third-party
 software such as [htmx](https://htmx.org), the
 [Inter](https://github.com/rsms/inter) font, the RC2 cipher, Go and all Go
-modules. The archives, the rpm, the MSI and the container image contain
-both files.
+modules. The archives and the container image contain both files.
 
 After changing a dependency or the Go version, write it anew; a test fails
 while it is out of date:

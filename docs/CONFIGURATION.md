@@ -24,9 +24,8 @@ Contents:
 
 ## The basics
 
-`config.yaml` is next to the program, or where your
-[package](INSTALLATION.md#choose-a-package) keeps it. The setup wizard writes
-it for you. This is a complete file for a home network:
+`config.yaml` is in the container's volume as `/var/lib/openkca/config.yaml`,
+or next to the executable. The setup wizard writes it for you. This is a complete file for a home network:
 
 ```yaml
 general:
@@ -383,21 +382,19 @@ creating the Background method again.
 
 ### The secret in a file of its own
 
-For a configuration that is read-only or not secret, such as in Kubernetes,
-with Docker secrets or with systemd:
+For a configuration that is read-only or not secret, such as with Docker
+secrets or in Kubernetes:
 
 ```yaml
 databases:
   - name: Home Lab CA
     path: homelab.okca
-    password_file: ${CREDENTIALS_DIRECTORY}/homelab
+    password_file: /run/secrets/homelab
 ```
 
-```ini
-# systemctl edit openkca
-[Service]
-LoadCredential=homelab:/etc/openkca/homelab.secret
-```
+With the executable in a systemd service of your own, the path
+`${CREDENTIALS_DIRECTORY}/homelab` reads a credential that the unit loads
+with `LoadCredential=homelab:/etc/openkca/homelab.secret`.
 
 OpenKCA never writes such a file. Give the database a password of its own for
 this (**Create → Password**), so that you can replace it alone. To turn the
@@ -619,9 +616,8 @@ data folder is always `data` next to `config.yaml`.
 
 ## When something does not work
 
-OpenKCA says at the start what is wrong: on the console, with
-`journalctl -u openkca`, `docker logs openkca`, or in the Windows Application
-event log.
+OpenKCA says at the start what is wrong: with `docker logs openkca`, or on the
+console.
 
 | What you see | What to do |
 | --- | --- |

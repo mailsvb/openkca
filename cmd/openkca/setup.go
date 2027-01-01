@@ -23,7 +23,8 @@ import (
 )
 
 // initialPassword is the file next to the configuration in which the rpm
-// package kept the random server password of the first install, up to 0.20.
+// package, which there was up to 0.27, kept the random server password of
+// the first install, up to 0.20.
 const initialPassword = "initial-password"
 
 // Names of the TLS files --copy-tls puts next to the configuration.
@@ -35,7 +36,7 @@ const (
 func stdinIsTerminal() bool { return term.IsTerminal(int(os.Stdin.Fd())) }
 
 // setupFlags are the answers given on the command line. With any of them
-// setup asks nothing, for installers and scripts.
+// setup asks nothing, for scripts.
 type setupFlags struct {
 	set           map[string]bool // the flags given
 	https         bool
@@ -73,9 +74,8 @@ func setup(args []string) error {
 		return err
 	}
 	_, statErr := os.Stat(path)
-	unattended := len(f.set) > 0
 	var changed bool
-	if unattended {
+	if len(f.set) > 0 {
 		changed, err = setupUnattended(path, f)
 	} else {
 		changed, err = runSetup(path)
@@ -83,37 +83,12 @@ func setup(args []string) error {
 	if err != nil || !changed || statErr != nil {
 		return err
 	}
-	return afterSetup(path, unattended)
-}
-
-// afterSetup restarts the service reading the configuration at path, if
-// there is one and the user agrees, so that the changes take effect.
-func afterSetup(path string, unattended bool) error {
-	return offerRestart(installedService(path), unattended)
-}
-
-// offerRestart is afterSetup for the service with this name, "" for none.
-func offerRestart(name string, unattended bool) error {
-	if name == "" {
-		fmt.Fprintln(os.Stderr, "Restart OpenKCA to apply the changes.")
-		return nil
-	}
-	hint := fmt.Sprintf("Restart the %s service to apply the changes: %s", name, restartCommand)
-	if unattended || !stdinIsTerminal() {
-		fmt.Fprintln(os.Stderr, hint)
-		return nil
-	}
-	restart, err := askYesNo(bufio.NewReader(os.Stdin), "Restart the "+name+" service now", true)
-	if err != nil || !restart {
-		fmt.Fprintln(os.Stderr, hint)
-		return nil
-	}
-	if err := restartService(name); err != nil {
-		return fmt.Errorf("restarting the %s service: %w", name, err)
-	}
-	fmt.Fprintf(os.Stderr, "Restarted the %s service.\n", name)
+	restartNotice()
 	return nil
 }
+
+// restartNotice follows a change a running server does not see.
+func restartNotice() { fmt.Fprintln(os.Stderr, "Restart OpenKCA to apply the changes.") }
 
 // current is a configuration file as setup finds it.
 type current struct {
@@ -134,7 +109,7 @@ func loadCurrent(path string) (*current, error) {
 		Listen: config.DefaultListen, CRLListen: config.DefaultCRLListen}}
 	accounts, err := auth.OpenUsers(filepath.Join(filepath.Dir(path), config.DataDirName))
 	if err != nil {
-		return nil, withAdminHint(err)
+		return nil, withAccessHint(err)
 	}
 	cur.accounts, cur.admin = accounts, currentAdmin(accounts, "")
 	b, err := os.ReadFile(path)
@@ -142,7 +117,7 @@ func loadCurrent(path string) (*current, error) {
 		return cur, nil
 	}
 	if err != nil {
-		return nil, withAdminHint(err)
+		return nil, withAccessHint(err)
 	}
 	c, err := config.Parse(b, filepath.Dir(path))
 	if err != nil {
@@ -159,10 +134,13 @@ func loadCurrent(path string) (*current, error) {
 	return cur, nil
 }
 
-// withAdminHint adds what to do to a permission error.
-func withAdminHint(err error) error {
+// accessHint is for the binary and for a folder mounted into the container.
+const accessHint = "the user OpenKCA runs as must be able to write the configuration file and its folder"
+
+// withAccessHint adds what to do to a permission error.
+func withAccessHint(err error) error {
 	if errors.Is(err, fs.ErrPermission) {
-		return fmt.Errorf("%w (%s)", err, adminHint)
+		return fmt.Errorf("%w (%s)", err, accessHint)
 	}
 	return err
 }
@@ -331,7 +309,7 @@ func setupUnattended(path string, f setupFlags) (bool, error) {
 		pw = []byte(strings.TrimRight(line, "\r\n"))
 	}
 	defer clear(pw)
-	// an empty -password, as an installer passes it, keeps the current one
+	// an empty -password, as a script may pass it, keeps the current one
 	switch {
 	case len(pw) > 0 || f.passwordStdin:
 		if len(pw) < auth.MinPassword {
@@ -347,7 +325,7 @@ func setupUnattended(path string, f setupFlags) (bool, error) {
 	if copyTLS {
 		dir := filepath.Dir(path)
 		if err := os.MkdirAll(dir, 0o700); err != nil {
-			return false, withAdminHint(err)
+			return false, withAccessHint(err)
 		}
 		if next.TLSCert, next.TLSKey, err = copyPair(dir, next.TLSCert, next.TLSKey); err != nil {
 			return false, err
@@ -401,7 +379,7 @@ func writeSettings(cur *current, next config.Settings, who admin) (bool, error) 
 	} else {
 		out = config.NewFile(next)
 		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-			return false, withAdminHint(err)
+			return false, withAccessHint(err)
 		}
 	}
 	c, err := config.Parse(out, filepath.Dir(path))
@@ -420,14 +398,14 @@ func writeSettings(cur *current, next config.Settings, who admin) (bool, error) 
 			if errors.Is(err, auth.ErrUsernameTaken) {
 				return false, fmt.Errorf("%w: %s", err, who.username)
 			}
-			return false, withAdminHint(err)
+			return false, withAccessHint(err)
 		}
 		fmt.Fprintf(os.Stderr, "Wrote the administrator account %q to %s\n", who.username, cur.accounts.Path())
 	}
 	// An existing file keeps its owner and mode.
 	if !bytes.Equal(out, cur.b) {
 		if err := config.WriteFile(path, out, false); err != nil {
-			return false, withAdminHint(err)
+			return false, withAccessHint(err)
 		}
 		fmt.Fprintln(os.Stderr, "Wrote", path)
 	}
@@ -567,7 +545,7 @@ func copyPair(dir, cert, key string) (string, string, error) {
 		// a new file: one there before may have been readable by others
 		os.Remove(dst)
 		if err := os.WriteFile(dst, b, 0o600); err != nil {
-			return "", "", withAdminHint(err)
+			return "", "", withAccessHint(err)
 		}
 		clear(b)
 		fmt.Fprintln(os.Stderr, "Copied", c[0], "to", dst)

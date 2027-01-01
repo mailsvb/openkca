@@ -2,7 +2,6 @@ package main
 
 import (
 	"errors"
-	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -194,53 +193,6 @@ func TestSetPassword(t *testing.T) {
 	wantError(t, "no file", setPassword([]string{"--config", filepath.Join(t.TempDir(), "c.yaml")}), "there is no configuration file")
 	os.WriteFile(path, []byte("nonsense: 1\n"), 0o600)
 	wantError(t, "broken file", command(args), "nonsense")
-}
-
-// TestOfferRestart uses a systemctl of its own, first in the PATH.
-func TestOfferRestart(t *testing.T) {
-	dir := t.TempDir()
-	log := filepath.Join(dir, "log")
-	systemctl := func(status int) {
-		t.Helper()
-		script := fmt.Sprintf("#!/bin/sh\necho \"$@\" >> %q\nexit %d\n", log, status)
-		if err := os.WriteFile(filepath.Join(dir, "systemctl"), []byte(script), 0o700); err != nil {
-			t.Fatal(err)
-		}
-	}
-	called := func() string { b, _ := os.ReadFile(log); os.Remove(log); return string(b) }
-	systemctl(0)
-	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
-
-	tt := newTerminal(t).run(func() error { return offerRestart("openkca", false) })
-	tt.answer("Restart the openkca service now? [Y/n]: ", "")
-	if err := tt.end(); err != nil || called() != "restart openkca\n" {
-		t.Errorf("restart: %v", err)
-	}
-	tt.expect("Restarted the openkca service.")
-	for _, no := range []string{"n", "^D"} {
-		tt.run(func() error { return offerRestart("openkca", false) }).answer("[Y/n]: ", no)
-		if err := tt.end(); err != nil || called() != "" {
-			t.Errorf("%s: %v", no, err)
-		}
-		tt.expect("sudo systemctl restart openkca")
-	}
-	if err := offerRestart("openkca", true); err != nil || called() != "" {
-		t.Errorf("unattended: %v", err)
-	}
-	tt.expect("sudo systemctl restart openkca")
-	systemctl(1)
-	tt.run(func() error { return offerRestart("openkca", false) }).answer("[Y/n]: ", "y")
-	wantError(t, "systemctl fails", tt.end(), "restarting the openkca service")
-
-	// This is no package build: no service is asked to restart.
-	for _, path := range []string{"", filepath.Join(dir, config.FileName)} {
-		if _, err := os.Stat("/etc/systemd/system/openkca.service"); err == nil {
-			t.Skip("OpenKCA is installed here")
-		}
-		if name := installedService(path); name != "" {
-			t.Errorf("%q belongs to %s", path, name)
-		}
-	}
 }
 
 // TestWithoutFolder: the folder the command was started in is gone.
