@@ -59,37 +59,36 @@ import (
 var version = "dev"
 
 func main() {
-	args := os.Args[1:]
+	if err := command(os.Args[1:]); err != nil {
+		fmt.Fprintln(os.Stderr, "openkca:", err)
+		os.Exit(1)
+	}
+}
+
+// command runs the command that args, the command line without the program's
+// name, asks for.
+func command(args []string) error {
 	if ran, err := runAsService(args); ran || err != nil {
-		if err != nil {
-			fmt.Fprintln(os.Stderr, "openkca:", err)
-			os.Exit(1)
-		}
-		return
+		return err
 	}
 	cmd := "serve"
 	if len(args) > 0 && (!strings.HasPrefix(args[0], "-") || args[0] == "--version" || args[0] == "-version") {
 		cmd, args = args[0], args[1:]
 	}
-	var err error
 	switch cmd {
 	case "serve":
-		err = serve(args)
+		return serve(args)
 	case "setup":
-		err = setup(args)
+		return setup(args)
 	case "set-password":
-		err = setPassword(args)
+		return setPassword(args)
 	case "healthcheck":
-		err = healthcheck(args)
+		return healthcheck(args)
 	case "version", "--version", "-version":
 		fmt.Println("openkca", version)
-	default:
-		err = fmt.Errorf("unknown command %q (use serve, setup, set-password, healthcheck or version)", cmd)
+		return nil
 	}
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "openkca:", err)
-		os.Exit(1)
-	}
+	return fmt.Errorf("unknown command %q (use serve, setup, set-password, healthcheck or version)", cmd)
 }
 
 func readPassword(prompt string) ([]byte, error) {

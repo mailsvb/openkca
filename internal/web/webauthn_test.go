@@ -2,6 +2,7 @@ package web
 
 import (
 	"bytes"
+	"cmp"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/hmac"
@@ -47,6 +48,7 @@ type softKey struct {
 	lazyPRF    bool   // evaluates the PRF only on assertions
 	noPRF      bool   // has no PRF at all
 	quiet      bool   // creates without user presence and verification (conditional create)
+	origin     string // of the page that uses the key, testOrigin if empty
 }
 
 // newMLDSAKey is a passkey with an ML-DSA-44 key.
@@ -128,8 +130,8 @@ func (k *softKey) authData(attested []byte) []byte {
 	return append(out, attested...)
 }
 
-func clientData(typ string, challenge protocol.URLEncodedBase64) []byte {
-	b, _ := json.Marshal(map[string]string{"type": typ, "challenge": b64u(challenge), "origin": testOrigin})
+func (k *softKey) clientData(typ string, challenge protocol.URLEncodedBase64) []byte {
+	b, _ := json.Marshal(map[string]string{"type": typ, "challenge": b64u(challenge), "origin": cmp.Or(k.origin, testOrigin)})
 	return b
 }
 
@@ -177,7 +179,7 @@ func (k *softKey) create(t *testing.T, raw []byte) []byte {
 	}
 	out, _ := json.Marshal(map[string]any{
 		"id": b64u(k.id), "rawId": b64u(k.id), "type": "public-key",
-		"response": map[string]any{"clientDataJSON": b64u(clientData("webauthn.create", opts.Response.Challenge)),
+		"response": map[string]any{"clientDataJSON": b64u(k.clientData("webauthn.create", opts.Response.Challenge)),
 			"attestationObject": b64u(att), "transports": []string{"usb"}},
 		"clientExtensionResults": exts,
 	})
@@ -199,7 +201,7 @@ func (k *softKey) get(t *testing.T, raw []byte) []byte {
 	if !allowed {
 		t.Fatal("the key is not among the allowed credentials")
 	}
-	cd := clientData("webauthn.get", opts.Response.Challenge)
+	cd := k.clientData("webauthn.get", opts.Response.Challenge)
 	ad := k.authData(nil)
 	resp := map[string]any{"clientDataJSON": b64u(cd), "authenticatorData": b64u(ad), "signature": b64u(k.sign(t, ad, cd))}
 	if k.userHandle != nil {
