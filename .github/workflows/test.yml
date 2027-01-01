@@ -50,6 +50,91 @@ jobs:
           done
           exit "$status"
 
+  # How much of the code the tests run: a summary on the run's page and the
+  # line-by-line report as an artifact. The tests run again without -race, as
+  # their counters would slow the job above down.
+  coverage:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      # without it the tests that compare against puttygen are skipped
+      - name: Install puttygen
+        run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends putty-tools
+
+      # acmetest only helps the tests
+      - name: Test
+        run: |
+          packages=$(go list ./cmd/... ./internal/... | grep -v '/acmetest$' | paste -sd, -)
+          go test -count=1 -coverpkg="$packages" -coverprofile=cover.out ./cmd/... ./internal/...
+
+      - name: Report
+        run: |
+          go run ./packaging/coverage summary cover.out coverage.json >> "$GITHUB_STEP_SUMMARY"
+          go tool cover -html=cover.out -o coverage.html
+
+      - uses: actions/upload-artifact@v7
+        with:
+          path: coverage.html
+          archive: false
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: coverage-numbers
+          path: coverage.json
+          if-no-files-found: error
+          retention-days: 7
+
+  # The badge and the page on the coverage branch. This job alone may write to
+  # the repository, so it runs no tests and no third-party code.
+  coverage-page:
+    needs: coverage
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: coverage-page
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: coverage-numbers
+
+      - name: Write the page
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git init -q page
+          git -C page remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          git -C page config credential.helper '!f() { echo username=x-access-token; echo "password=$GH_TOKEN"; }; f'
+          git -C page config user.name 'github-actions[bot]'
+          git -C page config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          # the first run creates the branch, on its own without the sources
+          if [ -n "$(git -C page ls-remote origin refs/heads/coverage)" ]; then
+            git -C page fetch -q --depth 1 origin coverage
+            git -C page checkout -q -b coverage FETCH_HEAD
+          else
+            git -C page checkout -q --orphan coverage
+          fi
+          go run ./packaging/coverage page coverage.json page
+          git -C page add README.md badge.svg history.csv
+          git -C page commit -q -m "Coverage of ${GITHUB_SHA::7}"
+          git -C page push -q origin coverage
+
   # The container image builds and its binary runs; a release pushes it.
   image:
     runs-on: ubuntu-latest

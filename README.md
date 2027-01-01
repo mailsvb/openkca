@@ -1,5 +1,7 @@
 # OpenKCA
 
+[![Test coverage](https://raw.githubusercontent.com/mailsvb/openkca/coverage/badge.svg)](https://github.com/mailsvb/openkca/tree/coverage)
+
 **Your own certificate authority, in one binary.**
 
 OpenKCA (Open Key and Certificate Authority) runs a complete
