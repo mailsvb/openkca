@@ -7,143 +7,19 @@ The settings in `config.yaml` have a [guide of their own](CONFIGURATION.md).
 
 Contents:
 
-1. [Choose a package](#choose-a-package)
+1. [Container](#container)
 2. [First start](#first-start)
-3. [Linux: rpm package](#linux-rpm-package)
-4. [Windows: MSI](#windows-msi)
-5. [Container](#container)
-6. [Commands](#commands)
-7. [Users and forgotten passwords](#users-and-forgotten-passwords)
-8. [Data folder and backups](#data-folder-and-backups)
-9. [Updates from old versions](#updates-from-old-versions)
+3. [Executable](#executable)
+4. [Move from the rpm or MSI](#move-from-the-rpm-or-msi)
+5. [Commands](#commands)
+6. [Users and forgotten passwords](#users-and-forgotten-passwords)
+7. [Data folder and backups](#data-folder-and-backups)
+8. [Updates from old versions](#updates-from-old-versions)
 
-## Choose a package
-
-| You have | Take | Configuration file |
-| --- | --- | --- |
-| openSUSE, SLES, Fedora, RHEL | the [rpm](#linux-rpm-package), runs as a service | `/var/lib/openkca/config.yaml` |
-| Windows | the [MSI](#windows-msi), runs as a service | `C:\ProgramData\OpenKCA\config.yaml` |
-| Docker, Podman, Kubernetes | the [container image](#container) | `/var/lib/openkca/config.yaml` in the volume |
-| anything else, or just a try | the single binary | `config.yaml` next to it |
-
-All of them are in the [README](../README.md#get-it). Everything OpenKCA
-stores is in the folder `data` next to the configuration file.
-
-## First start
-
-```mermaid
-flowchart LR
-    A[Start OpenKCA] --> B[Copy the setup token<br/>from the console or log]
-    B --> C[Open https://host:9080<br/>and paste it]
-    C --> D[Choose a password<br/>and HTTPS or HTTP]
-    D --> E[Sign in]
-```
-
-Without an administrator account OpenKCA serves a **setup wizard**, always
-over HTTPS. It asks for a one-time **setup token**, so that nobody else can
-take over a new installation:
-
-| Started as | Where the token is |
-| --- | --- |
-| binary | on the console |
-| rpm | `sudo journalctl -u openkca \| grep setup_token` |
-| container | `docker logs openkca` |
-
-The browser warns about the self-issued certificate once. Then the wizard
-asks for:
-
-| Question | Answer |
-| --- | --- |
-| Username | `admin`, unless you change it |
-| Password | at least 8 characters |
-| HTTPS or HTTP | HTTPS, unless a TLS proxy such as nginx or Traefik is in front |
-| Host name for passkeys | optional: the name you open OpenKCA with, such as `ca.example.org`. An IP address does not work |
-
-**Apply** writes the account and `config.yaml` and starts OpenKCA on the same
-port. The browser follows after a few seconds.
-
-> [!TIP]
-> The link `https://<host>:9080/setup?token=…` fills in the token.
-
-### With a prepared configuration file
-
-You can write `config.yaml` first, with everything you need. As long as there
-is no administrator, the wizard still appears, on the port in
-`general.listen`. It changes only `general.https`, and only if you choose
-otherwise; the host name for passkeys is then a matter of the file.
-
-What it offers depends on your
-[certificate settings](CONFIGURATION.md#https-with-your-own-certificate):
-
-| The certificate is | The wizard |
-| --- | --- |
-| valid | uses it already and suggests HTTPS |
-| faulty | does not offer HTTPS and says what is wrong. Correct the file and **check again**, or go on with HTTP |
-| not set | uses the self-issued one, and suggests HTTPS if `https` is `true` |
-
-If you choose HTTP, the self-issued certificate is deleted. If the folder of
-the configuration file cannot be written, OpenKCA stops with an error.
-
-## Linux: rpm package
-
-The rpm runs OpenKCA as the service `openkca`, under a user of the same name.
-The first start shows the [setup wizard](#first-start) on
-`https://<host>:9080/`.
-
-| Path | What |
-| --- | --- |
-| `/var/lib/openkca/config.yaml` | configuration, kept on updates |
-| `/var/lib/openkca/data/` | data folder |
-| `/usr/share/doc/openkca/` | `config.example.yaml` and these documents |
-
-| To | Run |
-| --- | --- |
-| restart after a change of the file | `sudo systemctl restart openkca` |
-| change ports, administrator or HTTPS | `sudo openkca setup`, which offers to restart |
-| set everything up without the browser | `sudo -u openkca openkca setup`, then restart |
-| read the log | `sudo journalctl -u openkca` |
-
-> [!IMPORTANT]
-> The service may write only to `/var/lib/openkca` and sees nothing under
-> `/home` and `/root`. Certificate files must be somewhere else, and the user
-> `openkca` must be able to read them.
-
-## Windows: MSI
-
-The installer asks for HTTPS, the certificate and key, the ports and the
-administrator's password. The username is `admin`; change it later on the
-Profile page. Clear the box for HTTPS if a TLS proxy is in front, and leave
-the certificate empty for a self-issued one.
-
-| Path | What |
-| --- | --- |
-| `C:\Program Files\OpenKCA\` | `openkca.exe`, `config.example.yaml` and these documents |
-| `C:\ProgramData\OpenKCA\config.yaml` | configuration, kept on updates |
-| `C:\ProgramData\OpenKCA\tls.crt`, `tls.key` | the certificate and key from the installation |
-| `C:\ProgramData\OpenKCA\data\` | data folder |
-
-- **To change settings**, run `"C:\Program Files\OpenKCA\openkca.exe" setup`
-  in a terminal opened as Administrator. It offers to restart the service.
-- **Messages** are in the Application event log, source `OpenKCA`.
-- **`C:\ProgramData\OpenKCA`** can be opened by SYSTEM and administrators
-  only. It stays when OpenKCA is removed.
-- The installer opens the Windows Firewall for OpenKCA. The service restarts
-  by itself after a failure.
-- The MSI is not code-signed, so SmartScreen asks before it runs.
-
-### Without questions
-
-```bat
-msiexec /i openkca_X.Y.Z_windows_amd64.msi /qn OKCA_PASSWORD=... OKCA_HTTPS=1 OKCA_PORT=9443
-```
-
-| Property | Default | Meaning |
-| --- | --- | --- |
-| `OKCA_PASSWORD` | | at least 8 characters, no `"`, not ending in `\` |
-| `OKCA_HTTPS` | `0` | `1` for HTTPS |
-| `OKCA_PORT` | `9080` | web UI |
-| `OKCA_CRL_PORT` | `9081` | CRL server, `0` turns it off |
-| `OKCA_TLS_CERT`, `OKCA_TLS_KEY` | | full paths of PEM files |
+OpenKCA is made for a [container](#container) on Linux, with Docker, Podman or
+Kubernetes. To try it, or where there is no Docker, take the
+[executable](#executable). Everything OpenKCA stores is in the folder `data`
+next to its configuration file.
 
 ## Container
 
@@ -174,7 +50,7 @@ docker run -d --name openkca --restart unless-stopped \
   ghcr.io/mailsvb/openkca:X.Y.Z
 ```
 
-Then follow the [first start](#first-start).
+Now follow the [first start](#first-start).
 
 | Path in the volume | What |
 | --- | --- |
@@ -237,6 +113,154 @@ gh attestation verify oci://ghcr.io/mailsvb/openkca:X.Y.Z --owner mailsvb
 
 This checks that the image was built by this repository's release workflow.
 
+## First start
+
+```mermaid
+flowchart LR
+    A[Start OpenKCA] --> B[Copy the setup token<br/>from the console or log]
+    B --> C[Open https://host:9080<br/>and paste it]
+    C --> D[Choose a password<br/>and HTTPS or HTTP]
+    D --> E[Sign in]
+```
+
+Without an administrator account OpenKCA serves a **setup wizard**, always
+over HTTPS. It asks for a one-time **setup token**, so that nobody else can
+take over a new installation:
+
+| Started as | Where the token is |
+| --- | --- |
+| container | `docker logs openkca` |
+| executable | on the console |
+
+The browser warns about the self-issued certificate once. Then the wizard
+asks for:
+
+| Question | Answer |
+| --- | --- |
+| Username | `admin`, unless you change it |
+| Password | at least 8 characters |
+| HTTPS or HTTP | HTTPS, unless a TLS proxy such as nginx or Traefik is in front |
+| Host name for passkeys | optional: the name you open OpenKCA with, such as `ca.example.org`. An IP address does not work |
+
+**Apply** writes the account and `config.yaml` and starts OpenKCA on the same
+port. The browser follows after a few seconds.
+
+> [!TIP]
+> The link `https://<host>:9080/setup?token=…` fills in the token.
+
+### With a prepared configuration file
+
+You can write `config.yaml` first, with everything you need. As long as there
+is no administrator, the wizard still appears, on the port in
+`general.listen`. It changes only `general.https`, and only if you choose
+otherwise; the host name for passkeys is then a matter of the file.
+
+What it offers depends on your
+[certificate settings](CONFIGURATION.md#https-with-your-own-certificate):
+
+| The certificate is | The wizard |
+| --- | --- |
+| valid | uses it already and suggests HTTPS |
+| faulty | does not offer HTTPS and says what is wrong. Correct the file and **check again**, or go on with HTTP |
+| not set | uses the self-issued one, and suggests HTTPS if `https` is `true` |
+
+If you choose HTTP, the self-issued certificate is deleted. If the folder of
+the configuration file cannot be written, OpenKCA stops with an error.
+
+## Executable
+
+For Linux (amd64 and arm64), Windows (amd64) and macOS (Apple silicon) the
+[releases page](https://github.com/mailsvb/openkca/releases) has an archive
+with one executable, which needs nothing else:
+
+```sh
+./openkca
+```
+
+It keeps `config.yaml` and the folder `data` next to itself, or where
+`--config FILE` says. It stops when you close the terminal; to have it start
+with the computer, run it as a service with the means of your system. The
+automatic tests run on Linux only.
+
+## Move from the rpm or MSI
+
+OpenKCA 0.27.1 was the last version with an rpm and an MSI. They keep running
+but get no updates, also none for security. Your databases, users,
+certificates and settings move into the container as they are:
+
+```mermaid
+flowchart LR
+    A[Stop the service] --> B[Copy its folder]
+    B --> C[Give the copy<br/>to user 1000]
+    C --> D[Start the container<br/>with the copy]
+    D --> E[Sign in and check]
+    E --> F[Remove the package]
+```
+
+### From the rpm
+
+Version 0.13 or older? Update the rpm to 0.27.1 first, which moves its files
+to where they are now. Then:
+
+```sh
+# 1. stop the service and copy its folder
+sudo systemctl disable --now openkca
+sudo cp -a /var/lib/openkca /srv/openkca
+sudo chown -R 1000:1000 /srv/openkca
+
+# 2. start the container with the copy
+docker run -d --name openkca --restart unless-stopped \
+  -p 9080:9080 -p 9081:9081 -v /srv/openkca:/var/lib/openkca \
+  --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges \
+  ghcr.io/mailsvb/openkca:X.Y.Z
+docker logs openkca
+```
+
+The address, the certificate and the logins stay the same. Sign in, open a
+database, and then remove the package:
+
+```sh
+sudo zypper remove openkca && sudo zypper removerepo openkca     # dnf remove openkca
+```
+
+That leaves the old folder `/var/lib/openkca`. Delete it once you are sure that
+everything works: it holds your keys.
+
+### From the MSI
+
+1. Stop the service **OpenKCA** and copy `C:\ProgramData\OpenKCA` to the
+   computer with Docker, here as `/srv/openkca`.
+2. Run `sudo chown -R 1000:1000 /srv/openkca`.
+3. If you use your own certificate, its path is still the one on Windows.
+   Correct it:
+
+   ```sh
+   docker run --rm -v /srv/openkca:/var/lib/openkca ghcr.io/mailsvb/openkca:X.Y.Z \
+     setup --tls-cert /var/lib/openkca/tls.crt --tls-key /var/lib/openkca/tls.key
+   ```
+
+4. Start the container as above, sign in, and then uninstall OpenKCA on
+   Windows. `C:\ProgramData\OpenKCA` stays there until you delete it.
+
+### What to look at
+
+| If you had | Do this |
+| --- | --- |
+| other ports in `config.yaml` | map these, for instance `-p 9443:9443` |
+| certificate files outside of the folder | mount them too, or copy them in with [`setup --copy-tls`](#setup-without-the-browser) |
+| a database outside of the folder | move it to `data` and correct its `path` |
+| a TLS proxy | add the Docker network to [`trusted_proxies`](CONFIGURATION.md#behind-a-tls-proxy) |
+| a `password_file` from systemd | mount the file and enter its path |
+| OpenKCA on another computer | point its host name to the new one: clients, and the CRL addresses in certificates, know that name |
+| SELinux (Fedora, RHEL) | write `:Z` after the volume: `/srv/openkca:/var/lib/openkca:Z` |
+
+`permission denied` in the log means that the copy does not belong to user
+`1000`.
+
+> [!IMPORTANT]
+> Never run both on the same folder, and do not go on with the old one after
+> the move: certificates issued there would be missing in the other.
+
 ## Commands
 
 | Command | What it does |
@@ -247,8 +271,9 @@ This checks that the image was built by this repository's release workflow.
 | `openkca healthcheck` | checks that the server answers; exit status 0 or 1 |
 | `openkca version` | prints the version |
 
-All but the last take `--config FILE`. Without it they use the package's file,
-or `config.yaml` next to the program.
+All but the last take `--config FILE`. Without it they use
+`/var/lib/openkca/config.yaml` in the container, otherwise `config.yaml` next
+to the program.
 
 ### `setup` in scripts
 
@@ -271,8 +296,8 @@ echo "$PASSWORD" | openkca setup --https=true --port 9443 --password-stdin
 | `--password P` | the password; other programs on the machine can see it |
 
 `setup` changes only these lines of the file and keeps the rest, comments
-included. It offers to restart the service of the rpm and the MSI; otherwise
-restart OpenKCA yourself.
+included. Restart OpenKCA afterwards, in the container with
+`docker restart openkca`.
 
 ## Users and forgotten passwords
 
