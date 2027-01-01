@@ -291,6 +291,7 @@ func setupUnattended(path string, f setupFlags) (bool, error) {
 		return false, errors.New("the web UI and the CRL server need different ports")
 	}
 
+	copyTLS := false
 	tlsGiven := f.set["tls-cert"] || f.set["tls-key"] || f.set["copy-tls"]
 	switch {
 	case tlsGiven && !next.HTTPS:
@@ -304,11 +305,7 @@ func setupUnattended(path string, f setupFlags) (bool, error) {
 			if cert, key, err = checkPair(cert, key); err != nil {
 				return false, err
 			}
-			if f.copyTLS {
-				if cert, key, err = copyPair(filepath.Dir(path), cert, key); err != nil {
-					return false, err
-				}
-			}
+			copyTLS = f.copyTLS
 		}
 		next.TLSCert, next.TLSKey = cert, key
 	}
@@ -341,6 +338,16 @@ func setupUnattended(path string, f setupFlags) (bool, error) {
 		}
 	case who.hash == "" && !cur.accounts.Exists():
 		return false, errors.New("the administrator has no password yet: give one with -password-stdin or -password")
+	}
+	// Last, as the files there may be in use.
+	if copyTLS {
+		dir := filepath.Dir(path)
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return false, withAdminHint(err)
+		}
+		if next.TLSCert, next.TLSKey, err = copyPair(dir, next.TLSCert, next.TLSKey); err != nil {
+			return false, err
+		}
 	}
 	return writeSettings(cur, next, who)
 }
