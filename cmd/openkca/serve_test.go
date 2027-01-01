@@ -102,12 +102,16 @@ func (s *server) stop() {
 	}
 }
 
-// wants checks that the log has each text.
+// wants checks that the log has each text, which may take a moment to get
+// through the pipe.
 func (s *server) wants(texts ...string) {
 	s.t.Helper()
 	for _, w := range texts {
-		if !strings.Contains(s.log.String(), w) {
-			s.t.Errorf("no %q in the log:\n%s", w, s.log.String())
+		for end := time.Now().Add(10 * time.Second); !strings.Contains(s.log.String(), w); time.Sleep(time.Millisecond) {
+			if time.Now().After(end) {
+				s.t.Errorf("no %q in the log:\n%s", w, s.log.String())
+				break
+			}
 		}
 	}
 }
@@ -400,6 +404,7 @@ func TestServeFirstStart(t *testing.T) {
 	s = startServer(t, path, "https://"+addr+"/setup")
 	// The file is being edited.
 	os.WriteFile(path, []byte("general: [\n"), 0o600)
+	s.wants("setup_token=")
 	m := tokenRE.FindStringSubmatch(s.log.String())
 	if m == nil {
 		t.Fatalf("no token:\n%s", s.log.String())
@@ -479,6 +484,12 @@ func TestFirstRunSlowBrowser(t *testing.T) {
 	defer slow.Close()
 	fmt.Fprintf(slow, "POST /setup HTTP/1.1\r\nHost: x\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: 100\r\n\r\ntoken=")
 	time.Sleep(200 * time.Millisecond) // until it is being read
+	for range 500 {
+		if strings.Contains(logged.String(), "setup_token=") {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
 	token := tokenRE.FindStringSubmatch(logged.String())[1]
 	res, err := client.PostForm("https://"+addr+"/setup", url.Values{"token": {token}, "username": {"sven"},
 		"password": {"correct horse"}, "password2": {"correct horse"}, "scheme": {"http"}})
