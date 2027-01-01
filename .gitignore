@@ -3,3 +3,6 @@
 .openkca/
 /build/
 /pkg/
+/cover.out
+/coverage.html
+/coverage.json

@@ -89,7 +89,8 @@ Releases need two repository secrets, the same as go-fs's:
 deploy from GitHub Actions (Settings → Pages → Source).
 - `.github/workflows/test.yml` checks formatting and runs `go vet` and
   `go test -race` on every push to `main`, and builds the container image,
-  runs its binary and waits for its health check.
+  runs its binary and waits for its health check. It also measures the
+  [test coverage](#test-coverage).
 
 ## Private keys
 
@@ -138,6 +139,32 @@ Some tests compare against the `openssl`, `ssh-keygen`, `puttygen`
 skipped where those are missing. The OpenPGP tests have gpg import
 OpenKCA's keys, encrypt to them, verify their signatures and import their
 revocation certificates, and read keys gpg generated in each export form.
+
+### Test coverage
+
+After every push to `main`, the Test workflow measures which statements the
+tests run:
+
+- **The badge in the README** opens the
+  [report](https://github.com/mailsvb/openkca/tree/coverage): the total, its
+  history, all packages, and the files with the most statements no test runs.
+- **The page of each test run** shows the same tables. Under *Artifacts* it
+  has `coverage.html`, which marks every line (kept for 90 days).
+
+The report is information only: a lower number does not fail the run. A
+statement counts as covered whichever package's test runs it.
+
+`packaging/coverage` writes the report. It is kept on the `coverage` branch, which
+has no sources and is not meant to be merged; `history.csv` there holds all
+measurements. To measure on your own computer:
+
+```sh
+packages=$(go list ./cmd/... ./internal/... | grep -v '/acmetest$' | paste -sd, -)
+go test -coverpkg="$packages" -coverprofile=cover.out ./cmd/... ./internal/...
+go tool cover -html=cover.out
+```
+
+### Test databases
 
 `testdata/xdb/` holds `.xdb` databases for the import, generated and
 crafted variants (old password hashes, a legacy 3DES key, a key with its own
