@@ -349,8 +349,7 @@ func run(ctx context.Context, cfg *config.Config, log *slog.Logger) error {
 	if addr := cfg.EST.Listen; addr != "" {
 		estSrv = &http.Server{Addr: addr, Handler: srv.ESTHandler(), ReadHeaderTimeout: 10 * time.Second,
 			ReadTimeout: time.Minute, IdleTimeout: 2 * time.Minute, MaxHeaderBytes: 64 << 10,
-			TLSConfig: &tls.Config{MinVersion: tls.VersionTLS12, GetCertificate: certs.GetCertificate,
-				ClientAuth: tls.RequestClientCert}}
+			TLSConfig: certs.TLSConfig(tls.RequestClientCert)}
 		go func() {
 			if err := estSrv.ListenAndServeTLS("", ""); !errors.Is(err, http.ErrServerClosed) {
 				errc <- fmt.Errorf("EST server: %w", err)
@@ -370,7 +369,7 @@ func run(ctx context.Context, cfg *config.Config, log *slog.Logger) error {
 		MaxHeaderBytes:    64 << 10,
 	}
 	if g.TLS() {
-		hs.TLSConfig = &tls.Config{MinVersion: tls.VersionTLS12, GetCertificate: certs.GetCertificate}
+		hs.TLSConfig = certs.TLSConfig(tls.NoClientCert)
 		go func() { errc <- hs.ListenAndServeTLS("", "") }()
 		attrs = append(attrs, "scheme", "https")
 		attrs = append(attrs, certs.Describe()...)

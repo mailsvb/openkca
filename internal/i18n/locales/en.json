@@ -1592,6 +1592,8 @@
   "connector.enabled": "Enabled",
   "connector.disabled": "Disabled",
   "connector.ca.unusable": "cannot be used",
+  "connector.ca.weak": "weak key",
+  "connector.ca.weak.note": "These CAs have a key that is considered weak today: %s. P-384, RSA with 3072 bits and ML-DSA are stronger. Everything keeps working; replace such a CA when you can.",
   "connector.auth": "Authentication",
   "connector.user": "User name",
   "connector.password": "Password",

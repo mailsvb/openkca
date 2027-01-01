@@ -161,8 +161,10 @@ const (
 func Default() Rules {
 	return Rules{
 		Keys: KeyRules{
-			RSAMinBits: 2048,
+			RSAMinBits: 3072,
+			// P-256 is what most clients make unless told otherwise.
 			ECCurves:   []string{"P-256", "P-384"},
+			MLDSA:      []string{"ML-DSA-44", "ML-DSA-65", "ML-DSA-87"},
 			MinCSRHash: "SHA-256",
 		},
 		Subject: SubjectRules{

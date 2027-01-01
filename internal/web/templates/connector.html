@@ -29,6 +29,7 @@
 {{with .Data.Stopped}}<p class="warn" role="note">{{T "connector.profiles.stopped" .}}</p>{{end}}
 {{if .Data.TypedURLs}}<p class="warn" role="note">{{T "connector.profiles.typedurls"}}</p>{{end}}
 {{if .Data.NoKeyID}}<p class="warn" role="note">{{T "connector.profiles.nokeyid"}}</p>{{end}}
+{{with .Data.WeakCAs}}<p class="warn" role="note">{{T "connector.ca.weak.note" .}}</p>{{end}}
 {{if .Data.PublicDNS}}<p class="warn" role="note">{{T "connector.acme.publicdns"}}</p>{{end}}
 
 <section class="card" id="endpoint" aria-labelledby="endpoint-h">

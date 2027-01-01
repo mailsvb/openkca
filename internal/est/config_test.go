@@ -71,9 +71,17 @@ func TestConfigJSON(t *testing.T) {
 	}
 }
 
+// storedConfig is what storedDefault holds: a connector from when new ones
+// took RSA from 2048 bits and no ML-DSA keys. An update keeps that.
+func storedConfig() Config {
+	c := testConfig()
+	c.Keys.RSAMinBits, c.Keys.MLDSA = 2048, nil
+	return c
+}
+
 // TestStoredFormat keeps the stored JSON as it is: databases hold it.
 func TestStoredFormat(t *testing.T) {
-	b, err := testConfig().Marshal()
+	b, err := storedConfig().Marshal()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -89,8 +97,8 @@ func TestUpgrade(t *testing.T) {
 		t.Fatal(old)
 	}
 	c, err := Parse([]byte(old))
-	if err != nil || !reflect.DeepEqual(c, testConfig()) {
-		t.Errorf("%v\n got %+v\nwant %+v", err, c, testConfig())
+	if err != nil || !reflect.DeepEqual(c, storedConfig()) {
+		t.Errorf("%v\n got %+v\nwant %+v", err, c, storedConfig())
 	}
 	// 0 is a choice, which stays.
 	c.Backdate = 0

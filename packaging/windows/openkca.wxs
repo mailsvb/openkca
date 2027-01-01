@@ -85,13 +85,22 @@
         <File Name="THIRD_PARTY_LICENSES.txt" Source="$(RepoDir)\THIRD_PARTY_LICENSES" />
       </Component>
       <Component Directory="DOCSFOLDER">
+        <File Source="$(RepoDir)\docs\ACME.md" />
+      </Component>
+      <Component Directory="DOCSFOLDER">
         <File Source="$(RepoDir)\docs\CONFIGURATION.md" />
+      </Component>
+      <Component Directory="DOCSFOLDER">
+        <File Source="$(RepoDir)\docs\CONNECTORS.md" />
       </Component>
       <Component Directory="DOCSFOLDER">
         <File Source="$(RepoDir)\docs\DEVELOPMENT.md" />
       </Component>
       <Component Directory="DOCSFOLDER">
         <File Source="$(RepoDir)\docs\FEATURES.md" />
+      </Component>
+      <Component Directory="DOCSFOLDER">
+        <File Source="$(RepoDir)\docs\INSTALLATION.md" />
       </Component>
       <Component Directory="DOCSFOLDER">
         <File Source="$(RepoDir)\docs\SECURITY.md" />

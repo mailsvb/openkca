@@ -35,8 +35,9 @@ import (
 // PathPrefix is where the connectors are served.
 const PathPrefix = "/acme/"
 
-// maxBody limits a request body.
-const maxBody = 64 << 10
+// maxBody limits a request body. A request for a certificate with
+// an SLH-DSA key has up to 50 KB before its encodings.
+const maxBody = 256 << 10
 
 // Options configure a Handler. The request functions come from the web
 // server, which knows the trusted proxies.

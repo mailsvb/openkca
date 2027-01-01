@@ -152,15 +152,26 @@ func caChoices(t func(string, ...any) string, snap *db.Snapshot, own int64) []ch
 	}
 	var out []choice
 	for _, c := range store.ConnectorCAs(snap, time.Now()) {
-		out = append(out, choice{ID: c.ID, Label: label(c)})
+		out = append(out, choice{ID: c.ID, Label: label(c), Weak: weakKey(c)})
 	}
 	if slices.ContainsFunc(out, func(c choice) bool { return c.ID == own }) {
 		return out
 	}
 	if ca := certByID(snap, own); ca != nil {
-		return append(out, choice{ID: own, Label: label(ca), Note: "unusable"})
+		return append(out, choice{ID: own, Label: label(ca), Note: "unusable", Weak: weakKey(ca)})
 	}
 	return append(out, choice{ID: own, Label: t("connector.ca.none")})
+}
+
+// weakKey reports whether a CA's key is weaker than it should be today.
+func weakKey(c *db.Cert) bool {
+	x, err := pki.ParseCertificate(c.DER)
+	return err == nil && pki.DescribePublicKey(x.RawSubjectPublicKeyInfo).Weak()
+}
+
+// weakCAs names the CAs of a connector with a weak key, each once.
+func weakCAs(snap *db.Snapshot, c *db.Connector) string {
+	return caNames(snap, c, weakKey)
 }
 
 func (f *connectorForm) profileTabs(t func(string, ...any) string, snap *db.Snapshot) []profileTab {
@@ -213,6 +224,11 @@ func lifetimeText(t func(string, ...any) string, v tmpl.Validity) string {
 
 // connectorCAs names the CAs of a connector, each once.
 func connectorCAs(snap *db.Snapshot, c *db.Connector) string {
+	return caNames(snap, c, func(*db.Cert) bool { return true })
+}
+
+// caNames names those of a connector's CAs that which picks, each once.
+func caNames(snap *db.Snapshot, c *db.Connector, which func(*db.Cert) bool) string {
 	ids := []int64{c.CAID}
 	if c.Type == db.ConnectorACME {
 		ids = nil
@@ -222,7 +238,7 @@ func connectorCAs(snap *db.Snapshot, c *db.Connector) string {
 	}
 	var names []string
 	for _, id := range ids {
-		if ca := certByID(snap, id); ca != nil && !slices.Contains(names, ca.Name) {
+		if ca := certByID(snap, id); ca != nil && which(ca) && !slices.Contains(names, ca.Name) {
 			names = append(names, ca.Name)
 		}
 	}

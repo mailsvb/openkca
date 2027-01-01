@@ -27,7 +27,7 @@ the box. An existing `.xdb` database is imported on first login.
 Grab a binary for Linux, Windows or macOS (Apple silicon) from the
 [releases page](https://github.com/mailsvb/openkca/releases), the Windows
 installer (`.msi`, runs OpenKCA as a service;
-[details](docs/CONFIGURATION.md#windows-msi)), or install the rpm on
+[details](docs/INSTALLATION.md#windows-msi)), or install the rpm on
 openSUSE and SLES (Fedora and RHEL: see the
 [package page](https://mailsvb.github.io/openkca/)):
 
@@ -38,10 +38,10 @@ sudo journalctl -u openkca | grep setup_token   # → https://<host>:9080/, ente
 ```
 
 The service is configured in `/var/lib/openkca/config.yaml`
-([details](docs/CONFIGURATION.md#rpm-package)).
+([details](docs/INSTALLATION.md#linux-rpm-package)).
 
 Or run the container image, a minimal one built on `scratch`
-([details](docs/CONFIGURATION.md#container)):
+([details](docs/INSTALLATION.md#container)):
 
 ```sh
 docker run -d --name openkca -p 9080:9080 -p 9081:9081 -v openkca:/var/lib/openkca \
@@ -76,8 +76,10 @@ ports later. Every setting is explained in `config.example.yaml`.
 | Document | Covers |
 | --- | --- |
 | [Features](docs/FEATURES.md) | everything OpenKCA does, database format |
-| [Configuration](docs/CONFIGURATION.md) | all settings, CRL publishing, data folder |
+| [Installation](docs/INSTALLATION.md) | packages, first start, container, commands, backups |
+| [Configuration](docs/CONFIGURATION.md) | `config.yaml` step by step: HTTPS, proxies, TLS, databases, CRLs and OCSP |
 | [ACME guide](docs/ACME.md) | automatic certificates step by step: certbot, Caddy, Traefik and others |
+| [Connectors](docs/CONNECTORS.md) | EST and ACME in detail |
 | [Security](docs/SECURITY.md) | password handling, encryption, web hardening |
 | [Development](docs/DEVELOPMENT.md) | building, releases, translations, tests |
 

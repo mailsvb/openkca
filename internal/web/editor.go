@@ -418,6 +418,7 @@ type choice struct {
 	ID    int64
 	Label string
 	Note  string
+	Weak  bool // a CA with a weak key, see pki.PublicKeyInfo.Weak
 }
 
 func choices(snap *db.Snapshot) editorChoices {

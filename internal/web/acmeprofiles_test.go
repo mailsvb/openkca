@@ -44,7 +44,7 @@ func TestProfileTabs(t *testing.T) {
 	const create = "/db/dev/connectors/new/acme"
 	page := fx.get(create)
 	fx.wants("new form", page, `role="tab" id="ptab-0"`, `name="p.0.name" value="default"`, `name="p.default" value="0" checked`,
-		"PQ CA · ML-DSA-65", "Device CA · ECDSA P-256", "With one profile, clients see none", ">% of the lifetime</span>")
+		"PQ CA · ML-DSA-65", "Device CA · ECDSA P-256 · weak key</option>", "With one profile, clients see none", ">% of the lifetime</span>")
 	for _, not := range []string{`name="c.ca"`, `name="validn"`, `name="midnight"`, `name="noexpiry"`, "rmprofile-", "ptab-1"} {
 		if strings.Contains(page, not) {
 			t.Errorf("new form has %s", not)
@@ -290,4 +290,12 @@ func TestRenewEarly(t *testing.T) {
 	}
 	fx.wants("connector", fx.get(home), warning)
 	fx.wants("form", fx.get(home+"/edit"), warning)
+}
+
+// TestWeakCA: the connector's page names the CAs with a weak key.
+func TestWeakCA(t *testing.T) {
+	fx := newACMEFixture(t)
+	pq := fx.pqCA()
+	page := fx.create(url.Values{"p.count": {"2"}, "p.1.name": {"pq"}, "p.1.ca": {strconv.FormatInt(pq, 10)}, "p.1.n": {"30"}, "p.1.unit": {"d"}})
+	fx.wants("connector", fx.get(page), "considered weak today: Device CA.")
 }

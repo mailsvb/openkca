@@ -22,7 +22,7 @@
       <input type="text" id="{{$id}}-name" name="{{.Prefix}}name" value="{{.P.Name}}" maxlength="64" autocomplete="off" autocapitalize="off" spellcheck="false" data-tab-label{{if and .Active (eq $cf.Focus "name")}} data-swap-focus{{end}}>
       <label for="{{$id}}-ca">{{T "connector.col.ca"}}</label>
       <select id="{{$id}}-ca" name="{{.Prefix}}ca">
-        {{range .CAs}}<option value="{{.ID}}"{{if eq $ca .ID}} selected{{end}}>{{.Label}}{{if .Note}} · {{T "connector.ca.unusable"}}{{end}}</option>{{end}}
+        {{range .CAs}}<option value="{{.ID}}"{{if eq $ca .ID}} selected{{end}}>{{.Label}}{{if .Note}} · {{T "connector.ca.unusable"}}{{end}}{{if .Weak}} · {{T "connector.ca.weak"}}{{end}}</option>{{end}}
       </select>
       <label for="{{$id}}-n">{{T "connector.profiles.lifetime"}}</label>
       <div class="inline-fields">

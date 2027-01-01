@@ -574,11 +574,11 @@ func (s *Server) renderConnectorForm(w http.ResponseWriter, r *http.Request, sta
 	sanRows.SANToCN = &toCN
 	var cas []choice
 	for _, c := range store.ConnectorCAs(snap, time.Now()) {
-		cas = append(cas, choice{ID: c.ID, Label: c.Name})
+		cas = append(cas, choice{ID: c.ID, Label: c.Name, Weak: weakKey(c)})
 	}
 	if f.CAID != 0 && !slices.ContainsFunc(cas, func(c choice) bool { return c.ID == f.CAID }) {
 		if ca := certByID(snap, f.CAID); ca != nil {
-			cas = append(cas, choice{ID: ca.ID, Label: ca.Name, Note: "unusable"})
+			cas = append(cas, choice{ID: ca.ID, Label: ca.Name, Note: "unusable", Weak: weakKey(ca)})
 		}
 	}
 	var templates []choice
@@ -865,7 +865,7 @@ func (s *Server) renderConnector(w http.ResponseWriter, r *http.Request, id int6
 	}
 	data := map[string]any{
 		"C": c, "CA": certByID(snap, c.CAID), "Problem": s.connectorProblem(r, snap, c), "Password": password,
-		"URL": "https://" + r.Host + connectorURLPath(c), "P": "",
+		"URL": "https://" + r.Host + connectorURLPath(c), "P": "", "WeakCAs": weakCAs(snap, c),
 	}
 	data["Proxy"], data["ProxyAddr"] = s.proxyProblem(r)
 	if c.Type == db.ConnectorACME {
