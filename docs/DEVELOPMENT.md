@@ -140,6 +140,11 @@ skipped where those are missing. The OpenPGP tests have gpg import
 OpenKCA's keys, encrypt to them, verify their signatures and import their
 revocation certificates, and read keys gpg generated in each export form.
 
+The tests of the command line start the server in the test's own process, type
+into a pseudo terminal and use a `systemctl` of their own, so they change
+nothing on the computer. Those that need file permissions are skipped for
+root.
+
 ### Test coverage
 
 After every push to `main`, the Test workflow measures which statements the
@@ -152,7 +157,9 @@ tests run:
   has `coverage.html`, which marks every line (kept for 90 days).
 
 The report is information only: a lower number does not fail the run. A
-statement counts as covered whichever package's test runs it.
+statement counts as covered whichever package's test runs it. The tests run on
+Linux, so code only for Windows, such as the service in
+`cmd/openkca/service_windows.go`, is not in the number at all.
 
 `packaging/coverage` writes the report. It is kept on the `coverage` branch, which
 has no sources and is not meant to be merged; `history.csv` there holds all
