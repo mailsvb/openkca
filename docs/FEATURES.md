@@ -262,6 +262,10 @@
   and default template, generate CRLs with all options or with one click,
   and renew certificates (new or same serial, optionally revoking or
   deleting the old one).
+- Blocked keys: a key whose certificate is revoked as compromised, or that
+  you block by hand, gets no more certificates, whichever way they are
+  requested; other certificates with the same key can be revoked along
+  ([details](CONNECTORS.md#blocked-keys)).
 - CRLs and CA certificates are published over plain HTTP and, in
   databases kept open in the background, CRLs are signed automatically
   (see [CRL publishing](CONFIGURATION.md#crl-publishing)). New certificates point to their
@@ -310,7 +314,9 @@
   `/acme/<label>/directory`, for certbot, Caddy, Traefik and other clients.
   Accounts with contact update, key change and deactivation, with RSA,
   ECDSA, Ed25519 or post-quantum ML-DSA keys (RFC 9964); optional
-  external account binding (EAB) with one key per account; `http-01`,
+  external account binding (EAB) with keys that can have an end date, a number
+  of accounts, allowed names and profiles, and can be revoked with their
+  accounts; `http-01`,
   `dns-01`, `tls-alpn-01` and the draft `dns-persist-01`, a DNS record that
   stays and works with any client, with configurable DNS servers and networks,
   repeated until the order expires; host names, wildcards and IP addresses;
