@@ -89,7 +89,11 @@ func setup(args []string) error {
 // afterSetup restarts the service reading the configuration at path, if
 // there is one and the user agrees, so that the changes take effect.
 func afterSetup(path string, unattended bool) error {
-	name := installedService(path)
+	return offerRestart(installedService(path), unattended)
+}
+
+// offerRestart is afterSetup for the service with this name, "" for none.
+func offerRestart(name string, unattended bool) error {
 	if name == "" {
 		fmt.Fprintln(os.Stderr, "Restart OpenKCA to apply the changes.")
 		return nil
