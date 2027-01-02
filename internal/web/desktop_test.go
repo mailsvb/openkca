@@ -1,9 +1,12 @@
 package web
 
 import (
+	"bytes"
 	"errors"
+	"html"
 	"io"
 	"log/slog"
+	"mime/multipart"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
@@ -181,6 +184,72 @@ func TestDesktopPages(t *testing.T) {
 	// computer's user.
 	if b := a.page(t, "/db/desk/audit"); !strings.Contains(b, "sven") {
 		t.Error("the audit log does not name the user")
+	}
+}
+
+// TestDesktopImport: the user sees where the copy of an imported database
+// goes and that the original stays, and never reads of a deleted database.
+func TestDesktopImport(t *testing.T) {
+	a := newDesktop(t)
+	dir := html.EscapeString(a.srv.store.Dir)
+	for _, p := range []string{"/new/import", "/new/create"} {
+		if b := a.page(t, p); !strings.Contains(b, dir) {
+			t.Errorf("%s does not say that databases go to %s", p, dir)
+		}
+	}
+	original := filepath.Join("../../testdata/xdb", "sample.xdb")
+	before, err := os.ReadFile(original)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
+	fw, _ := mw.CreateFormFile("file", "sample.xdb")
+	fw.Write(before)
+	mw.Close()
+	req, _ := http.NewRequest("POST", a.url+"/import", &buf)
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	req.Header.Set("X-CSRF-Token", a.csrf)
+	r, err := a.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Body.Close()
+	seen := func(name, b string) {
+		t.Helper()
+		if strings.Contains(strings.ToLower(b), "deleted") {
+			t.Errorf("%s speaks of something deleted", name)
+		}
+		if !strings.Contains(b, "original") {
+			t.Errorf("%s does not say that the original stays", name)
+		}
+	}
+	seen("the import page", a.page(t, "/new/import"))
+	b := a.page(t, r.Header.Get("Location"))
+	seen("the page after the import", b)
+	if !strings.Contains(b, html.EscapeString(filepath.Join(a.srv.store.Dir, "sample.xdb"))) {
+		t.Error("the page after the import does not show where the copy is")
+	}
+	r = a.post(t, "/db/sample.xdb/login", url.Values{"password": {"secret"}})
+	if l := r.Header.Get("Location"); l != "/db/sample.xdb/converting" {
+		t.Fatalf("opening the copy leads to %q", l)
+	}
+	for range 50 {
+		if r, err = a.Get(a.url + "/db/sample.xdb/converting"); err != nil {
+			t.Fatal(err)
+		}
+		b := body(t, r)
+		if r.StatusCode == http.StatusSeeOther {
+			break
+		}
+		seen("the progress page", b)
+	}
+	b = a.page(t, r.Header.Get("Location"))
+	if !strings.Contains(b, "is now an OpenKCA database. Your original file is unchanged.") {
+		t.Error("the opened database does not say that the original is unchanged")
+	}
+	if after, _ := os.ReadFile(original); !bytes.Equal(before, after) {
+		t.Error("the original was changed")
 	}
 }
 

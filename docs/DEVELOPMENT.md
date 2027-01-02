@@ -47,7 +47,7 @@ Both are also artifacts of every run of the Test workflow.
 | Databases open with | password, backup code, security key, passkey | password, backup code |
 | Connectors, CRL and OCSP server | yes | no |
 | Settings | `config.yaml` | none |
-| Folder | next to `config.yaml` | `~/Library/Application Support/OpenKCA`, `%LOCALAPPDATA%\OpenKCA` |
+| Folder | next to `config.yaml` | `~/Library/Application Support/OpenKCA`, `%LOCALAPPDATA%\OpenKCA`, with the databases in `data` |
 
 How it works:
 

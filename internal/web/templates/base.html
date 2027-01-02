@@ -434,6 +434,7 @@
     <div class="dialog-body">
       <h2 id="open-{{$d.Name}}-h">{{T "databases.dialog.title" $d.Label}}</h2>
       <p>{{if ne $d.Label $d.Name}}<span class="mono">{{$d.Name}}</span> · {{end}}{{size $d.Size}} · {{time $d.ModTime}}</p>
+      {{if desktop}}<p class="small">{{T "databases.folder"}} <span class="mono path">{{$d.Path}}</span></p>{{end}}
     </div>
     <form method="dialog" class="dialog-close"><button type="submit" class="icon-button" aria-label="{{T "dialog.close"}}" title="{{T "dialog.close"}}">{{template "icon" "close"}}</button></form>
     <div class="dialog-content">

@@ -35,7 +35,7 @@ func (s *Server) newDBPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p := &page{Title: "newdb.title", Data: map[string]any{"Mode": mode,
-		"MaxUploadMB": s.cfg.MaxUpload >> 20, "MinLen": store.MinPasswordLen}}
+		"MaxUploadMB": s.cfg.MaxUpload >> 20, "MinLen": store.MinPasswordLen, "Folder": s.store.Dir}}
 	if e := r.URL.Query().Get("error"); mode != "" && strings.HasPrefix(e, mode+".error.") {
 		p.Error = e
 	}

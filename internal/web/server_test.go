@@ -177,7 +177,7 @@ func TestServerLoginFlow(t *testing.T) {
 		t.Fatalf("after the import: %q", loc)
 	}
 	r2, _ = c.Get(ts.URL + "/db/sample/keys?notice=converted&name=sample.xdb")
-	if b := body(t, r2); r2.StatusCode != http.StatusOK || !strings.Contains(b, "sample.xdb was imported") {
+	if b := body(t, r2); r2.StatusCode != http.StatusOK || !strings.Contains(b, "sample.xdb is now an OpenKCA database") {
 		t.Fatalf("keys after the import: %d", r2.StatusCode)
 	}
 
