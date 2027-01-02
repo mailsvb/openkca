@@ -161,6 +161,10 @@ func TestFirstRun(t *testing.T) {
 	if n := res.TLS.PeerCertificates[0].Subject.CommonName; n == tlscert.SelfCN {
 		t.Error("the wizard has the self-issued certificate")
 	}
+	// The wizard answers a moment before it logs the token.
+	for i := 0; i < 250 && !strings.Contains(logged.String(), "setup_token="); i++ {
+		time.Sleep(20 * time.Millisecond)
+	}
 	_, token, _ := strings.Cut(logged.String(), "setup_token=")
 	token, _, _ = strings.Cut(token, " ")
 	res, err = c.PostForm("https://"+addr+"/setup", url.Values{"token": {strings.Trim(token, "\"")}, "username": {"sven"},
