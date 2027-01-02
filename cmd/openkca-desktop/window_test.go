@@ -83,11 +83,32 @@ func runWindow(folder string) {
 	}
 }
 
+// tempDir is t.TempDir for a folder that the web view had: on Windows, its
+// processes write there for a moment after the app has ended. What they
+// leave behind is no failure.
+func tempDir(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "openkca-window")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		for range 50 {
+			if err = os.RemoveAll(dir); err == nil {
+				return
+			}
+			time.Sleep(200 * time.Millisecond)
+		}
+		t.Logf("the folder stays: %v", err)
+	})
+	return dir
+}
+
 // TestWindow goes through the app in its real window, with the web view of
 // this system: start, a new database, opening it, saving files, uploading
 // one, a database that is only read and closing.
 func TestWindow(t *testing.T) {
-	folder := filepath.Join(t.TempDir(), "OpenKCA")
+	folder := filepath.Join(tempDir(t), "OpenKCA")
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, os.Args[0])

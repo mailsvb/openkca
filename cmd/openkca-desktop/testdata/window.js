@@ -114,10 +114,9 @@
       find("#pw-old").form.requestSubmit();
     },
     function readOnlyOpen() {
-      return until("the converted database", function () { return location.pathname === "/db/old/keys"; }).then(function () {
-        need(!document.querySelector("a[href*='/new']:not([href='/new']), form[action$='/delete']"), "the database can be changed");
-        go("/db/desk/keys");
-      });
+      need(location.pathname === "/db/old/keys", "the database was not converted");
+      need(!document.querySelector("a[href*='/new']:not([href='/new']), form[action$='/delete']"), "the database can be changed");
+      go("/db/desk/keys");
     },
     function stillOpen() {
       need(location.pathname === "/db/desk/keys", "the database closed by itself");
@@ -126,6 +125,9 @@
   ];
 
   function run() {
+    // The progress page of a conversion is there only if that takes a while,
+    // and leads on by itself.
+    if (/\/converting$/.test(location.pathname)) { return; }
     var step = steps[state.next];
     if (!step) { return; }
     state.steps.push(step.name);
