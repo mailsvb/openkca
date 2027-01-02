@@ -252,6 +252,9 @@ input[type=file]:hover::file-selector-button { border-color: var(--accent); back
   font-size: .75rem; font-weight: 650; background: var(--code-bg); color: var(--muted);
   white-space: nowrap;
 }
+/* the import page's texts for both positions of "Import database" */
+.importdb .toggle + .notice { margin-top: .5rem; }
+.importdb:has([name="import"]:checked) .import-off, .importdb:not(:has([name="import"]:checked)) .import-on { display: none; }
 .badge-supported { background: var(--info-bg); color: var(--info); }
 .badge-upgradable, .badge-warn { background: var(--warn-bg); color: var(--warn); }
 .badge-background { background: var(--accent); color: var(--accent-text); }
@@ -326,6 +329,7 @@ body.app {
 /* A database that cannot be opened (outdated, invalid, ...). */
 .sidebar nav a.nav-disabled { color: var(--sidebar-muted); }
 .sidebar nav a.nav-disabled .nav-label { text-decoration: line-through; text-decoration-color: rgb(255 255 255 / .25); }
+.nav-tag { margin-left: .3rem; padding: 0 .4rem; border: 1px solid currentcolor; border-radius: 999px; font-size: .68rem; opacity: .75; white-space: nowrap; }
 .nav-empty { padding: .3rem .7rem; color: var(--sidebar-muted); font-size: .88rem; white-space: normal; }
 .nav-empty-icon { display: none; align-items: center; justify-content: center; height: 40px; color: var(--sidebar-muted); }
 /* An open database: back button and name, then New... */

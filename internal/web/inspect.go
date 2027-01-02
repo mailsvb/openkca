@@ -169,11 +169,11 @@ func (s *Server) inspectBoard(r *http.Request, create bool) *inspectBoard {
 func (s *Server) inspectPage(w http.ResponseWriter, r *http.Request) {
 	pr := s.printer(r)
 	b := s.inspectBoard(r, false)
-	p := &page{Title: "inspect.title", Data: map[string]any{"Base": toolBase(r), "InDB": r.PathValue("name") != "",
+	p := &page{Title: "inspect.title", Data: map[string]any{"Base": toolBase(r), "InDB": canImport(r),
 		"MaxUploadMB": s.cfg.MaxUpload >> 20, "Open": "", "ImportOpen": r.URL.Query().Get("dialog") == "import"}}
 	if b != nil {
 		b.mu.Lock()
-		p.Data["Board"] = s.inspectView(pr.T, b, r.PathValue("name") != "")
+		p.Data["Board"] = s.inspectView(pr.T, b, canImport(r))
 		p.Data["Toasts"] = b.flash
 		b.flash = nil
 		b.mu.Unlock()
@@ -192,11 +192,11 @@ func (s *Server) inspectRespond(w http.ResponseWriter, r *http.Request, b *inspe
 	}
 	pr := s.printer(r)
 	b.mu.Lock()
-	view := s.inspectView(pr.T, b, r.PathValue("name") != "")
+	view := s.inspectView(pr.T, b, canImport(r))
 	toasts := b.flash
 	b.flash = nil
 	b.mu.Unlock()
-	p := &page{Title: "inspect.title", Data: map[string]any{"Base": toolBase(r), "InDB": r.PathValue("name") != "",
+	p := &page{Title: "inspect.title", Data: map[string]any{"Base": toolBase(r), "InDB": canImport(r),
 		"Board": view, "Toasts": toasts, "fragment": "inspectupdate"}}
 	s.render(w, r, http.StatusOK, "inspect", p)
 }
@@ -396,7 +396,7 @@ func (s *Server) inspectOverlay(w http.ResponseWriter, r *http.Request, what str
 		http.NotFound(w, r)
 		return
 	}
-	inDB := r.PathValue("name") != ""
+	inDB := canImport(r)
 	b.mu.Lock()
 	it := b.item(r.PathValue("id"))
 	if it == nil {

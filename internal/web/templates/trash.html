@@ -5,13 +5,13 @@
     <label class="sr-only" for="q">{{T "list.search"}}</label>
     <input type="search" id="q" name="q" value="{{.Data.Q}}" placeholder="{{T "list.search"}}">
   </form>
-  <div class="newbuttons">
+  {{if not .DB.ReadOnly}}<div class="newbuttons">
     <form id="trashsel" method="post" action="/db/{{$db}}/trash/restore" class="inline"><input type="hidden" name="csrf" value="{{$csrf}}"></form>
     <button type="submit" form="trashsel" formaction="/db/{{$db}}/trash/restore" class="secondary" data-needs-selection data-confirm-dialog="dlg-restore" aria-label="{{T "trash.restore"}}" title="{{T "trash.select.none"}}">{{template "icon" "refresh"}}<span class="btn-label">{{T "trash.restore"}}</span></button>
     <button type="submit" form="trashsel" formaction="/db/{{$db}}/trash/purge" class="secondary" data-needs-selection data-confirm-dialog="dlg-purge" aria-label="{{T "trash.purge"}}" title="{{T "trash.select.none"}}">{{template "icon" "trash"}}<span class="btn-label">{{T "trash.delete"}}</span></button>
     {{if .Data.Total}}<a class="button danger" href="?dialog=empty" data-open-dialog="dlg-empty" aria-label="{{T "trash.empty"}}" title="{{T "trash.empty"}}">{{template "icon" "trash"}}<span class="btn-label">{{T "trash.empty"}}</span></a>
     {{else}}<button type="button" class="danger" disabled aria-label="{{T "trash.empty"}}" title="{{T "trash.none"}}">{{template "icon" "trash"}}<span class="btn-label">{{T "trash.empty"}}</span></button>{{end}}
-  </div>
+  </div>{{end}}
 </div>
 <div class="tablewrap">
 <table class="list" id="tbl-trash">
@@ -23,7 +23,7 @@
 </table>
 </div>
 
-{{$d := dict "Dialog" .Data.Dialog "Item" (dict "Name" "")}}
+{{if not .DB.ReadOnly}}{{$d := dict "Dialog" .Data.Dialog "Item" (dict "Name" "")}}
 {{template "dialoghead" (dict "ID" "restore" "D" $d "Icon" "refresh" "Title" "trash.restore.heading")}}
       <p>{{T "trash.restore.text"}}</p>
       <p class="muted small">{{T "trash.selected"}} <strong data-selection-count="trashsel">{{.Data.Selected}}</strong></p>
@@ -49,17 +49,17 @@
         <div class="dialog-actions"><button type="submit" class="secondary" formmethod="dialog">{{T "dialog.cancel"}}</button><button type="submit" class="danger">{{T "trash.empty"}}</button></div>
       </form>
 {{template "dialogfoot"}}
-{{end}}
+{{end}}{{end}}
 {{template "foot" .}}
 
-{{define "trashrows"}}{{$db := .DB.Name}}
+{{define "trashrows"}}{{$db := .DB.Name}}{{$ro := .DB.ReadOnly}}
 {{range .Data.Rows}}
 <tr data-id="{{.ID}}">
   <td class="col-sel"><input type="checkbox" name="id" value="{{.ID}}" form="trashsel" aria-label="{{T "list.select"}}"{{if .Selected}} checked{{end}}></td>
   <td class="col-name">{{.Name}}</td>
   <td class="col-type">{{T (print "kind." .Kind)}}</td>
   <td class="col-trashed">{{time .Trashed}}</td>
-  {{template "rowmenu" (dict "ID" .ID "Name" .Name "Src" (print "/db/" $db "/trash/" .ID "/menu"))}}
+  {{if $ro}}<td></td>{{else}}{{template "rowmenu" (dict "ID" .ID "Name" .Name "Src" (print "/db/" $db "/trash/" .ID "/menu"))}}{{end}}
 </tr>
 {{else}}
 <tr><td></td><td colspan="3" class="muted">{{if .Data.Total}}{{T "list.none"}}{{else}}{{T "trash.none"}}{{end}}</td><td></td></tr>

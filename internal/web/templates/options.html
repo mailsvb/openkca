@@ -11,7 +11,7 @@
   <tbody id="rows">{{template "optrows" .}}</tbody>
 </table>
 </div>
-{{range .Data.Settings}}{{$o := .}}{{$id := print "opt-" .Key}}
+{{if not .DB.ReadOnly}}{{range .Data.Settings}}{{$o := .}}{{$id := print "opt-" .Key}}
 {{template "dlg" (dict "ID" $id "Open" (eq $edit .Key) "Error" $err "Icon" "options" "H" .Name)}}
       <p class="small">{{.Help}}</p>
       <p class="muted small">{{T "options.key"}}: <code>{{.Key}}</code>{{if .Default}} · {{T "options.default"}}{{end}}</p>
@@ -37,13 +37,13 @@
         <div class="dialog-actions"><button type="submit" class="secondary" formmethod="dialog" formnovalidate>{{T "dialog.cancel"}}</button><button type="submit">{{T "options.apply"}}</button></div>
       </form>
 {{template "dialogfoot"}}
-{{end}}
+{{end}}{{end}}
 {{template "foot" .}}
 
-{{define "optrows"}}
+{{define "optrows"}}{{$ro := .DB.ReadOnly}}
 {{range .Data.Rows}}
-<tr class="clickrow" data-open-dialog="opt-{{.Key}}" tabindex="0" data-key="{{.Key}}">
-  <td class="col-name"><a href="?edit={{.Key}}" data-open-dialog="opt-{{.Key}}" tabindex="-1">{{.Name}}</a></td>
+<tr{{if not $ro}} class="clickrow" data-open-dialog="opt-{{.Key}}" tabindex="0"{{end}} data-key="{{.Key}}">
+  <td class="col-name">{{if $ro}}{{.Name}}{{else}}<a href="?edit={{.Key}}" data-open-dialog="opt-{{.Key}}" tabindex="-1">{{.Name}}</a>{{end}}</td>
   <td class="col-value">{{if eq .Kind "bool"}}<span class="pill{{if eq .Value "yes"}} pill-on{{end}}">{{.Display}}</span>{{else}}{{.Display}}{{end}}{{if .Default}} <span class="muted small">{{T "options.default"}}</span>{{end}}</td>
 </tr>
 {{else}}

@@ -9,13 +9,13 @@
   <div class="newbuttons">
     <form id="selform" method="post" action="/db/{{.DB.Name}}/export" class="inline"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="tab" value="{{.Tab}}"></form>
     <button type="submit" form="selform" formaction="/db/{{.DB.Name}}/export" class="secondary" data-needs-selection aria-label="{{T "list.exportselected"}}" title="{{T "list.exportselected.none"}}">{{template "icon" "download"}}<span class="btn-label">{{T "list.export"}}</span></button>
-    <button type="submit" form="selform" formaction="/db/{{.DB.Name}}/delete" class="secondary" data-needs-selection data-confirm-dialog="dlg-delete" aria-label="{{T "list.deleteselected"}}" title="{{T "list.deleteselected.none"}}">{{template "icon" "trash"}}<span class="btn-label">{{T "list.delete"}}</span></button>
+    {{if not .DB.ReadOnly}}<button type="submit" form="selform" formaction="/db/{{.DB.Name}}/delete" class="secondary" data-needs-selection data-confirm-dialog="dlg-delete" aria-label="{{T "list.deleteselected"}}" title="{{T "list.deleteselected.none"}}">{{template "icon" "trash"}}<span class="btn-label">{{T "list.delete"}}</span></button>
     {{$create := ""}}{{$createT := ""}}
     {{if eq .Tab "keys"}}{{$create = "new/keytype"}}{{$createT = "newkey.button"}}{{end}}
     {{if eq .Tab "requests"}}{{$create = "new/request"}}{{$createT = "editor.button.request"}}{{end}}
     {{if eq .Tab "certs"}}{{$create = "new"}}{{$createT = "editor.button.cert"}}{{end}}
     {{if eq .Tab "templates"}}{{$create = "new/template"}}{{$createT = "editor.button.template"}}{{end}}
-    {{if $create}}<a class="button" href="/db/{{.DB.Name}}/{{$create}}" aria-label="{{T $createT}}" title="{{T $createT}}">{{template "icon" "plus"}}<span class="btn-label">{{T "list.create"}}</span></a>{{end}}
+    {{if $create}}<a class="button" href="/db/{{.DB.Name}}/{{$create}}" aria-label="{{T $createT}}" title="{{T $createT}}">{{template "icon" "plus"}}<span class="btn-label">{{T "list.create"}}</span></a>{{end}}{{end}}
   </div>
   <details class="menu settings">
     <summary class="button secondary icon-only{{if and (eq .Tab "certs") (or .Data.Plain .Data.HideUnusable)}} active{{end}}" title="{{T "list.settings"}}" aria-label="{{T "list.settings"}}">{{template "icon" "options"}}</summary>
@@ -46,7 +46,7 @@
 {{if or (eq .Tab "keys") (eq .Tab "certs")}}<p class="muted small"><a href="/db/{{.DB.Name}}/blocked">{{T "blocked.title"}}</a></p>{{end}}
 {{if .Data.Trashed}}<p class="muted small"><a href="/db/{{.DB.Name}}/trash">{{T "list.trashed" .Data.Trashed}}</a></p>{{end}}
 
-{{$d := dict "Dialog" .Data.Dialog "Item" (dict "Name" "")}}
+{{if not .DB.ReadOnly}}{{$d := dict "Dialog" .Data.Dialog "Item" (dict "Name" "")}}
 {{template "dialoghead" (dict "ID" "delete" "D" $d "Icon" "trash" "Title" "list.delete.heading" "Danger" true)}}
       <p>{{T "list.delete.text"}}</p>
       <p class="muted small">{{T "trash.selected"}} <strong data-selection-count="selform">{{.Data.Selected}}</strong></p>
@@ -54,7 +54,7 @@
         <button type="submit" class="secondary">{{T "dialog.cancel"}}</button>
         <button type="submit" form="selform" formaction="/db/{{.DB.Name}}/delete" formmethod="post" name="confirm" value="1" class="danger">{{T "list.delete"}}</button>
       </div></form>
-{{template "dialogfoot"}}
+{{template "dialogfoot"}}{{end}}
 {{template "foot" .}}
 
 {{define "rows"}}{{$cols := .Data.Columns}}{{$db := .DB.Name}}

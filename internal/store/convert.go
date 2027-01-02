@@ -42,6 +42,7 @@ type Conversion struct {
 
 	mu     sync.Mutex
 	kr     *vault.Keyring
+	hold   *Handle // the result of a database opened read-only
 	report ConvertReport
 	err    error
 }
@@ -56,6 +57,10 @@ var ErrConversionExpired = errors.New("the conversion finished too long ago; log
 func (c *Conversion) expire() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.hold != nil {
+		c.hold.Release()
+		c.hold = nil
+	}
 	if c.kr != nil {
 		c.kr.Wipe()
 		c.kr = nil
@@ -92,7 +97,8 @@ func (c *Conversion) Result() (*vault.Keyring, ConvertReport, error) {
 // and imports it in the background into a new OpenKCA database with the
 // Argon2id cost p, or returns the import of that file already running.
 // When the new database has been verified, the .xdb file and its backups
-// are deleted. A wrong password returns pki.ErrWrongPassword.
+// are deleted. A database opened read-only is converted in memory, and stays
+// what it is. A wrong password returns pki.ErrWrongPassword.
 func (s *Store) StartImport(ctx context.Context, name string, password []byte, p vault.Params) (*Conversion, error) {
 	info, err := s.Lookup(ctx, name)
 	if err != nil {
@@ -101,7 +107,13 @@ func (s *Store) StartImport(ctx context.Context, name string, password []byte, p
 	if !info.XCA || info.Status != Upgradable {
 		return nil, fmt.Errorf("%s cannot be imported (%s)", name, info.Status)
 	}
-	src, err := xcaimport.Open(ctx, info.Path)
+	g := s.reading(name)
+	var src *xcaimport.Source
+	if g == nil {
+		src, err = xcaimport.Open(ctx, info.Path)
+	} else {
+		src, err = xcaimport.OpenDB(ctx, func() (*sql.DB, error) { return openMemory(ctx, g.data) })
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -131,27 +143,39 @@ func (s *Store) StartImport(ctx context.Context, name string, password []byte, p
 			return c, nil
 		}
 	}
-	lk := flock.New(info.Path + ".lock")
-	if locked, err := lk.TryLock(); err != nil || !locked {
-		discard()
-		if err == nil {
-			err = ErrLocked
+	var lk *flock.Flock
+	if g == nil {
+		lk = flock.New(info.Path + ".lock")
+		if locked, err := lk.TryLock(); err != nil || !locked {
+			discard()
+			if err == nil {
+				err = ErrLocked
+			}
+			return nil, err
 		}
-		return nil, err
 	}
 	c := &Conversion{fin: make(chan struct{})}
 	s.imports[info.Path] = c
 	pw := append([]byte(nil), password...)
 	go func() {
 		defer clear(pw)
-		nk, rep, err := s.runImport(context.Background(), info, src, pw, p, c)
-		src.Close()
-		lk.Unlock()
-		if err == nil {
-			os.Remove(info.Path + ".lock")
+		var hold *Handle
+		var nk *vault.Keyring
+		var rep ConvertReport
+		var err error
+		if g != nil {
+			hold, nk, rep, err = s.convertReading(context.Background(), g, src, pw, p, c)
+			src.Close()
+		} else {
+			nk, rep, err = s.runImport(context.Background(), info, src, pw, p, c)
+			src.Close()
+			lk.Unlock()
+			if err == nil {
+				os.Remove(info.Path + ".lock")
+			}
 		}
 		c.mu.Lock()
-		c.kr, c.report, c.err = nk, rep, err
+		c.hold, c.kr, c.report, c.err = hold, nk, rep, err
 		c.mu.Unlock()
 		close(c.fin)
 		time.AfterFunc(conversionKeep, func() {
@@ -192,26 +216,22 @@ func (s *Store) Import(ctx context.Context, name string, password []byte, p vaul
 
 func (s *Store) runImport(ctx context.Context, info Info, src *xcaimport.Source, password []byte,
 	p vault.Params, c *Conversion) (*vault.Keyring, ConvertReport, error) {
-	var rep ConvertReport
 	f, err := s.tempFile("import")
 	if err != nil {
-		return nil, rep, err
+		return nil, ConvertReport{}, err
 	}
 	tmp := f.Name()
 	f.Close()
 	defer os.Remove(tmp)
 	if err := os.Chmod(tmp, 0o600); err != nil {
-		return nil, rep, err
+		return nil, ConvertReport{}, err
 	}
 	sqldb, err := sql.Open("sqlite", dsn(tmp, false))
 	if err != nil {
-		return nil, rep, err
+		return nil, ConvertReport{}, err
 	}
 	sqldb.SetMaxOpenConns(1)
-	nk, ir, err := src.Import(ctx, sqldb, password, p, nil, func(done, total int) {
-		c.total.Store(int64(total))
-		c.done.Store(int64(done))
-	})
+	nk, rep, err := convert(ctx, src, sqldb, password, p, c)
 	if err == nil {
 		_, err = sqldb.ExecContext(ctx, "VACUUM")
 	}
@@ -224,13 +244,11 @@ func (s *Store) runImport(ctx context.Context, info Info, src *xcaimport.Source,
 		}
 		return nil, rep, err
 	}
-	rep = ConvertReport{Items: ir.Items, Trashed: ir.Trashed, Skipped: ir.Skipped, Converted: ir.Converted,
-		OwnPassLegacy: ir.OwnPassLegacy, Unopened: ir.Unopened}
 	fail := func(err error) (*vault.Keyring, ConvertReport, error) {
 		nk.Wipe()
 		return nil, rep, err
 	}
-	if err := verifyImport(ctx, tmp, password, nk, ir.Items); err != nil {
+	if err := verifyImport(ctx, tmp, password, nk, rep.Items); err != nil {
 		return fail(fmt.Errorf("verifying the imported database: %w", err))
 	}
 	base := strings.TrimSuffix(info.Name, ExtXCA)
@@ -252,6 +270,16 @@ func (s *Store) runImport(ctx context.Context, info Info, src *xcaimport.Source,
 	return nk, rep, nil
 }
 
+// convert writes the items of src to the empty database sqldb.
+func convert(ctx context.Context, src *xcaimport.Source, sqldb *sql.DB, password []byte, p vault.Params, c *Conversion) (*vault.Keyring, ConvertReport, error) {
+	nk, ir, err := src.Import(ctx, sqldb, password, p, nil, func(done, total int) {
+		c.total.Store(int64(total))
+		c.done.Store(int64(done))
+	})
+	return nk, ConvertReport{Items: ir.Items, Trashed: ir.Trashed, Skipped: ir.Skipped, Converted: ir.Converted,
+		OwnPassLegacy: ir.OwnPassLegacy, Unopened: ir.Unopened}, err
+}
+
 // verifyImport reopens a freshly written database: the schema is current,
 // every item is there, every link resolves, the password opens the DEK
 // and the DEK opens every key sealed with it.
@@ -265,6 +293,12 @@ func verifyImport(ctx context.Context, path string, password []byte, kr *vault.K
 		return err
 	}
 	defer sqldb.Close()
+	return verifyConverted(ctx, sqldb, password, kr, items)
+}
+
+// verifyConverted is verifyImport for an open database, whose schema was
+// checked.
+func verifyConverted(ctx context.Context, sqldb *sql.DB, password []byte, kr *vault.Keyring, items int) error {
 	d, err := db.Open(ctx, sqldb)
 	if err != nil {
 		return err

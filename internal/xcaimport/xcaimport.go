@@ -123,22 +123,28 @@ func (c Check) Run(ctx context.Context, sqldb *sql.DB) error {
 
 // Inspect classifies an .xdb file.
 func Inspect(ctx context.Context, path string, check Check) (Info, error) {
-	var info Info
 	f, err := os.Open(path)
 	if err != nil {
-		return info, err
+		return Info{}, err
 	}
 	head := make([]byte, 16)
 	n, _ := io.ReadFull(f, head)
 	f.Close()
-	if bytes.HasPrefix(head[:n], legacyMagic) {
+	return InspectDB(ctx, head[:n], func() (*sql.DB, error) { return sql.Open("sqlite", dsn(path)) }, check)
+}
+
+// InspectDB is Inspect for a file that begins with head (16 bytes, fewer if
+// it is shorter) and that open opens as a database.
+func InspectDB(ctx context.Context, head []byte, open func() (*sql.DB, error), check Check) (Info, error) {
+	var info Info
+	if bytes.HasPrefix(head, legacyMagic) {
 		info.Kind = KindLegacy
 		return info, nil
 	}
-	if string(head[:n]) != "SQLite format 3\x00" {
+	if string(head) != "SQLite format 3\x00" {
 		return info, errors.New("not an SQLite database")
 	}
-	xdb, err := sql.Open("sqlite", dsn(path))
+	xdb, err := open()
 	if err != nil {
 		return info, err
 	}
@@ -198,6 +204,23 @@ func Open(ctx context.Context, path string) (*Source, error) {
 		return nil, err
 	}
 	xdb.SetMaxOpenConns(1)
+	return &Source{Info: info, xdb: xdb}, nil
+}
+
+// OpenDB is Open for an importable database that open opens, with one
+// connection.
+func OpenDB(ctx context.Context, open func() (*sql.DB, error)) (*Source, error) {
+	info, err := InspectDB(ctx, []byte("SQLite format 3\x00"), open, QuickCheck)
+	if err != nil {
+		return nil, err
+	}
+	if !info.Importable() {
+		return nil, fmt.Errorf("xcaimport: the database cannot be imported (%s)", info.Kind)
+	}
+	xdb, err := open()
+	if err != nil {
+		return nil, err
+	}
 	return &Source{Info: info, xdb: xdb}, nil
 }
 
