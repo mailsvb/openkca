@@ -439,7 +439,6 @@
     <form method="dialog" class="dialog-close"><button type="submit" class="icon-button" aria-label="{{T "dialog.close"}}" title="{{T "dialog.close"}}">{{template "icon" "close"}}</button></form>
     <div class="dialog-content">
       {{if $d.Background}}<p class="notice small"><span class="badge badge-background">{{T "databases.background"}}</span> {{T "databases.background.help"}}</p>{{end}}
-      {{if eq $d.Status "upgradable"}}<p class="notice small">{{T "dbstatus.help.upgradable"}}</p>{{end}}
       {{if and $sel .Side.DialogError}}<p class="error" role="alert">{{T .Side.DialogError}}</p>{{end}}
       <form method="post" action="/db/{{$d.Name}}/login">
         <input type="hidden" name="csrf" value="{{$csrf}}">

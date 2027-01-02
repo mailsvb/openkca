@@ -267,7 +267,7 @@ func TestMessageKeys(t *testing.T) {
 		}
 	}
 	keys = append(keys, "list.notice.deleted", "list.error.delete", "expert.switch.on", "expert.switch.off")
-	keys = append(keys, "trash.notice.restored", "trash.notice.purged", "trash.error", "converted.done",
+	keys = append(keys, "trash.notice.restored", "trash.notice.purged", "trash.error",
 		"keypw.error.mismatch", "keypw.error.current", "list.deleted.notice",
 		"converted.ownpass", "dump.error.password", "converting.title")
 	for _, k := range keys {

@@ -188,7 +188,7 @@ func TestDesktopPages(t *testing.T) {
 }
 
 // TestDesktopImport: the user sees where the copy of an imported database
-// goes and that the original stays, and never reads of a deleted database.
+// goes and that the original stays. The import has no messages after that.
 func TestDesktopImport(t *testing.T) {
 	a := newDesktop(t)
 	dir := html.EscapeString(a.srv.store.Dir)
@@ -215,18 +215,21 @@ func TestDesktopImport(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.Body.Close()
-	seen := func(name, b string) {
+	if b := a.page(t, "/new/import"); !strings.Contains(b, "original") {
+		t.Error("the import page does not say that the original stays")
+	}
+	// From here on the import speaks neither of files that are gone nor of
+	// the original.
+	quiet := func(name, b string) {
 		t.Helper()
-		if strings.Contains(strings.ToLower(b), "deleted") {
-			t.Errorf("%s speaks of something deleted", name)
-		}
-		if !strings.Contains(b, "original") {
-			t.Errorf("%s does not say that the original stays", name)
+		for _, no := range []string{"deleted", "replace", "original", "unchanged", "takes its place", `data-level="success"`} {
+			if strings.Contains(strings.ToLower(b), no) {
+				t.Errorf("%s has %q", name, no)
+			}
 		}
 	}
-	seen("the import page", a.page(t, "/new/import"))
 	b := a.page(t, r.Header.Get("Location"))
-	seen("the page after the import", b)
+	quiet("the page after the import", b)
 	if !strings.Contains(b, html.EscapeString(filepath.Join(a.srv.store.Dir, "sample.xdb"))) {
 		t.Error("the page after the import does not show where the copy is")
 	}
@@ -242,11 +245,10 @@ func TestDesktopImport(t *testing.T) {
 		if r.StatusCode == http.StatusSeeOther {
 			break
 		}
-		seen("the progress page", b)
+		quiet("the progress page", b)
 	}
-	b = a.page(t, r.Header.Get("Location"))
-	if !strings.Contains(b, "is now an OpenKCA database. Your original file is unchanged.") {
-		t.Error("the opened database does not say that the original is unchanged")
+	if l := r.Header.Get("Location"); l != "/db/sample/keys" {
+		t.Errorf("the import ends at %q", l)
 	}
 	if after, _ := os.ReadFile(original); !bytes.Equal(before, after) {
 		t.Error("the original was changed")

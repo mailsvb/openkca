@@ -968,8 +968,8 @@ func (s *Server) databases(w http.ResponseWriter, r *http.Request) {
 	if e := q.Get("error"); strings.HasPrefix(e, "dblogin.error.") && side.DialogError == "" {
 		p.Error = e
 	}
-	if n := q.Get("notice"); n == "created" || n == "imported" {
-		p.Notice, p.NoticeArg = "databases.notice."+n, q.Get("name")
+	if q.Get("notice") == "created" {
+		p.Notice, p.NoticeArg = "databases.notice.created", q.Get("name")
 	}
 	s.render(w, r, http.StatusOK, "databases", p)
 }
@@ -1182,7 +1182,7 @@ func (s *Server) convertingPage(w http.ResponseWriter, r *http.Request) {
 		nds := s.dbs.Create(serverSession(r).ID, rep.Target, h, kr, nil)
 		nds.SetUser(s.actor(serverSession(r)), clientIP(r))
 		nds.Confirm() // the password was typed when the import began
-		q := "?notice=converted&name=" + url.QueryEscape(ds.DBName)
+		q := ""
 		if n := rep.OwnPassLegacy + rep.Unopened; n > 0 {
 			q = "?notice=converted.ownpass&n=" + strconv.Itoa(n)
 		}

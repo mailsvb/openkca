@@ -173,11 +173,11 @@ func TestServerLoginFlow(t *testing.T) {
 		t.Fatalf("before the import has been picked up: %q", loc)
 	}
 	// The import ends in a session on the new OpenKCA database.
-	if loc := finishConversion(t, ts, c, "sample.xdb"); loc != "/db/sample/keys?notice=converted&name=sample.xdb" {
+	if loc := finishConversion(t, ts, c, "sample.xdb"); loc != "/db/sample/keys" {
 		t.Fatalf("after the import: %q", loc)
 	}
-	r2, _ = c.Get(ts.URL + "/db/sample/keys?notice=converted&name=sample.xdb")
-	if b := body(t, r2); r2.StatusCode != http.StatusOK || !strings.Contains(b, "sample.xdb is now an OpenKCA database") {
+	r2, _ = c.Get(ts.URL + "/db/sample/keys")
+	if b := body(t, r2); r2.StatusCode != http.StatusOK || !strings.Contains(b, `id="tbl-keys"`) {
 		t.Fatalf("keys after the import: %d", r2.StatusCode)
 	}
 
@@ -305,7 +305,7 @@ func TestCreateImportUpgrade(t *testing.T) {
 	if r := upload(false, "x.xdb", data); r.StatusCode != http.StatusForbidden {
 		t.Fatalf("import without CSRF header: %d", r.StatusCode)
 	}
-	if r := upload(true, "uploaded.xdb", data); !strings.Contains(r.Header.Get("HX-Redirect"), "notice=imported&name=uploaded") {
+	if r := upload(true, "uploaded.xdb", data); !strings.Contains(r.Header.Get("HX-Redirect"), "?db=uploaded") {
 		t.Fatalf("import: %s", r.Header.Get("HX-Redirect"))
 	}
 	legacy, _ := os.ReadFile("../../testdata/xdb/legacy.xdb")

@@ -113,6 +113,6 @@ func (s *Server) importDB(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.log.Info("database imported", "db", name, "file", part.FileName(), "ip", clientIP(r))
-		backTo(w, r, "/", "notice=imported&name="+url.QueryEscape(name)+"&db="+url.QueryEscape(name))
+		backTo(w, r, "/", "db="+url.QueryEscape(name))
 	}
 }
