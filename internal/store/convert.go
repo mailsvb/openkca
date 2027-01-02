@@ -241,7 +241,9 @@ func (s *Store) runImport(ctx context.Context, info Info, src *xcaimport.Source,
 	if err := s.backupFile(ctx, filepath.Join(s.Dir, rep.Target+ExtOKCA), rep.Target); err != nil {
 		slog.Error("backup of the imported database failed", "db", rep.Target, "err", err)
 	}
-	// The new database is in place and verified: the XCA file goes.
+	// The new database is in place and verified: the XCA file goes. Windows
+	// removes no file that is open.
+	src.Close()
 	if err := os.Remove(info.Path); err != nil {
 		slog.Error("removing the imported file failed", "file", info.Path, "err", err)
 	} else {
