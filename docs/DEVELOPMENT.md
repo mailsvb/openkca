@@ -18,6 +18,54 @@ The container image also sets the configuration file in the volume, so that
 -X github.com/mailsvb/openkca/internal/config.packagedPath=/var/lib/openkca/config.yaml
 ```
 
+## Desktop app
+
+`cmd/openkca-desktop` is the app for Windows and macOS: a window of its own
+with the same pages as the server, but without a login. It is not part of a
+release yet.
+
+On a Mac (macOS 14 or later, with `xcode-select --install`):
+
+```sh
+packaging/desktop/macos.sh && open OpenKCA.app
+```
+
+For Windows, from any system:
+
+```sh
+GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -tags production -trimpath \
+  -ldflags "-s -w -H windowsgui -X main.version=$(cat VERSION)" -o OpenKCA.exe ./cmd/openkca-desktop
+```
+
+Both are also artifacts of every run of the Test workflow.
+
+| | Server (`cmd/openkca`) | Desktop app |
+|---|---|---|
+| Runs on | Linux, in the container | Windows, macOS |
+| Login | accounts, passkeys | none |
+| Ends by itself | login and open databases, after a while | nothing, until the app is closed |
+| Databases open with | password, backup code, security key, passkey | password, backup code |
+| Connectors, CRL and OCSP server | yes | no |
+| Settings | `config.yaml` | none |
+| Folder | next to `config.yaml` | `~/Library/Application Support/OpenKCA`, `%LOCALAPPDATA%\OpenKCA`, with the databases in `data` |
+
+How it works:
+
+- `internal/desktop` starts the web server on a port of `127.0.0.1` and hands
+  the window an address that works once. Only the window gets a session;
+  everybody else gets an error, and so does a request for another host name.
+- `web.Config.Desktop` turns off what only a server has (`serverRoutes`).
+  In templates, `{{if desktop}}` tells the two apart, and a message key with
+  the ending `.desktop` replaces the one without it.
+- A window has no downloads. An answer that is a file is saved with the
+  system's dialog instead (`web.saveWriter`).
+- The window comes from [Wails](https://wails.io) and shows its pages with
+  WebKit on macOS and WebView2 on Windows.
+
+`go test -tags production ./cmd/openkca-desktop` opens the real window for a
+few seconds and goes through the app. The Test workflow does so on both
+systems.
+
 ## Versions and releases
 
 `VERSION` holds the current version (semantic versioning, `X.Y.Z`).
@@ -39,7 +87,8 @@ The container image also sets the configuration file in the volume, so that
   public once under the package's settings.
 - `.github/workflows/test.yml` checks formatting and runs `go vet` and
   `go test -race` on every push to `main`, and builds the container image,
-  runs its binary and waits for its health check. It also measures the
+  runs its binary and waits for its health check. It tests the
+  [desktop app](#desktop-app) on Windows and macOS and measures the
   [test coverage](#test-coverage).
 
 The image holds only the static binary, an empty `/tmp`, the data volume

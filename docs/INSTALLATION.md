@@ -320,7 +320,7 @@ config.yaml
 data/
 ├── ca-root.okca           a database, listed on the login page
 ├── ca-root.okca.lock      there while OpenKCA has the database open
-├── old-ca.xdb             an XCA database, imported and deleted at its first login
+├── old-ca.xdb             an XCA database, replaced by an OpenKCA one at its first login
 ├── ca/<database>/<authority ID>/
 │   └── ca.crt, crl.der    what is published for a CA
 └── .openkca/              OpenKCA's own files

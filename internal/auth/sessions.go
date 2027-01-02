@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
+	"math"
 	"net/netip"
 	"slices"
 	"sync"
@@ -121,7 +122,7 @@ func (s *ServerSession) CSRFOK(token string) bool {
 
 // Sessions is the in-memory store of server sessions.
 type Sessions struct {
-	Idle time.Duration // ends a session that was not used for so long
+	Idle time.Duration // ends a session that was not used for so long; 0 = never
 	Max  time.Duration // ends every session after so long, used or not; 0 = never
 
 	mu sync.Mutex
@@ -139,10 +140,13 @@ const (
 	EndMax    = "maximum duration"
 )
 
+// Forever is how long a session lasts that nothing ends.
+const Forever = time.Duration(math.MaxInt64)
+
 // expired returns why ss is over at now, "" while it is not.
 func (s *Sessions) expired(ss *ServerSession, now time.Time) string {
 	switch {
-	case now.Sub(ss.lastSeen) > s.Idle:
+	case s.Idle > 0 && now.Sub(ss.lastSeen) > s.Idle:
 		return EndIdle
 	case s.Max > 0 && now.Sub(ss.created) > s.Max:
 		return EndMax
@@ -224,7 +228,10 @@ func (s *Sessions) Left(ss *ServerSession) (left time.Duration, extends bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := time.Now()
-	left = s.Idle - now.Sub(ss.lastSeen)
+	left = Forever
+	if s.Idle > 0 {
+		left = s.Idle - now.Sub(ss.lastSeen)
+	}
 	if s.Max > 0 {
 		if m := s.Max - now.Sub(ss.created); m <= left {
 			return m, false

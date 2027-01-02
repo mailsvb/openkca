@@ -246,8 +246,6 @@ func (s *Server) list(w http.ResponseWriter, r *http.Request) {
 		p.Notice, p.NoticeArg = "importitems.done", r.URL.Query().Get("n")
 	case "deleted.n":
 		p.Notice, p.NoticeArg = "list.notice.deleted", r.URL.Query().Get("n")
-	case "converted":
-		p.Notice, p.NoticeArg = "converted.done", r.URL.Query().Get("name")
 	case "converted.ownpass":
 		p.Notice, p.NoticeArg = "converted.ownpass", r.URL.Query().Get("n")
 	}

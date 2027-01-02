@@ -35,7 +35,7 @@ func (s *Server) newDBPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p := &page{Title: "newdb.title", Data: map[string]any{"Mode": mode,
-		"MaxUploadMB": s.cfg.MaxUpload >> 20, "MinLen": store.MinPasswordLen}}
+		"MaxUploadMB": s.cfg.MaxUpload >> 20, "MinLen": store.MinPasswordLen, "Folder": s.store.Dir}}
 	if e := r.URL.Query().Get("error"); mode != "" && strings.HasPrefix(e, mode+".error.") {
 		p.Error = e
 	}
@@ -113,6 +113,6 @@ func (s *Server) importDB(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.log.Info("database imported", "db", name, "file", part.FileName(), "ip", clientIP(r))
-		backTo(w, r, "/", "notice=imported&name="+url.QueryEscape(name)+"&db="+url.QueryEscape(name))
+		backTo(w, r, "/", "db="+url.QueryEscape(name))
 	}
 }

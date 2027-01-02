@@ -19,8 +19,13 @@ import (
 
 const file = "THIRD_PARTY_LICENSES"
 
-// targets are the systems releases are built for: they use different modules.
-var targets = []string{"linux/amd64", "linux/arm64", "windows/amd64", "darwin/arm64"}
+// targets are the systems releases are built for and the command each gets:
+// they use different modules.
+var targets = []struct{ system, command, cgo string }{
+	{"linux/amd64", "./cmd/openkca", "0"}, {"linux/arm64", "./cmd/openkca", "0"},
+	{"windows/amd64", "./cmd/openkca", "0"}, {"darwin/arm64", "./cmd/openkca", "0"},
+	{"windows/amd64", "./cmd/openkca-desktop", "0"}, {"darwin/arm64", "./cmd/openkca-desktop", "1"},
+}
 
 // part is a component and where in the repository or its folder the texts are.
 type part struct {
@@ -96,13 +101,13 @@ func generate(root string) ([]byte, error) {
 
 var licenseFile = regexp.MustCompile(`(?i)^(licen[cs]e|copying|copyright|notice|patents|unlicense)`)
 
-// modules returns the Go modules compiled into openkca on any target.
+// modules returns the Go modules compiled into OpenKCA on any target.
 func modules(root string) ([]part, error) {
 	found := map[string]part{}
 	for _, t := range targets {
-		goos, arch, _ := strings.Cut(t, "/")
-		list, err := run(root, []string{"GOOS=" + goos, "GOARCH=" + arch, "CGO_ENABLED=0"}, "list", "-deps",
-			"-f", "{{with .Module}}{{if not .Main}}{{.Path}}\t{{.Version}}\t{{.Dir}}{{end}}{{end}}", "./cmd/openkca")
+		goos, arch, _ := strings.Cut(t.system, "/")
+		list, err := run(root, []string{"GOOS=" + goos, "GOARCH=" + arch, "CGO_ENABLED=" + t.cgo}, "list", "-deps", "-tags", "production",
+			"-f", "{{with .Module}}{{if not .Main}}{{.Path}}\t{{.Version}}\t{{.Dir}}{{end}}{{end}}", t.command)
 		if err != nil {
 			return nil, err
 		}

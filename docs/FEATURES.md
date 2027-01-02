@@ -61,7 +61,8 @@
 - Lists every OpenKCA database (`.okca`) and every XCA database waiting to be
   imported (`.xdb`) in the data folder; create new databases and upload
   existing ones (either kind) on the New database screen (the `+` next to
-  the database list). Several databases can be open at the same time, each
+  the database list). An uploaded file is a copy: the original is never
+  changed. Several databases can be open at the same time, each
   with its own unlock methods.
 - The dashboard counts the databases, those open in this browser and in
   the background, the connectors serving requests from background
@@ -119,8 +120,8 @@
   while the keys are re-encrypted. Item IDs, names, comments, dates and all
   links carry over; items marked deleted go to the trash. Once the
   new database has been verified (every item and link is there, the
-  password opens it, every key opens), the `.xdb` file and its backups are
-  deleted, so no copy with the old encryption remains.
+  password opens it, every key opens), the `.xdb` file in the data folder and
+  its backups are deleted, so no copy with the old encryption remains there.
 - Deleting an item moves it to the trash: it disappears from the lists,
   links to it read as unknown and come back when it is restored. Items are
   deleted for good, private keys included, only from the trash. The lists

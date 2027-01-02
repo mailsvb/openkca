@@ -16,6 +16,7 @@
     <span class="num">{{.Data.OpenCount}}</span>
     <span class="label">{{T "home.stat.open"}}</span>
   </div>
+  {{if not desktop}}
   <div class="stat">
     <span class="stat-icon" aria-hidden="true">{{template "icon" "background"}}</span>
     <span class="num">{{.Data.BackgroundCount}}</span>
@@ -31,6 +32,7 @@
     <span class="num">{{len .Data.CRLAlerts}}</span>
     <span class="label">{{T "home.stat.crlalerts"}}</span>
   </div>
+  {{end}}
 </div>
 {{range .Data.BackgroundFailures}}
 <p class="error" data-background-failure="{{.Name}}">{{T "home.background.failed" .Label .Err (time .Next)}}</p>

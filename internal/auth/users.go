@@ -640,6 +640,18 @@ func (s *UserStore) update(id string, f func(*User) error) error {
 	})
 }
 
+// LocalUsers returns the store of the desktop app, where nobody signs in:
+// name, who uses the computer, is the administrator. It is not kept in a
+// file.
+func LocalUsers(name string) *UserStore {
+	name, ok := ValidUsername(name)
+	if !ok {
+		name = DefaultUsername
+	}
+	return &UserStore{f: usersFile{Version: usersVersion, Users: []User{{ID: AdministratorID, Username: name,
+		Role: Administrator, Created: time.Now()}}}}
+}
+
 // change changes the users as they are in the file now: "openkca setup" may
 // have written it while the server was running.
 func (s *UserStore) change(f func([]User) ([]User, error)) error {
