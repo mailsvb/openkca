@@ -83,7 +83,7 @@ func NewWizard(cfg WizardConfig) (*Wizard, error) {
 	if cfg.Logger == nil {
 		cfg.Logger = slog.Default()
 	}
-	t, err := parseTemplateSet(cfg.Catalog)
+	t, err := parseTemplateSet(cfg.Catalog, false)
 	if err != nil {
 		return nil, err
 	}

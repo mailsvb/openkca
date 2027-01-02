@@ -1,0 +1,55 @@
+name: desktop-try
+on:
+  push:
+    branches: [desktop-try]
+permissions:
+  contents: read
+jobs:
+  window:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, macos-14, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with: { go-version-file: go.mod }
+      - run: go test -tags production -count=1 -v ./cmd/openkca-desktop ./internal/desktop
+      - name: Picture (macOS)
+        if: always() && runner.os == 'macOS'
+        run: |
+          sw_vers
+          app=OpenKCA.app; mkdir -p $app/Contents/MacOS
+          sed -e 's/@VERSION@/0.0.1/; s/@MACOS@/13.0/' packaging/desktop/Info.plist > $app/Contents/Info.plist
+          go build -tags production -trimpath -ldflags "-s -w -X main.version=0.0.1" -o $app/Contents/MacOS/OpenKCA ./cmd/openkca-desktop
+          codesign --force --sign - $app; codesign -dv $app; otool -l $app/Contents/MacOS/OpenKCA | grep -A4 BUILD_VERSION; ls -la $app/Contents/MacOS
+          open $app; sleep 8; screencapture -x shot-${{ matrix.os }}.png || true
+          cat ~/Library/Application\ Support/OpenKCA/openkca.log
+          osascript -e 'quit app "OpenKCA"' || true; sleep 3; cat ~/Library/Application\ Support/OpenKCA/openkca.log | tail -2; pgrep -l OpenKCA || true
+      - name: Picture (Windows)
+        if: always() && runner.os == 'Windows'
+        run: |
+          go build -tags production -trimpath -ldflags "-s -w -H windowsgui -X main.version=0.0.1" -o OpenKCA.exe ./cmd/openkca-desktop
+          ./OpenKCA.exe & sleep 12
+          powershell -Command 'Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $b=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $i=New-Object System.Drawing.Bitmap $b.Width,$b.Height; [System.Drawing.Graphics]::FromImage($i).CopyFromScreen(0,0,0,0,$i.Size); $i.Save("shot-windows.png")' || true
+          cat "$LOCALAPPDATA/OpenKCA/openkca.log"; ls "$LOCALAPPDATA/OpenKCA"
+          powershell -Command '(Get-Process OpenKCA).MainWindowTitle; (Get-Process OpenKCA).CloseMainWindow(); Start-Sleep 4; Get-Process OpenKCA -ErrorAction SilentlyContinue'  || true
+          tail -2 "$LOCALAPPDATA/OpenKCA/openkca.log"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with: { name: "shot-${{ matrix.os }}", path: "shot-*.png" }
+  windows-tests:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with: { go-version-file: go.mod }
+      - run: go test -count=1 ./... 2>&1 | tee test.log | grep -v "^ok" | tail -300
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with: { name: windows-log, path: test.log }
