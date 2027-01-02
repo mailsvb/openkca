@@ -44,7 +44,7 @@
   <header class="appbar">
     <button type="button" class="icon-button sidebar-toggle" data-sidebar-open aria-controls="sidebar" aria-expanded="false" aria-label="{{T "nav.menu"}}">{{template "icon" "menu"}}</button>
     <span class="appbar-section">{{T .Title}}</span>
-    {{if .DB}}{{if not .DB.Restoring}}{{template "dbstatus_menu" .DB}}{{template "expert_switch" .}}{{end}}{{end}}
+    {{if .DB}}{{if not .DB.Restoring}}{{if not .DB.ReadOnly}}{{template "dbstatus_menu" .DB}}{{end}}{{template "expert_switch" .}}{{end}}{{end}}
     {{if desktop}}
     <details class="menu user-menu theme-menu">
       <summary class="icon-button" aria-label="{{T "theme.label"}}" title="{{T "theme.label"}}">{{template "icon" "sun"}}</summary>
@@ -253,15 +253,17 @@
      one that can be opened opens its password dialog ("dbopen"); the
      others are listed, dimmed, with the reason as a tooltip. Without any
      database a text says so, or an icon while the sidebar is collapsed. */}}
+{{define "readonlytag"}}{{if .ReadOnly}} <span class="nav-tag">{{T "readonly.badge"}}</span>{{end}}{{end}}
+
 {{define "nav_databases"}}
 <nav class="nav-main" aria-label="{{T "nav.databases"}}">
   <div class="nav-section"><span>{{T "nav.databases"}}</span>{{if .Admin}}<a class="nav-add" href="/new"{{if eq .Title "newdb.title"}} aria-current="page"{{end}} title="{{T "create.heading"}}" aria-label="{{T "create.heading"}}">{{template "icon" "plus"}}</a>{{end}}</div>
   {{with .Side}}{{$open := .Open}}
   {{range .Databases}}
     {{if index $open .Name}}
-    <a href="/db/{{.Name}}/" title="{{.Label}}">{{template "icon" "database"}}<span class="nav-label">{{.Label}}</span><span class="nav-open-dot" title="{{T "nav.isopen"}}"></span></a>
+    <a href="/db/{{.Name}}/" title="{{.Label}}">{{template "icon" "database"}}<span class="nav-label">{{.Label}}{{template "readonlytag" .}}</span><span class="nav-open-dot" title="{{T "nav.isopen"}}"></span></a>
     {{else if .Status.Openable}}
-    <a href="/?db={{.Name}}" data-open-dialog="open-{{.Name}}" title="{{.Label}}">{{template "icon" "database"}}<span class="nav-label">{{.Label}}</span></a>
+    <a href="/?db={{.Name}}" data-open-dialog="open-{{.Name}}" title="{{.Label}}">{{template "icon" "database"}}<span class="nav-label">{{.Label}}{{template "readonlytag" .}}</span></a>
     {{else}}
     <a href="/?db={{.Name}}" class="nav-disabled" aria-disabled="true" title="{{.Label}}: {{T (print "dbstatus." .Status)}}. {{T (print "dbstatus.help." .Status)}}">{{template "icon" "database"}}<span class="nav-label">{{.Label}}</span></a>
     {{end}}
@@ -287,14 +289,14 @@
 <nav class="nav-main" aria-label="{{.DB.Label}}">
   <div class="dbhead">
     <a class="nav-back" href="/" title="{{T "nav.back"}}" aria-label="{{T "nav.back"}}">{{template "icon" "back"}}</a>
-    <span class="dbtitle"{{if ne .DB.Label .DB.Name}} title="{{.DB.Name}}"{{end}}><strong>{{.DB.Label}}</strong>{{if ne .DB.Label .DB.Name}}<span>{{.DB.Name}}</span>{{end}}</span>
+    <span class="dbtitle"{{if ne .DB.Label .DB.Name}} title="{{.DB.Name}}"{{end}}><strong>{{.DB.Label}}</strong>{{if .DB.ReadOnly}}<span>{{T "readonly.badge"}}</span>{{else if ne .DB.Label .DB.Name}}<span>{{.DB.Name}}</span>{{end}}</span>
     {{if not .DB.Restoring}}<details class="menu dbmenu">
       <summary class="icon-button dbmenu-button" title="{{T "dbmenu.label"}}" aria-label="{{T "dbmenu.label"}}">{{template "icon" "more"}}</summary>
       <dialog class="menu-panel dbmenu-panel" aria-label="{{T "dbmenu.label"}}">{{template "menuhead" (T "dbmenu.label")}}
         <a class="menu-item" href="/db/{{$db}}/methods"{{if eq $cur "methods"}} aria-current="page"{{end}}>{{template "icon" "unlock"}}{{T "methods.title"}}</a>
-        <a class="menu-item" href="?dialog=import" data-open-dialog="dbdlg-import">{{template "icon" "upload"}}{{T "list.import"}}</a>
+        {{if not .DB.ReadOnly}}<a class="menu-item" href="?dialog=import" data-open-dialog="dbdlg-import">{{template "icon" "upload"}}{{T "list.import"}}</a>{{end}}
         <a class="menu-item" href="?dialog=dump" data-open-dialog="dbdlg-dump">{{template "icon" "download"}}{{T "dbmenu.dump"}}</a>
-        {{if not .DB.Background}}<a class="menu-item menu-danger" href="?dialog=rekey" data-open-dialog="dbdlg-rekey">{{template "icon" "refresh"}}{{T "methods.rekey.submit"}}</a>{{end}}
+        {{if not (or .DB.Background .DB.ReadOnly)}}<a class="menu-item menu-danger" href="?dialog=rekey" data-open-dialog="dbdlg-rekey">{{template "icon" "refresh"}}{{T "methods.rekey.submit"}}</a>{{end}}
         <hr class="menu-sep">
         <form method="post" action="/db/{{$db}}/logout">
           <input type="hidden" name="csrf" value="{{.CSRF}}">
@@ -380,6 +382,7 @@
         <div class="dialog-actions"><button type="submit" class="secondary" formmethod="dialog" formnovalidate>{{T "dialog.cancel"}}</button><button type="submit">{{T "dump.button"}}</button></div>
       </form>
 {{template "dialogfoot"}}
+{{if not $h.ReadOnly}}
 {{template "dlg" (dict "ID" "dbdlg-import" "Open" (eq $h.Dialog "import") "Error" $h.DialogError "Icon" "upload" "Title" "importitems.heading" "Sub" (T "importitems.sub") "Wide" true)}}
       <form class="importform" hx-post="/db/{{$db}}/import" hx-encoding="multipart/form-data" data-import-form data-max="{{$h.MaxUploadMB}}" data-toolarge="{{T "importitems.error.toolarge"}}">
         <input type="hidden" name="back" value="{{$h.Here}}">
@@ -403,7 +406,8 @@
       </form>
 {{template "dialogfoot"}}
 {{if $h.Review}}{{template "importreview" .}}{{end}}
-{{if not $h.Background}}
+{{end}}
+{{if not (or $h.Background $h.ReadOnly)}}
 {{template "dlg" (dict "ID" "dbdlg-rekey" "Open" (eq $h.Dialog "rekey") "Error" $h.DialogError "Icon" "refresh" "Title" "methods.rekey.heading" "Sub" $h.Label "Danger" true)}}
       <p class="small">{{T "methods.rekey.help"}}</p>
       {{if $h.NoPassword}}
@@ -433,8 +437,9 @@
     <span class="dialog-icon" aria-hidden="true">{{template "icon" "lock"}}</span>
     <div class="dialog-body">
       <h2 id="open-{{$d.Name}}-h">{{T "databases.dialog.title" $d.Label}}</h2>
-      <p>{{if ne $d.Label $d.Name}}<span class="mono">{{$d.Name}}</span> · {{end}}{{size $d.Size}} · {{time $d.ModTime}}</p>
-      {{if desktop}}<p class="small">{{T "databases.folder"}} <span class="mono path">{{$d.Path}}</span></p>{{end}}
+      <p>{{if and (ne $d.Label $d.Name) (not $d.ReadOnly)}}<span class="mono">{{$d.Name}}</span> · {{end}}{{size $d.Size}} · {{time $d.ModTime}}</p>
+      {{if $d.ReadOnly}}<p class="small" data-read-only>{{T "readonly.help"}}</p>
+      {{else if desktop}}<p class="small">{{T "databases.folder"}} <span class="mono path">{{$d.Path}}</span></p>{{end}}
     </div>
     <form method="dialog" class="dialog-close"><button type="submit" class="icon-button" aria-label="{{T "dialog.close"}}" title="{{T "dialog.close"}}">{{template "icon" "close"}}</button></form>
     <div class="dialog-content">

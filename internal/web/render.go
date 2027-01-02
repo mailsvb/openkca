@@ -78,6 +78,7 @@ type dbHeader struct {
 	Name       string // the name in URLs
 	Label      string // the name shown: the configured name, else Name
 	Background bool   // OpenKCA keeps the database open on its own
+	ReadOnly   bool   // opened read-only from a file (store.Read)
 	Schema     int
 	NoBackup   bool // the database has no backup code yet
 	NoPassword bool // it opens only with security keys and passkeys
@@ -329,6 +330,12 @@ func (s *Server) header(r *http.Request, ds *session.Session) *dbHeader {
 	if c, ok := s.store.ConfiguredDB(ds.DBName); ok {
 		h.Label, h.Background = c.Label, c.Background
 	}
+	if ds.Handle != nil && ds.Handle.ReadOnly {
+		h.ReadOnly = true
+		if info, err := s.store.Lookup(r.Context(), ds.DBName); err == nil {
+			h.Label = info.Label
+		}
+	}
 	if ds.Handle != nil && ds.Ready() {
 		if h.Restoring = ds.Restoring(); h.Restoring {
 			return h // the page has no menus or dialogs that need more
@@ -407,6 +414,9 @@ func hereURI(r *http.Request) string {
 // backup code, keys still under their imported encryption, and connectors that
 // cannot serve.
 func (s *Server) dbAlerts(ctx context.Context, ds *session.Session, noBackup bool) []dbAlert {
+	if ds.Handle.ReadOnly {
+		return nil // nothing could be done about them
+	}
 	base := dbPath(ds.DBName)
 	var out []dbAlert
 	if noBackup {

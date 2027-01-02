@@ -76,6 +76,7 @@ type Info struct {
 	Label      string // the name shown in the UI: the configured name, else Name
 	Configured bool   // listed in the configuration file
 	Background bool   // OpenKCA keeps it open on its own (configured with a password)
+	ReadOnly   bool   // opened from a file without importing it (Read): it has none in the data folder
 }
 
 // HasWebAuthn reports whether the database has a security key, passkey
@@ -125,12 +126,18 @@ func Classify(ctx context.Context, path string, check xcaimport.Check) (st Statu
 	head := make([]byte, 16)
 	n, _ := io.ReadFull(f, head)
 	f.Close()
-	if bytes.Equal(head[:n], sqliteMagic) {
-		if st, v, detail, ok := classifyOKCA(ctx, path, check); ok {
+	return classify(ctx, head[:n], func() (*sql.DB, error) { return sql.Open("sqlite", dsn(path, true)) }, check)
+}
+
+// classify is Classify for a database that begins with head and that open
+// opens.
+func classify(ctx context.Context, head []byte, open func() (*sql.DB, error), check xcaimport.Check) (st Status, xca bool, v Version, detail string) {
+	if bytes.Equal(head, sqliteMagic) {
+		if st, v, detail, ok := classifyOKCA(ctx, open, check); ok {
 			return st, false, v, detail
 		}
 	}
-	info, err := xcaimport.Inspect(ctx, path, check)
+	info, err := xcaimport.InspectDB(ctx, head, open, check)
 	if err != nil {
 		return Invalid, true, v, err.Error()
 	}
@@ -150,8 +157,8 @@ func Classify(ctx context.Context, path string, check xcaimport.Check) (st Statu
 
 // classifyOKCA classifies an OpenKCA database; ok is false when the file is
 // not one.
-func classifyOKCA(ctx context.Context, path string, check xcaimport.Check) (st Status, v Version, detail string, ok bool) {
-	sqldb, err := sql.Open("sqlite", dsn(path, true))
+func classifyOKCA(ctx context.Context, open func() (*sql.DB, error), check xcaimport.Check) (st Status, v Version, detail string, ok bool) {
+	sqldb, err := open()
 	if err != nil {
 		return Invalid, v, err.Error(), false
 	}
@@ -202,6 +209,8 @@ type Store struct {
 	confMu    sync.RWMutex
 	conf      map[string]Configured
 	confNames []string // in the order of the configuration
+	// readings holds the databases opened read-only by name (confMu).
+	readings map[string]*reading
 
 	// BaseURLs are where CRLs and CA certificates are published (config
 	// crl.base_urls); set before the store is used.
@@ -299,6 +308,17 @@ func (s *Store) lookupConfigured(ctx context.Context, name string) Info {
 func (s *Store) isConfigured(name string) bool {
 	s.confMu.RLock()
 	defer s.confMu.RUnlock()
+	return s.reserved(name)
+}
+
+// reserved is isConfigured with confMu held. The name of a database opened
+// read-only is taken, too.
+func (s *Store) reserved(name string) bool {
+	for n := range s.readings {
+		if strings.EqualFold(n, name) {
+			return true
+		}
+	}
 	for n := range s.conf {
 		if strings.EqualFold(n, name) {
 			return true
@@ -368,6 +388,14 @@ func ValidName(name string) bool {
 		!strings.HasSuffix(lower, ExtOKCA) && !strings.HasSuffix(lower, ExtXCA)
 }
 
+// NeedsImport reports whether the database opens with StartImport.
+func (s *Store) NeedsImport(name string) bool {
+	if g := s.reading(name); g != nil {
+		return g.info.XCA
+	}
+	return IsXCAName(name)
+}
+
 // IsXCAName reports whether name addresses an .xdb file ("ca.xdb").
 func IsXCAName(name string) bool {
 	base, ok := strings.CutSuffix(name, ExtXCA)
@@ -421,7 +449,7 @@ func (s *Store) Scan(ctx context.Context) ([]Info, error) {
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return strings.ToLower(out[i].Name) < strings.ToLower(out[j].Name) })
-	return append(conf, out...), nil
+	return slices.Concat(conf, out, s.readingInfos()), nil
 }
 
 // Lookup classifies a single database by name. Every page of the web UI
@@ -434,6 +462,9 @@ func (s *Store) Lookup(ctx context.Context, name string) (Info, error) {
 
 // lookup is Lookup; with always set it looks for damage in any case.
 func (s *Store) lookup(ctx context.Context, name string, always bool) (Info, error) {
+	if g := s.reading(name); g != nil {
+		return g.info, nil
+	}
 	path := s.path(name)
 	if path == "" {
 		return Info{}, os.ErrNotExist
@@ -486,6 +517,9 @@ var ErrLocked = errors.New("database is in use by another OpenKCA process")
 type Handle struct {
 	Name string
 	DB   *db.DB
+	// ReadOnly means that the database was opened with Read: nothing that is
+	// written to it lasts, so the user is offered no changes.
+	ReadOnly bool
 
 	store *Store
 	lock  *flock.Flock
@@ -514,6 +548,9 @@ type Handle struct {
 // Acquire must be paired with Release. A database that is not open yet is
 // always checked for damage first.
 func (s *Store) Acquire(ctx context.Context, name string) (*Handle, error) {
+	if g := s.reading(name); g != nil {
+		return s.acquireReading(ctx, g)
+	}
 	h := s.retain(s.path(name))
 	info, err := s.lookup(ctx, name, h == nil)
 	if err == nil && (info.Status != Supported || info.XCA) {
@@ -601,7 +638,9 @@ func (h *Handle) Release() {
 		}
 	}
 	h.DB.SQL.Close()
-	h.lock.Unlock()
+	if h.lock != nil {
+		h.lock.Unlock()
+	}
 	s.mu.Unlock()
 }
 
@@ -635,6 +674,9 @@ func (h *Handle) Snapshot(ctx context.Context) (*db.Snapshot, error) {
 	h.gen++
 	snap.Gen = h.gen
 	h.snap = snap
+	if h.ReadOnly {
+		return snap, nil
+	}
 	// Every reload means something changed: keep the published CA
 	// certificates and CRLs current.
 	crlChanged, err := publish.Write(h.store.Dir, h.Name, snap)
@@ -667,6 +709,9 @@ func (s *Store) ReadSnapshot(ctx context.Context, name string) (*db.Snapshot, er
 	if h := s.retain(info.Path); h != nil {
 		defer h.Release()
 		return h.Snapshot(ctx)
+	}
+	if info.ReadOnly {
+		return nil, ErrNotCurrent // not worth loading it just for this
 	}
 	sqlDB, err := sql.Open("sqlite", dsn(info.Path, true))
 	if err != nil {

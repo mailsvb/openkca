@@ -108,6 +108,29 @@ func (a *desktopApp) post(t *testing.T, path string, v url.Values) *http.Respons
 	return r
 }
 
+// open gives the import page a file, with "Import database" on or off, and
+// returns where that leads to.
+func (a *desktopApp) open(t *testing.T, filename string, data []byte, keep bool) string {
+	t.Helper()
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
+	if keep {
+		mw.WriteField("import", "1")
+	}
+	fw, _ := mw.CreateFormFile("file", filename)
+	fw.Write(data)
+	mw.Close()
+	req, _ := http.NewRequest("POST", a.url+"/import", &buf)
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	req.Header.Set("X-CSRF-Token", a.csrf)
+	r, err := a.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Body.Close()
+	return r.Header.Get("Location")
+}
+
 // create makes a database and leaves it open.
 func (a *desktopApp) create(t *testing.T, name string) {
 	t.Helper()
@@ -202,19 +225,7 @@ func TestDesktopImport(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var buf bytes.Buffer
-	mw := multipart.NewWriter(&buf)
-	fw, _ := mw.CreateFormFile("file", "sample.xdb")
-	fw.Write(before)
-	mw.Close()
-	req, _ := http.NewRequest("POST", a.url+"/import", &buf)
-	req.Header.Set("Content-Type", mw.FormDataContentType())
-	req.Header.Set("X-CSRF-Token", a.csrf)
-	r, err := a.Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	r.Body.Close()
+	target := a.open(t, "sample.xdb", before, true)
 	if b := a.page(t, "/new/import"); !strings.Contains(b, "original") {
 		t.Error("the import page does not say that the original stays")
 	}
@@ -228,12 +239,12 @@ func TestDesktopImport(t *testing.T) {
 			}
 		}
 	}
-	b := a.page(t, r.Header.Get("Location"))
+	b := a.page(t, target)
 	quiet("the page after the import", b)
 	if !strings.Contains(b, html.EscapeString(filepath.Join(a.srv.store.Dir, "sample.xdb"))) {
 		t.Error("the page after the import does not show where the copy is")
 	}
-	r = a.post(t, "/db/sample.xdb/login", url.Values{"password": {"secret"}})
+	r := a.post(t, "/db/sample.xdb/login", url.Values{"password": {"secret"}})
 	if l := r.Header.Get("Location"); l != "/db/sample.xdb/converting" {
 		t.Fatalf("opening the copy leads to %q", l)
 	}

@@ -62,7 +62,7 @@
     </div>
   </form>
 </section>
-{{if $f.Private}}
+{{if and $f.Private (not .DB.ReadOnly)}}
 <section class="card">
   <h2>{{T "pgpkey.addsubkey"}}</h2>
   <form method="post" action="/db/{{$db}}/item/{{$id}}/pgp/subkey" class="stack">
@@ -77,7 +77,7 @@
   </form>
 </section>
 {{end}}
-<section class="card">
+{{if not .DB.ReadOnly}}<section class="card">
   <details>
     <summary>{{T "pgpkey.remove"}}</summary>
     <form method="post" action="/db/{{$db}}/item/{{$id}}/pgp/remove" class="stack">
@@ -87,8 +87,8 @@
       <button type="submit" class="danger">{{T "pgpkey.remove"}}</button>
     </form>
   </details>
-</section>
-{{else if $f.CanCreate}}
+</section>{{end}}
+{{else if and $f.CanCreate (not .DB.ReadOnly)}}
 <section class="card">
   <h2>{{T "pgpkey.create"}}</h2>
   <p class="muted">{{T "pgpkey.create.intro"}}</p>

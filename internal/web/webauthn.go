@@ -471,7 +471,7 @@ func (s *Server) openSessionFor(r *http.Request, ss *auth.ServerSession, name st
 		return false
 	}
 	var ds *session.Session
-	if m != nil && m.Type == vault.SlotBackupCode {
+	if m != nil && m.Type == vault.SlotBackupCode && !h.ReadOnly { // where a new password would not last
 		ds = s.dbs.CreateRestoring(ss.ID, name, h, kr, m.UUID)
 	} else {
 		ds = s.dbs.Create(ss.ID, name, h, kr, nil)

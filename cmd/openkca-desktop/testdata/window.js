@@ -93,7 +93,31 @@
       find("form.inspect-form input[type=file]").files = files.files;
       form.requestSubmit();
       return until("the uploaded file", function () { return document.body.textContent.indexOf("test-key.pem") >= 0 && document.querySelector("#inspect-board [id^=ic-], #inspect-board form"); })
-        .then(function () { go("/db/desk/keys"); });
+        .then(function () { go("/new/import"); });
+    },
+    function readOnly() {
+      // "Import database" off: a file that is only opened.
+      var on = find(".importdb [name=import]"), submit = find(".importdb button[type=submit]");
+      need(on.checked && submit.innerText.indexOf("import") > 0, "the switch is not on");
+      on.click();
+      need(submit.innerText.indexOf("read-only") > 0, "the page does not follow its switch");
+      return fetch("/window-test.xdb").then(function (r) { return r.blob(); }).then(function (data) {
+        var files = new DataTransfer();
+        files.items.add(new File([data], "old.xdb"));
+        find("#import-file").files = files.files;
+        on.form.requestSubmit();
+      });
+    },
+    function readOnlyPassword() {
+      need(location.search === "?db=old", "the file was not opened");
+      find("#pw-old").value = "secret";
+      find("#pw-old").form.requestSubmit();
+    },
+    function readOnlyOpen() {
+      return until("the converted database", function () { return location.pathname === "/db/old/keys"; }).then(function () {
+        need(!document.querySelector("a[href*='/new']:not([href='/new']), form[action$='/delete']"), "the database can be changed");
+        go("/db/desk/keys");
+      });
     },
     function stillOpen() {
       need(location.pathname === "/db/desk/keys", "the database closed by itself");

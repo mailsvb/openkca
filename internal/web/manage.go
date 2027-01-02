@@ -71,8 +71,10 @@ func (s *Server) createDB(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// importDB stores an uploaded .xdb file. The body is streamed part by part
-// straight into a temporary file in the data folder.
+// importDB stores an uploaded .xdb or .okca file. The body is streamed part by
+// part straight into a temporary file in the data folder. In the desktop app
+// the field "import" says that this is wanted; without it, the database is
+// opened read-only, and nothing is stored.
 func (s *Server) importDB(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, s.cfg.MaxUpload+1<<20) // room for the multipart framing
 	mr, err := r.MultipartReader()
@@ -81,6 +83,7 @@ func (s *Server) importDB(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var part *multipart.Part
+	keep := s.cfg.Desktop == nil
 	for {
 		part, err = mr.NextPart()
 		if err != nil {
@@ -90,9 +93,16 @@ func (s *Server) importDB(w http.ResponseWriter, r *http.Request) {
 		if part.FormName() == "file" && part.FileName() != "" {
 			break
 		}
+		if part.FormName() == "import" {
+			keep = true
+		}
 		io.Copy(io.Discard, part)
 	}
-	name, err := s.store.Upload(r.Context(), part.FileName(), part, s.cfg.MaxUpload)
+	take := s.store.Upload
+	if !keep {
+		take = s.store.Read
+	}
+	name, err := take(r.Context(), part.FileName(), part, s.cfg.MaxUpload)
 	var rej *store.RejectedError
 	var tooBig *http.MaxBytesError
 	switch {
@@ -104,6 +114,9 @@ func (s *Server) importDB(w http.ResponseWriter, r *http.Request) {
 	case err != nil:
 		s.log.Error("import failed", "file", part.FileName(), "err", err)
 		backTo(w, r, "/new/import", "error=import.error.failed")
+	case !keep:
+		s.log.Info("database opened read-only", "db", name, "file", part.FileName())
+		backTo(w, r, "/", "db="+url.QueryEscape(name))
 	default:
 		if err := s.auditServer(r.Context(), "server.database_upload", name+" from "+part.FileName()); err != nil {
 			if info, err := s.store.Lookup(r.Context(), name); err == nil {

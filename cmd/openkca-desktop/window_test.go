@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -50,6 +51,9 @@ func runWindow(folder string) {
 					rw.Header().Set("Content-Type", "text/javascript")
 					rw.Write(windowJS)
 					return
+				case "/window-test.xdb":
+					http.ServeFile(rw, r, filepath.FromSlash("../../testdata/xdb/sample.xdb"))
+					return
 				case "/window-test":
 					f, _ := os.Create(filepath.Join(folder, "report.json"))
 					f.ReadFrom(r.Body)
@@ -81,7 +85,7 @@ func runWindow(folder string) {
 
 // TestWindow goes through the app in its real window, with the web view of
 // this system: start, a new database, opening it, saving files, uploading
-// one and closing.
+// one, a database that is only read and closing.
 func TestWindow(t *testing.T) {
 	folder := filepath.Join(t.TempDir(), "OpenKCA")
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
@@ -140,6 +144,9 @@ func TestWindow(t *testing.T) {
 	}
 	if l, _ := filepath.Glob(filepath.Join(folder, "saved-desk-audit-*.csv")); len(l) != 1 {
 		t.Errorf("the saved audit logs are %q", l)
+	}
+	if l, _ := os.ReadDir(filepath.Join(folder, "data")); len(l) == 0 || slices.ContainsFunc(l, func(e os.DirEntry) bool { return strings.HasPrefix(e.Name(), "old") }) {
+		t.Errorf("the folder of the databases has %v", l)
 	}
 	if _, err := os.Stat(filepath.Join(folder, "printed")); err != nil {
 		t.Error("the print button did nothing")

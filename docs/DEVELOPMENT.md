@@ -46,6 +46,7 @@ Both are also artifacts of every run of the Test workflow.
 | Ends by itself | login and open databases, after a while | nothing, until the app is closed |
 | Databases open with | password, backup code, security key, passkey | password, backup code |
 | Connectors, CRL and OCSP server | yes | no |
+| Import | copies the file | copies the file, or opens it read-only |
 | Settings | `config.yaml` | none |
 | Folder | next to `config.yaml` | `~/Library/Application Support/OpenKCA`, `%LOCALAPPDATA%\OpenKCA`, with the databases in `data` |
 
@@ -59,6 +60,12 @@ How it works:
   the ending `.desktop` replaces the one without it.
 - A window has no downloads. An answer that is a file is saved with the
   system's dialog instead (`web.saveWriter`).
+- With "Import database" off, the import page opens a file read-only:
+  `store.Read` keeps it in memory, where it is also upgraded or converted,
+  and nothing of it gets to the disk. `internal/web/readonly.go` lists what
+  such a database still has. A new route is refused until it is listed there,
+  and `TestReadOnly` walks through the pages and finds links and forms that
+  would be refused.
 - The window comes from [Wails](https://wails.io) and shows its pages with
   WebKit on macOS and WebView2 on Windows.
 

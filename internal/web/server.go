@@ -749,7 +749,12 @@ func (s *Server) requireDBSession(next http.HandlerFunc) http.HandlerFunc {
 			http.Redirect(w, r, target, http.StatusSeeOther)
 			return
 		}
-		next(w, r.WithContext(context.WithValue(r.Context(), ctxDB, ds)))
+		r = r.WithContext(context.WithValue(r.Context(), ctxDB, ds))
+		if ds.Handle != nil && ds.Handle.ReadOnly && !readOnlyAllows(r) {
+			s.refuseReadOnly(w, r)
+			return
+		}
+		next(w, r)
 	}
 }
 
@@ -1050,7 +1055,7 @@ func (s *Server) dbLogin(w http.ResponseWriter, r *http.Request) {
 	next = safeNext(r.PostFormValue("next"), dbPath(name))
 	pw := []byte(r.PostFormValue("password"))
 	defer clear(pw)
-	if r.PostFormValue("method") == "backup_code" && !store.IsXCAName(name) {
+	if r.PostFormValue("method") == "backup_code" && !s.store.NeedsImport(name) {
 		h, err := s.store.Acquire(r.Context(), name)
 		if err != nil {
 			openErr(err)
@@ -1074,10 +1079,14 @@ func (s *Server) dbLogin(w http.ResponseWriter, r *http.Request) {
 			back("dblogin.error.audit")
 			return
 		}
+		if h.ReadOnly {
+			opened(cmp.Or(next, dbPath(name)))
+			return
+		}
 		opened(dbPath(name) + "restore")
 		return
 	}
-	if store.IsXCAName(name) {
+	if s.store.NeedsImport(name) {
 		// An XCA file is imported into a new OpenKCA
 		// database in the background; the session waits for it on the
 		// progress page.

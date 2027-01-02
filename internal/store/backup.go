@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -34,6 +35,9 @@ var backupSuffix = regexp.MustCompile(`^\.(\d{14})(-\d+)?(\.okca|\.xdb)$`)
 // reads inside one transaction) and applies the retention options. It
 // returns the backup's path.
 func (h *Handle) Backup(ctx context.Context) (string, error) {
+	if h.ReadOnly {
+		return "", errors.New("a database opened read-only has no backups")
+	}
 	dir := h.store.BackupDir()
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", err

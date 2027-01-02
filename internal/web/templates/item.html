@@ -165,13 +165,14 @@
 {{define "itemactions"}}{{$d := .Data.D}}{{$db := .DB.Name}}{{$id := $d.Item.ID}}{{$k := $d.Key}}{{$p := $d.P}}
 {{- $ret := or $d.ListBack (print "/db/" $db "/item/" $id)}}
 {{if $d.Export}}<a class="menu-item" href="/db/{{$db}}/item/{{$id}}?dialog=export" data-open-dialog="dlg-{{$p}}export">{{template "icon" "download"}}{{T "actions.export"}}</a>{{end}}
-<a class="menu-item" href="/db/{{$db}}/item/{{$id}}?dialog=rename" data-open-dialog="dlg-{{$p}}rename">{{template "icon" "templates"}}{{T "actions.rename.short"}}</a>
+{{$ro := .DB.ReadOnly}}{{if not $ro}}<a class="menu-item" href="/db/{{$db}}/item/{{$id}}?dialog=rename" data-open-dialog="dlg-{{$p}}rename">{{template "icon" "templates"}}{{T "actions.rename.short"}}</a>{{end}}
 {{if eq $d.Kind "key"}}
-{{if $k.Exportable}}<a class="menu-item" href="/db/{{$db}}/item/{{$id}}?dialog=password" data-open-dialog="dlg-{{$p}}password">{{template "icon" "lock"}}{{T "actions.password"}}</a>{{end}}
+{{if and $k.Exportable (not $ro)}}<a class="menu-item" href="/db/{{$db}}/item/{{$id}}?dialog=password" data-open-dialog="dlg-{{$p}}password">{{template "icon" "lock"}}{{T "actions.password"}}</a>{{end}}
 {{if $k.Usable}}<a class="menu-item" href="/db/{{$db}}/item/{{$id}}?dialog=check" data-open-dialog="dlg-{{$p}}check">{{template "icon" "check-circle"}}{{T "actions.check"}}</a>{{end}}
 {{end}}
 {{if $d.SSH}}<a class="menu-item" href="/db/{{$db}}/item/{{$id}}/ssh">{{template "icon" "connectors"}}{{T "actions.sshkey"}}</a>{{end}}
 {{if $d.PGP}}<a class="menu-item" href="/db/{{$db}}/item/{{$id}}/pgp">{{template "icon" "keys"}}{{T "actions.pgpkey"}}</a>{{end}}
+{{if not $ro}}
 {{if eq $d.Kind "request"}}
 <hr class="menu-sep">
 <a class="menu-item" href="/db/{{$db}}/new?req={{$id}}">{{template "icon" "certs"}}{{T "actions.sign"}}</a>
@@ -219,6 +220,7 @@
 {{if and (or (eq $d.Kind "cert") (eq $d.Kind "key")) (not $d.Blocked)}}<a class="menu-item danger" href="/db/{{$db}}/item/{{$id}}?dialog=block" data-open-dialog="dlg-{{$p}}block">{{template "icon" "lock"}}{{T "blocked.block"}}</a>{{end}}
 <a class="menu-item danger" href="/db/{{$db}}/item/{{$id}}?dialog=delete" data-open-dialog="dlg-{{$p}}delete">{{template "icon" "trash"}}{{T "actions.delete.short"}}</a>
 {{end}}
+{{end}}
 
 {{/* itemhidden: the hidden fields of an item's forms: the token and, in a
      row menu, the page of the table to return to. */}}
@@ -233,6 +235,7 @@
 {{template "dialogfoot"}}
 {{template "exportshow" $d.Export}}
 {{end}}
+{{$ro := .DB.ReadOnly}}{{if not $ro}}
 {{template "dialoghead" (dict "ID" "rename" "D" $d "Icon" "templates" "Title" "actions.rename")}}
       <form method="post" action="/db/{{$db}}/item/{{$id}}/rename">
         {{template "itemhidden" $}}
@@ -241,8 +244,9 @@
         <div class="dialog-actions"><button type="submit" class="secondary" formmethod="dialog" formnovalidate>{{T "dialog.cancel"}}</button><button type="submit">{{T "actions.save"}}</button></div>
       </form>
 {{template "dialogfoot"}}
+{{end}}
 {{if eq $d.Kind "key"}}
-{{if $k.Exportable}}
+{{if and $k.Exportable (not $ro)}}
 {{template "dialoghead" (dict "ID" "password" "D" $d "Icon" "lock" "Title" "keypw.heading")}}
       <form method="post" action="/db/{{$db}}/item/{{$id}}/key-password">
         {{template "itemhidden" $}}
@@ -270,6 +274,7 @@
 {{template "dialogfoot"}}
 {{end}}
 {{end}}
+{{if not $ro}}
 {{if eq $d.Kind "cert"}}
 {{if and $d.KeyPrivate $d.KeyOwnPass}}
 {{template "dialoghead" (dict "ID" "torequest" "D" $d "Icon" "requests" "Title" "actions.torequest")}}
@@ -348,6 +353,7 @@
         <div class="dialog-actions"><button type="submit" class="secondary" formmethod="dialog">{{T "dialog.cancel"}}</button><button type="submit" class="danger">{{T "actions.delete"}}</button></div>
       </form>
 {{template "dialogfoot"}}
+{{end}}
 {{end}}
 
 {{/* dialoghead and dialogfoot wrap a dialog of an item: ID, D (the

@@ -27,13 +27,13 @@
 <div class="page-head page-head-back item-head">
   <a class="back-button" href="/db/{{$db}}/blocked" aria-label="{{T "nav.backto.blocked"}}" title="{{T "nav.backto.blocked"}}">{{template "icon" "back"}}</a>
   <h1>{{T "blocked.title.one"}}</h1>
-  <details class="menu keymenu">
+  {{if not .DB.ReadOnly}}<details class="menu keymenu">
     <summary class="button secondary" title="{{T "actions.options"}}" aria-label="{{T "actions.options"}}">{{template "icon" "options"}}<span class="btn-label">{{T "actions.options"}}</span></summary>
     <dialog class="menu-panel" aria-label="{{T "actions.options"}}">{{template "menuhead" (T "actions.options")}}
       <a class="menu-item" href="{{$url}}?dialog=unblock" data-open-dialog="dlg-unblock">{{template "icon" "check-circle"}}{{T "blocked.unblock"}}</a>
       {{if $k.Valid}}<a class="menu-item danger" href="{{$url}}?dialog=revoke" data-open-dialog="dlg-revoke">{{template "icon" "alert-circle"}}{{T "blocked.revoke"}}</a>{{end}}
     {{template "menufoot"}}
-  </details>
+  </details>{{end}}
 </div>
 <section class="card">
   <h2>{{T "overview.heading"}}</h2>
@@ -63,7 +63,7 @@
   </div>
   {{else}}<p class="muted">{{T "blocked.certs.none"}}</p>{{end}}
 </section>
-{{$d := dict "P" "" "Dialog" .Data.Dialog "Item" (dict "Name" "")}}
+{{if not .DB.ReadOnly}}{{$d := dict "P" "" "Dialog" .Data.Dialog "Item" (dict "Name" "")}}
 {{template "dialoghead" (dict "ID" "unblock" "D" $d "Icon" "check-circle" "Title" "blocked.unblock")}}
       <form method="post" action="{{$url}}/unblock">
         <input type="hidden" name="csrf" value="{{$csrf}}">
@@ -79,5 +79,5 @@
         <div class="dialog-actions"><button type="submit" class="secondary" formmethod="dialog">{{T "dialog.cancel"}}</button><button type="submit" class="danger">{{T "blocked.revoke"}}</button></div>
       </form>
 {{template "dialogfoot"}}
-{{end}}
+{{end}}{{end}}
 {{template "foot" .}}{{end}}
