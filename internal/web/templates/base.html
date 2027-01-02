@@ -18,7 +18,7 @@
 <script src="{{asset "app.js"}}" defer></script>
 </head>
 {{if .CSRF}}
-<body class="app" hx-headers='{"X-CSRF-Token":"{{.CSRF}}"}'{{if .PasskeyUpgrade}} data-passkey-upgrade data-csrf="{{.CSRF}}"{{end}}>
+<body class="app" hx-headers='{"X-CSRF-Token":"{{.CSRF}}"}'{{if .PasskeyUpgrade}} data-passkey-upgrade data-csrf="{{.CSRF}}"{{end}}{{if desktop}} data-desktop="{{.CSRF}}"{{end}}>
 <a class="skip-link" href="#main">{{T "nav.skip"}}</a>
 <aside class="sidebar" id="sidebar">
   <div class="sidebar-top">
@@ -45,6 +45,14 @@
     <button type="button" class="icon-button sidebar-toggle" data-sidebar-open aria-controls="sidebar" aria-expanded="false" aria-label="{{T "nav.menu"}}">{{template "icon" "menu"}}</button>
     <span class="appbar-section">{{T .Title}}</span>
     {{if .DB}}{{if not .DB.Restoring}}{{template "dbstatus_menu" .DB}}{{template "expert_switch" .}}{{end}}{{end}}
+    {{if desktop}}
+    <details class="menu user-menu theme-menu">
+      <summary class="icon-button" aria-label="{{T "theme.label"}}" title="{{T "theme.label"}}">{{template "icon" "sun"}}</summary>
+      <dialog class="menu-panel" aria-label="{{T "theme.label"}}">{{template "menuhead" (T "theme.label")}}
+        {{template "theme_switch" false}}
+      {{template "menufoot"}}
+    </details>
+    {{else}}
     <details class="menu user-menu">
       <summary class="user-chip{{if .NoCode}} user-chip-warn{{end}}" aria-label="{{T "user.menu"}}{{if .NoCode}}: {{T "status.warn"}}{{end}}">
         <span class="avatar" aria-hidden="true">{{template "icon" "account"}}</span>
@@ -81,6 +89,7 @@
         </form>
       {{template "menufoot"}}
     </details>
+    {{end}}
   </header>
   <main id="main">
 {{else}}
@@ -96,7 +105,7 @@
 {{if .DB}}{{if not .DB.Restoring}}{{template "dbdialogs" .}}{{end}}{{end}}
 {{with .Side}}{{range .Databases}}{{if and .Status.Openable (not (index $.Side.Open .Name))}}{{template "dbopen" (dict "DB" . "Side" $.Side "CSRF" $.CSRF)}}{{end}}{{end}}{{end}}
 {{end}}
-{{if .CSRF}}{{template "sessiondialog" .}}{{end}}
+{{if and .CSRF (not desktop)}}{{template "sessiondialog" .}}{{end}}
 {{template "toasts" .}}
 {{template "whypop"}}
 </body>

@@ -92,7 +92,7 @@ func (s *Server) methodsData(r *http.Request) (map[string]any, error) {
 		"MaxPasswords": store.MaxPasswords, "MaxKeys": store.MaxWebAuthn, "MaxLabel": store.MaxLabelLength,
 		"WebAuthn": s.webauthn != nil, "MinLen": store.MinPasswordLen,
 		"MethodDialog": q.Get("dialog"), "MethodError": methodErrorKey(q.Get("error")),
-		"NewCards": cards, "NewOff": off, "KindHelp": map[string]string{}, "NewKinds": newMethodKinds, "NewStep": newMethodStep(q.Get("dialog")),
+		"NewCards": cards, "NewOff": off, "KindHelp": map[string]string{}, "NewKinds": s.methodKinds(newMethodKinds), "NewStep": newMethodStep(q.Get("dialog")),
 		"Signal": signal, "Background": cfg != "", "ConfigFile": s.cfg.ConfigFile, "LastPassword": passwords == 1,
 	}
 	if f, ok := s.cfg.Background.Failure(ds.DBName); ok {
@@ -187,6 +187,15 @@ func newMethodStep(dialog string) string {
 	return ""
 }
 
+// methodKinds returns which of the kinds there are here: the desktop app
+// has only passwords and backup codes.
+func (s *Server) methodKinds(kinds []string) []string {
+	if s.cfg.Desktop == nil {
+		return kinds
+	}
+	return slices.DeleteFunc(slices.Clone(kinds), func(k string) bool { return k != "password" && k != "backup-code" })
+}
+
 // newMethodCards are the choices of the Create overlay, and why a kind
 // cannot be added now (by kind; absent when it can).
 // serverFree counts the server passkeys that do not open the database yet.
@@ -215,7 +224,7 @@ func (s *Server) newMethodCards(r *http.Request, passwords, keys int, backup boo
 		off["backup-code"] = pr.T("methods.new.backup.exists")
 	}
 	var cards []purposeCard
-	for _, k := range newMethodKinds {
+	for _, k := range s.methodKinds(newMethodKinds) {
 		cards = append(cards, purposeCard{ID: k, Title: "methods.new." + k, Help: "methods.new." + k + ".help",
 			Href: "?dialog=newmethod-" + k, Off: off[k]})
 	}

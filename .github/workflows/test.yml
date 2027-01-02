@@ -135,6 +135,61 @@ jobs:
           git -C page commit -q -m "Coverage of ${GITHUB_SHA::7}"
           git -C page push -q origin coverage
 
+  # The desktop app on the systems it is for: its real window goes through
+  # the app (TestWindow), and the databases work with Windows' files. The app
+  # itself is an artifact of the run, to try it.
+  desktop:
+    name: desktop (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            packages: ./cmd/openkca-desktop ./internal/desktop
+            app: OpenKCA-macos-arm64.zip
+          - os: windows-latest
+            packages: ./cmd/openkca-desktop ./internal/desktop ./internal/store ./internal/web
+            app: OpenKCA-windows-amd64.exe
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      - name: Vet
+        run: go vet -tags production ./cmd/openkca-desktop
+
+      - name: Test
+        env:
+          MACOSX_DEPLOYMENT_TARGET: "14.0"
+        run: |
+          go test -tags production -count=1 -v -run 'TestWindow' ./cmd/openkca-desktop
+          go test -tags production -count=1 ${{ matrix.packages }}
+
+      - name: Build
+        run: |
+          if [ "$RUNNER_OS" = macOS ]; then
+            packaging/desktop/macos.sh 0.0.0
+            codesign --verify --strict --verbose=2 OpenKCA.app
+            ditto -c -k --keepParent OpenKCA.app "${{ matrix.app }}"
+          else
+            CGO_ENABLED=0 go build -tags production -trimpath -ldflags "-s -w -H windowsgui -X main.version=0.0.0" \
+              -o "${{ matrix.app }}" ./cmd/openkca-desktop
+          fi
+
+      - uses: actions/upload-artifact@v7
+        with:
+          path: ${{ matrix.app }}
+          archive: false
+          if-no-files-found: error
+          retention-days: 14
+
   # The container image builds and its binary runs; a release pushes it.
   image:
     runs-on: ubuntu-latest

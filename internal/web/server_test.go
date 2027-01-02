@@ -645,7 +645,7 @@ func TestCAPages(t *testing.T) {
 		t.Fatalf("renew: %s", loc)
 	}
 	r, _ = c.Get(ts.URL + "/db/sample/item/5")
-	m := regexp.MustCompile(`class="mono small">([^<]+/ca/sample/[0-9a-f-]{36})</dd>`).FindStringSubmatch(body(t, r))
+	m := regexp.MustCompile(`class="mono small">([^<]+[/\\]ca[/\\]sample[/\\][0-9a-f-]{36})</dd>`).FindStringSubmatch(body(t, r))
 	if m == nil || !strings.HasPrefix(html.UnescapeString(m[1]), filepath.Join(srv.store.Dir, "ca", "sample")) {
 		t.Fatalf("CA folder not shown: %v", m)
 	}

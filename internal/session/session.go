@@ -152,7 +152,7 @@ func (s *Session) Credential() []byte {
 func (s *Session) idle(max time.Duration) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return time.Since(s.lastSeen) > max
+	return max > 0 && time.Since(s.lastSeen) > max
 }
 
 // Wipeable is per-session state that holds secrets (an import in review
@@ -225,7 +225,7 @@ func (s *Session) wipe() {
 
 // Manager holds all database sessions.
 type Manager struct {
-	Idle time.Duration
+	Idle time.Duration // ends a session that was not used for so long; 0 = never
 	// OnEnd is called for every ended session that had its database open,
 	// before the database is released; reason says why it ended.
 	OnEnd func(s *Session, reason string)
@@ -305,6 +305,9 @@ func (m *Manager) Look(serverID, dbName string) *Session {
 func (m *Manager) Left(s *Session) time.Duration {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if m.Idle == 0 {
+		return auth.Forever
+	}
 	return m.Idle - time.Since(s.lastSeen)
 }
 

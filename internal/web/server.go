@@ -85,6 +85,9 @@ type Config struct {
 	ACMEBaseURL string
 	// Audit is the server's own audit log; nil records nothing.
 	Audit *audit.Server
+	// Desktop makes this the user interface of the desktop app; nil for a
+	// server.
+	Desktop *Desktop
 	// ConfigFile is the configuration file, which the Background unlock
 	// method writes to; "" = that method is not offered.
 	ConfigFile string
@@ -115,15 +118,16 @@ type Server struct {
 	acme       *acmeserver.Handler // ACME connectors, likewise
 	stats      statsCache          // the dashboard's certificate statistics
 	proxyWarn  proxyWarnings       // proxies that make connectors refuse requests
+	start      startToken          // the desktop app's way in
 	bgMu       sync.Mutex          // turning the background on or off (config file)
 }
 
 // New builds the server.
 func New(cfg Config) (*Server, error) {
-	if cfg.IdleTimeout == 0 {
+	if cfg.IdleTimeout == 0 && cfg.Desktop == nil {
 		cfg.IdleTimeout = 30 * time.Minute
 	}
-	if cfg.MaxSession == 0 {
+	if cfg.MaxSession == 0 && cfg.Desktop == nil {
 		cfg.MaxSession = 12 * time.Hour
 	}
 	if cfg.MaxUpload == 0 {
@@ -166,7 +170,7 @@ func New(cfg Config) (*Server, error) {
 		passkeys, keys := s.passkeys.Total()
 		s.log.Info("webauthn enabled", "rp_id", cfg.WebAuthn.RPID, "origins", strings.Join(cfg.WebAuthn.Origins, " "),
 			"server_passkeys", passkeys, "server_security_keys", keys)
-	} else {
+	} else if cfg.Desktop == nil {
 		s.log.Info("webauthn off: general.webauthn.rp_id is not set; security keys and passkeys are not offered")
 	}
 	s.est = estserver.New(estserver.Options{Background: cfg.Background, Log: cfg.Logger, ClientIP: clientIP,
@@ -218,60 +222,11 @@ func (s *Server) routes() {
 	admin := func(h http.HandlerFunc) http.HandlerFunc { return s.requireServer(requireAdmin(s, h)) }
 	static, _ := fs.Sub(staticFS, "static")
 	m.Handle("GET /static/", http.StripPrefix("/static/", staticHandler(http.FileServerFS(static))))
-	m.HandleFunc("GET "+HealthPath, healthz)
-	m.Handle(estserver.PathPrefix, s.est) // machines: no session, no CSRF
-	m.Handle(acmeserver.PathPrefix, s.acme)
-	m.HandleFunc("GET "+acmeserver.TermsPath, s.termsPage) // public: ACME clients show it
-	m.HandleFunc("GET /login", s.loginPage)
-	m.HandleFunc("POST /login", s.login)
-	m.HandleFunc("POST /login/passkey/begin", s.passkeyLoginBegin)
-	m.HandleFunc("POST /login/passkey/finish", s.passkeyLoginFinish)
-	m.HandleFunc("POST /login/passkey/abort", s.passkeyLoginAbort)
-	m.HandleFunc("POST /login/key/begin", s.keyLoginBegin)
-	m.HandleFunc("POST /login/key/finish", s.keyLoginFinish)
-	m.HandleFunc("POST /logout", s.requireLogin(s.logout))
-	m.HandleFunc("GET /session", s.sessionStatus) // answers without a session too
-	m.HandleFunc("POST "+bindPath, s.deviceBind)
-	m.HandleFunc("POST "+refreshPath, s.deviceRefresh)
-	m.HandleFunc("POST /session/extend", s.requireLogin(s.sessionExtend))
-	m.HandleFunc("POST /session/lock", s.requireLogin(s.sessionLock))
-	m.HandleFunc("GET /profile", s.requireServer(s.profile))
-	m.HandleFunc("POST /profile/username", admin(s.changeUsername))
-	m.HandleFunc("POST /profile/methods/password", s.requireServer(s.setPassword))
-	m.HandleFunc("POST /profile/methods/backup-code", s.requireServer(s.accountBackupCode))
-	m.HandleFunc("POST /profile/methods/{id}/password", s.requireServer(s.setPassword))
-	m.HandleFunc("POST /profile/methods/{id}/rename", s.requireServer(s.accountRename))
-	m.HandleFunc("POST /profile/methods/{id}/remove", s.requireServer(s.accountRemove))
-	m.HandleFunc("GET /profile/auth", s.requireServer(s.profileAuthStatus))
-	m.HandleFunc("POST /profile/auth", s.requireServer(s.profileAuth))
-	m.HandleFunc("POST /profile/webauthn/confirm/begin", s.requireServer(s.profileConfirmBegin))
-	m.HandleFunc("POST /profile/webauthn/confirm/finish", s.requireServer(s.profileConfirmFinish))
-	m.HandleFunc("POST /profile/webauthn/register/begin", s.requireLogin(s.passkeyRegisterBegin))
-	m.HandleFunc("POST /profile/webauthn/register/finish", s.requireLogin(s.passkeyRegisterFinish))
-	m.HandleFunc("POST /profile/webauthn/register/abort", s.requireLogin(s.passkeyRegisterAbort))
-	m.HandleFunc("GET /profile/restore", s.requireAccountRestore(s.accountRestorePage))
-	m.HandleFunc("POST /profile/restore", s.requireAccountRestore(s.accountRestoreWithPassword))
-	m.HandleFunc("GET /profile/restore/done", s.requireServer(s.accountRestoredPage))
-	m.HandleFunc("GET /users", admin(s.usersPage))
-	m.HandleFunc("POST /users", admin(s.userCreate))
-	m.HandleFunc("GET /users/{id}", admin(s.userPage))
-	m.HandleFunc("GET /users/{id}/menu", admin(s.userMenu))
-	m.HandleFunc("POST /users/{id}/rename", admin(s.userRename))
-	m.HandleFunc("POST /users/{id}/reset", admin(s.userReset))
-	m.HandleFunc("POST /users/{id}/passkeys/remove", admin(s.userPasskeysRemove))
-	m.HandleFunc("POST /users/{id}/sessions/end", admin(s.userSessionsEnd))
-	m.HandleFunc("POST /users/{id}/deactivate", admin(s.userDeactivate))
-	m.HandleFunc("POST /users/{id}/activate", admin(s.userActivate))
-	m.HandleFunc("POST /users/{id}/delete", admin(s.userDelete))
-	m.HandleFunc("GET /welcome", s.welcomePage) // the one-time link of a new user
-	m.HandleFunc("POST /welcome", s.welcome)
-	// Pages of their own until 0.25, now sections of the profile.
-	m.Handle("GET /sessions", http.RedirectHandler("/profile#sessions", http.StatusSeeOther))
-	m.Handle("GET /passkeys", http.RedirectHandler("/profile#methods", http.StatusSeeOther))
-	m.HandleFunc("POST /sessions/{id}/end", s.requireServer(s.sessionsEnd))
-	m.HandleFunc("POST /sessions/end-others", s.requireServer(s.sessionsEnd))
-	m.HandleFunc("POST /passkeys/upgrade/begin", s.requireServer(s.passkeyUpgradeBegin))
-	m.HandleFunc("POST /passkeys/upgrade/finish", s.requireServer(s.passkeyUpgradeFinish))
+	if s.cfg.Desktop != nil {
+		s.desktopRoutes(m)
+	} else {
+		s.serverRoutes(m, admin)
+	}
 	m.HandleFunc("GET /{$}", s.requireServer(s.databases))
 	m.HandleFunc("POST /stats/refresh", s.requireServer(s.statsRefresh))
 	m.HandleFunc("GET /new", admin(s.newDBPage))
@@ -317,28 +272,11 @@ func (s *Server) routes() {
 	m.HandleFunc("GET /db/{name}/audit", s.requireServer(s.requireDB(s.auditPage(s.dbAuditSource))))
 	m.HandleFunc("POST /db/{name}/audit/verify", s.requireServer(s.requireDB(s.auditVerify(s.dbAuditSource))))
 	m.HandleFunc("POST /db/{name}/audit/export", s.requireServer(s.requireDB(s.auditExport(s.dbAuditSource))))
-	m.HandleFunc("GET /events", admin(s.auditPage(s.serverAuditSource)))
-	m.HandleFunc("POST /events/verify", admin(s.auditVerify(s.serverAuditSource)))
-	m.HandleFunc("POST /events/export", admin(s.auditExport(s.serverAuditSource)))
 	m.HandleFunc("GET /db/{name}/item/{id}", s.requireServer(s.requireDB(s.item)))
 	m.HandleFunc("GET /db/{name}/item/{id}/menu", s.requireServer(s.requireDB(s.itemMenu)))
 	m.HandleFunc("GET /db/{name}/trash/{id}/menu", s.requireServer(s.requireDB(s.trashMenu)))
-	m.HandleFunc("GET /db/{name}/connectors/{id}/menu", s.requireServer(s.requireDB(s.connectorMenu)))
 	m.HandleFunc("POST /db/{name}/item/{id}/check-key", s.requireServer(s.requireDB(s.checkKey)))
-	m.HandleFunc("GET /db/{name}/connectors", s.requireServer(s.requireDB(s.connectorList)))
-	for _, t := range connectorTypes {
-		m.HandleFunc("GET /db/{name}/connectors/new/"+t, s.requireServer(s.requireDB(s.connectorNew(t))))
-		m.HandleFunc("POST /db/{name}/connectors/new/"+t, s.requireServer(s.requireDB(s.connectorCreate(t))))
-	}
-	m.HandleFunc("POST /db/{name}/connectors/delete", s.requireServer(s.requireDB(s.connectorsDelete)))
-	m.HandleFunc("GET /db/{name}/connectors/{id}", s.requireServer(s.requireDB(s.connectorView)))
-	s.acmeRoutes(m)
 	s.blockedRoutes(m)
-	m.HandleFunc("GET /db/{name}/connectors/{id}/edit", s.requireServer(s.requireDB(s.connectorEdit)))
-	m.HandleFunc("POST /db/{name}/connectors/{id}/edit", s.requireServer(s.requireDB(s.connectorSave)))
-	m.HandleFunc("POST /db/{name}/connectors/{id}/toggle", s.requireServer(s.requireDB(s.connectorToggle)))
-	m.HandleFunc("POST /db/{name}/connectors/{id}/password", s.requireServer(s.requireDB(s.connectorPassword)))
-	m.HandleFunc("POST /db/{name}/connectors/{id}/delete", s.requireServer(s.requireDB(s.connectorDelete)))
 	m.HandleFunc("GET /db/{name}/{tab}", s.requireServer(s.requireDB(s.list)))
 	m.HandleFunc("GET /db/{name}/export", s.requireServer(s.requireDB(s.exportPage)))
 	m.HandleFunc("POST /db/{name}/export", s.requireServer(s.requireDB(s.exportSubmit)))
@@ -361,8 +299,6 @@ func (s *Server) routes() {
 	m.HandleFunc("POST /db/{name}/methods/password", s.requireServer(s.requireDB(s.addPassword)))
 	m.HandleFunc("POST /db/{name}/methods/backup-code", s.requireServer(s.requireDB(s.backupCode)))
 	m.HandleFunc("POST /db/{name}/methods/rekey", s.requireServer(s.requireDB(s.rekey)))
-	m.HandleFunc("POST /db/{name}/methods/background", admin(s.requireDB(s.addBackground)))
-	m.HandleFunc("POST /db/{name}/methods/background/stop", admin(s.requireDB(s.stopBackground)))
 	m.HandleFunc("POST /db/{name}/methods/{id}/rename", s.requireServer(s.requireDB(s.renameMethod)))
 	m.HandleFunc("POST /db/{name}/methods/{id}/password", s.requireServer(s.requireDB(s.changeMethodPassword)))
 	m.HandleFunc("POST /db/{name}/methods/{id}/remove", s.requireServer(s.requireDB(s.removeMethod)))
@@ -417,6 +353,84 @@ func (s *Server) routes() {
 	s.mux = m
 }
 
+// serverRoutes are the pages only a server has: the login and the accounts,
+// the server's audit log, the connectors and the databases it keeps open.
+func (s *Server) serverRoutes(m *http.ServeMux, admin func(http.HandlerFunc) http.HandlerFunc) {
+	m.HandleFunc("GET "+HealthPath, healthz)
+	m.Handle(estserver.PathPrefix, s.est) // machines: no session, no CSRF
+	m.Handle(acmeserver.PathPrefix, s.acme)
+	m.HandleFunc("GET "+acmeserver.TermsPath, s.termsPage) // public: ACME clients show it
+	m.HandleFunc("GET /login", s.loginPage)
+	m.HandleFunc("POST /login", s.login)
+	m.HandleFunc("POST /login/passkey/begin", s.passkeyLoginBegin)
+	m.HandleFunc("POST /login/passkey/finish", s.passkeyLoginFinish)
+	m.HandleFunc("POST /login/passkey/abort", s.passkeyLoginAbort)
+	m.HandleFunc("POST /login/key/begin", s.keyLoginBegin)
+	m.HandleFunc("POST /login/key/finish", s.keyLoginFinish)
+	m.HandleFunc("POST /logout", s.requireLogin(s.logout))
+	m.HandleFunc("GET /session", s.sessionStatus) // answers without a session too
+	m.HandleFunc("POST "+bindPath, s.deviceBind)
+	m.HandleFunc("POST "+refreshPath, s.deviceRefresh)
+	m.HandleFunc("POST /session/extend", s.requireLogin(s.sessionExtend))
+	m.HandleFunc("POST /session/lock", s.requireLogin(s.sessionLock))
+	m.HandleFunc("GET /profile", s.requireServer(s.profile))
+	m.HandleFunc("POST /profile/username", admin(s.changeUsername))
+	m.HandleFunc("POST /profile/methods/password", s.requireServer(s.setPassword))
+	m.HandleFunc("POST /profile/methods/backup-code", s.requireServer(s.accountBackupCode))
+	m.HandleFunc("POST /profile/methods/{id}/password", s.requireServer(s.setPassword))
+	m.HandleFunc("POST /profile/methods/{id}/rename", s.requireServer(s.accountRename))
+	m.HandleFunc("POST /profile/methods/{id}/remove", s.requireServer(s.accountRemove))
+	m.HandleFunc("GET /profile/auth", s.requireServer(s.profileAuthStatus))
+	m.HandleFunc("POST /profile/auth", s.requireServer(s.profileAuth))
+	m.HandleFunc("POST /profile/webauthn/confirm/begin", s.requireServer(s.profileConfirmBegin))
+	m.HandleFunc("POST /profile/webauthn/confirm/finish", s.requireServer(s.profileConfirmFinish))
+	m.HandleFunc("POST /profile/webauthn/register/begin", s.requireLogin(s.passkeyRegisterBegin))
+	m.HandleFunc("POST /profile/webauthn/register/finish", s.requireLogin(s.passkeyRegisterFinish))
+	m.HandleFunc("POST /profile/webauthn/register/abort", s.requireLogin(s.passkeyRegisterAbort))
+	m.HandleFunc("GET /profile/restore", s.requireAccountRestore(s.accountRestorePage))
+	m.HandleFunc("POST /profile/restore", s.requireAccountRestore(s.accountRestoreWithPassword))
+	m.HandleFunc("GET /profile/restore/done", s.requireServer(s.accountRestoredPage))
+	m.HandleFunc("GET /users", admin(s.usersPage))
+	m.HandleFunc("POST /users", admin(s.userCreate))
+	m.HandleFunc("GET /users/{id}", admin(s.userPage))
+	m.HandleFunc("GET /users/{id}/menu", admin(s.userMenu))
+	m.HandleFunc("POST /users/{id}/rename", admin(s.userRename))
+	m.HandleFunc("POST /users/{id}/reset", admin(s.userReset))
+	m.HandleFunc("POST /users/{id}/passkeys/remove", admin(s.userPasskeysRemove))
+	m.HandleFunc("POST /users/{id}/sessions/end", admin(s.userSessionsEnd))
+	m.HandleFunc("POST /users/{id}/deactivate", admin(s.userDeactivate))
+	m.HandleFunc("POST /users/{id}/activate", admin(s.userActivate))
+	m.HandleFunc("POST /users/{id}/delete", admin(s.userDelete))
+	m.HandleFunc("GET /welcome", s.welcomePage) // the one-time link of a new user
+	m.HandleFunc("POST /welcome", s.welcome)
+	// Pages of their own until 0.25, now sections of the profile.
+	m.Handle("GET /sessions", http.RedirectHandler("/profile#sessions", http.StatusSeeOther))
+	m.Handle("GET /passkeys", http.RedirectHandler("/profile#methods", http.StatusSeeOther))
+	m.HandleFunc("POST /sessions/{id}/end", s.requireServer(s.sessionsEnd))
+	m.HandleFunc("POST /sessions/end-others", s.requireServer(s.sessionsEnd))
+	m.HandleFunc("POST /passkeys/upgrade/begin", s.requireServer(s.passkeyUpgradeBegin))
+	m.HandleFunc("POST /passkeys/upgrade/finish", s.requireServer(s.passkeyUpgradeFinish))
+	m.HandleFunc("GET /events", admin(s.auditPage(s.serverAuditSource)))
+	m.HandleFunc("POST /events/verify", admin(s.auditVerify(s.serverAuditSource)))
+	m.HandleFunc("POST /events/export", admin(s.auditExport(s.serverAuditSource)))
+	m.HandleFunc("GET /db/{name}/connectors/{id}/menu", s.requireServer(s.requireDB(s.connectorMenu)))
+	m.HandleFunc("GET /db/{name}/connectors", s.requireServer(s.requireDB(s.connectorList)))
+	for _, t := range connectorTypes {
+		m.HandleFunc("GET /db/{name}/connectors/new/"+t, s.requireServer(s.requireDB(s.connectorNew(t))))
+		m.HandleFunc("POST /db/{name}/connectors/new/"+t, s.requireServer(s.requireDB(s.connectorCreate(t))))
+	}
+	m.HandleFunc("POST /db/{name}/connectors/delete", s.requireServer(s.requireDB(s.connectorsDelete)))
+	m.HandleFunc("GET /db/{name}/connectors/{id}", s.requireServer(s.requireDB(s.connectorView)))
+	s.acmeRoutes(m)
+	m.HandleFunc("GET /db/{name}/connectors/{id}/edit", s.requireServer(s.requireDB(s.connectorEdit)))
+	m.HandleFunc("POST /db/{name}/connectors/{id}/edit", s.requireServer(s.requireDB(s.connectorSave)))
+	m.HandleFunc("POST /db/{name}/connectors/{id}/toggle", s.requireServer(s.requireDB(s.connectorToggle)))
+	m.HandleFunc("POST /db/{name}/connectors/{id}/password", s.requireServer(s.requireDB(s.connectorPassword)))
+	m.HandleFunc("POST /db/{name}/connectors/{id}/delete", s.requireServer(s.requireDB(s.connectorDelete)))
+	m.HandleFunc("POST /db/{name}/methods/background", admin(s.requireDB(s.addBackground)))
+	m.HandleFunc("POST /db/{name}/methods/background/stop", admin(s.requireDB(s.stopBackground)))
+}
+
 // withPeer records the request's client in its context.
 func (s *Server) withPeer(r *http.Request) *http.Request {
 	ip, secure := s.peer(r)
@@ -467,8 +481,17 @@ func (s *Server) clientCert(r *http.Request) *x509.Certificate {
 	return c
 }
 
-// ServeHTTP applies the security headers to every response.
+// ServeHTTP answers a request.
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if s.cfg.Desktop != nil {
+		s.serveDesktop(w, r)
+		return
+	}
+	s.serve(w, r)
+}
+
+// serve applies the security headers to every response.
+func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	r = s.withPeer(r)
 	s.warnProxy(r)
 	secure := isSecure(r)
@@ -643,6 +666,8 @@ func (s *Server) requireLogin(next http.HandlerFunc) http.HandlerFunc {
 		ss := s.session(r, true)
 		if ss == nil {
 			switch {
+			case s.cfg.Desktop != nil:
+				desktopRefused(w)
 			case isHTMX(r): // app.js asks to sign in over the page instead
 				w.Header().Set("HX-Redirect", "/login")
 				w.WriteHeader(http.StatusUnauthorized)
@@ -904,7 +929,7 @@ func (s *Server) startSession(w http.ResponseWriter, r *http.Request, l auth.Log
 	s.setCookie(w, r, sessionCookie(r), token, "/", 0)
 	s.offerDevice(w, r, ss)
 	s.log.Info("server login", "ip", l.Client, "username", l.Name, "method", method, "with", l.Method)
-	if !l.Restoring() {
+	if !l.Restoring() && s.cfg.Desktop == nil {
 		if err := s.users.SignedIn(l.User, method == "password"); err != nil {
 			s.log.Error("saving the users", "err", err)
 		}

@@ -31,6 +31,11 @@ type Catalog struct {
 	tags    []language.Tag
 	matcher language.Matcher
 	keys    map[string]bool // keys of the English catalog
+
+	// Variant, if set before the catalog is used, prefers the message
+	// <key>.<Variant> to <key> where there is one: the desktop app words some
+	// things differently.
+	Variant string
 }
 
 // Load reads the embedded catalogs.
@@ -150,6 +155,9 @@ func (c *Catalog) Match(prefs ...string) *Printer {
 func (p *Printer) T(key string, args ...any) string {
 	if !p.cat.keys[key] {
 		return "[" + key + "]"
+	}
+	if v := key + "." + p.cat.Variant; p.cat.Variant != "" && p.cat.keys[v] {
+		key = v
 	}
 	return p.p.Sprintf(key, args...)
 }

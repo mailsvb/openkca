@@ -137,13 +137,14 @@ var tabs = []string{"certs", "keys", "requests", "templates", "connectors"}
 var dbTabs = []string{"trash", "audit", "options"}
 
 func (s *Server) parseTemplates() error {
-	t, err := parseTemplateSet(s.cfg.Catalog)
+	t, err := parseTemplateSet(s.cfg.Catalog, s.cfg.Desktop != nil)
 	s.templates = t
 	return err
 }
 
-// parseTemplateSet parses every template once per language of cat.
-func parseTemplateSet(cat *i18n.Catalog) (map[string]*template.Template, error) {
+// parseTemplateSet parses every template once per language of cat, for the
+// desktop app or a server.
+func parseTemplateSet(cat *i18n.Catalog, desktop bool) (map[string]*template.Template, error) {
 	set := map[string]*template.Template{}
 	files, err := templateFS.ReadDir("templates")
 	if err != nil {
@@ -151,7 +152,7 @@ func parseTemplateSet(cat *i18n.Catalog) (map[string]*template.Template, error) 
 	}
 	for _, tag := range cat.Languages() {
 		pr := cat.Match(tag.String())
-		t := template.New("").Funcs(funcs(pr))
+		t := template.New("").Funcs(funcs(pr, desktop))
 		for _, f := range files {
 			b, err := templateFS.ReadFile(path.Join("templates", f.Name()))
 			if err != nil {
@@ -166,7 +167,7 @@ func parseTemplateSet(cat *i18n.Catalog) (map[string]*template.Template, error) 
 	return set, nil
 }
 
-func funcs(pr *i18n.Printer) template.FuncMap {
+func funcs(pr *i18n.Printer, desktop bool) template.FuncMap {
 	return template.FuncMap{
 		"T":     pr.T,
 		"asset": assetURL,
@@ -197,7 +198,13 @@ func funcs(pr *i18n.Printer) template.FuncMap {
 			}
 			return fmt.Sprintf("%d B", n)
 		},
-		"tabs":   func() []string { return tabs },
+		"desktop": func() bool { return desktop },
+		"tabs": func() []string {
+			if desktop {
+				return slices.DeleteFunc(slices.Clone(tabs), func(t string) bool { return t == "connectors" })
+			}
+			return tabs
+		},
 		"dbtabs": func() []string { return dbTabs },
 		"join":   strings.Join,
 		"bit":    func(v, i int) bool { return v&(1<<i) != 0 },
@@ -429,6 +436,9 @@ func (s *Server) dbAlerts(ctx context.Context, ds *session.Session, noBackup boo
 			out = append(out, dbAlert{ID: "ocsp", Level: "warn", Msg: "status.ocsp", Arg: ca.Name,
 				Link: base + "item/" + strconv.FormatInt(ca.ID, 10), LinkT: "status.ocsp.link"})
 		}
+	}
+	if s.cfg.Desktop != nil {
+		return out // connectors of a database from a server rest here
 	}
 	notBG := false
 	for _, c := range snap.Connectors {

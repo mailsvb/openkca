@@ -72,7 +72,7 @@ func (s *Server) restorePage(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	data := map[string]any{"Base": "/db/" + ds.DBName, "Texts": "restore", "Name": s.header(r, ds).Label, "Removed": removed, "Kept": kept, "Kinds": restoreKinds, "WebAuthn": s.webauthn != nil,
+	data := map[string]any{"Base": "/db/" + ds.DBName, "Texts": "restore", "Name": s.header(r, ds).Label, "Removed": removed, "Kept": kept, "Kinds": s.methodKinds(restoreKinds), "WebAuthn": s.webauthn != nil,
 		"MinLen": store.MinPasswordLen, "MaxLabel": store.MaxLabelLength}
 	if e := r.URL.Query().Get("error"); restoreErrors[e] {
 		data["Error"] = "methods.error." + e

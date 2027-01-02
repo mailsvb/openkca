@@ -44,11 +44,11 @@
     <dt>{{T "ca.crldays"}}</dt><dd>{{$a.CRLDays}}</dd>
     <dt>{{T "ca.crlno"}}</dt><dd>{{$a.CRLNo}}</dd>
     <dt>{{T "ca.crlexpire"}}</dt><dd>{{if eq $a.CRLExpire.Year 9999}}{{T "ca.nocrl"}}{{else}}{{time $a.CRLExpire}}{{end}}</dd>
-    <dt>{{T "ca.autocrl"}}</dt><dd>{{T $d.AutoCRL}}</dd>
+    {{if not desktop}}<dt>{{T "ca.autocrl"}}</dt><dd>{{T $d.AutoCRL}}</dd>
     <dt>{{T "ca.ocsp"}}</dt><dd>{{T (print "ca.ocsp." $d.OCSP)}}{{range $d.OCSPURLs}}<div class="mono small">{{.}}</div>{{end}}</dd>
-    {{if not $d.OCSPUntil.IsZero}}<dt>{{T "ca.ocsp.until"}}</dt><dd>{{time $d.OCSPUntil}}</dd>{{end}}
+    {{if not $d.OCSPUntil.IsZero}}<dt>{{T "ca.ocsp.until"}}</dt><dd>{{time $d.OCSPUntil}}</dd>{{end}}{{end}}
     <dt>{{T "ca.authority"}}</dt><dd class="mono">{{$a.UUID}}</dd>
-    {{with $d.CADir}}<dt>{{T "ca.folder"}}</dt><dd class="mono small">{{.}}</dd>{{end}}
+    {{if not desktop}}{{with $d.CADir}}<dt>{{T "ca.folder"}}</dt><dd class="mono small">{{.}}</dd>{{end}}{{end}}
     {{if $d.CRLURLs}}<dt>{{T "ca.crlurls"}}</dt><dd class="mono small">{{range $d.CRLURLs}}<div>{{.}}</div>{{end}}</dd>
     <dt>{{T "ca.certurls"}}</dt><dd class="mono small">{{range $d.CertURLs}}<div>{{.}}</div>{{end}}</dd>{{end}}
   </dl>
@@ -207,7 +207,7 @@
 {{if $d.KeyOwnPass}}<a class="menu-item" href="/db/{{$db}}/item/{{$id}}?dialog=crlnow" data-open-dialog="dlg-{{$p}}crlnow">{{template "icon" "crls"}}{{T "ca.resign"}}</a>
 {{else}}<form method="post" action="/db/{{$db}}/item/{{$id}}/crl/now">{{template "itemhidden" $}}<button type="submit" class="menu-item">{{template "icon" "crls"}}{{T "ca.resign"}}</button></form>{{end}}
 <a class="menu-item" href="/db/{{$db}}/item/{{$id}}/crl">{{template "icon" "crls"}}{{T "ca.gencrl"}}</a>
-{{if and (ne $d.OCSP "off") (ne $d.OCSP "expired") (ne $d.OCSP "nolistener")}}{{if $d.KeyOwnPass}}<a class="menu-item" href="/db/{{$db}}/item/{{$id}}?dialog=ocsp" data-open-dialog="dlg-{{$p}}ocsp">{{template "icon" "refresh"}}{{T "ca.ocsp.issue"}}</a>
+{{if and (not desktop) (ne $d.OCSP "off") (ne $d.OCSP "expired") (ne $d.OCSP "nolistener")}}{{if $d.KeyOwnPass}}<a class="menu-item" href="/db/{{$db}}/item/{{$id}}?dialog=ocsp" data-open-dialog="dlg-{{$p}}ocsp">{{template "icon" "refresh"}}{{T "ca.ocsp.issue"}}</a>
 {{else}}<form method="post" action="/db/{{$db}}/item/{{$id}}/ocsp">{{template "itemhidden" $}}<button type="submit" class="menu-item">{{template "icon" "refresh"}}{{T "ca.ocsp.issue"}}</button></form>{{end}}{{end}}{{end}}
 <a class="menu-item" href="/db/{{$db}}/item/{{$id}}/revocations">{{template "icon" "audit"}}{{T "ca.managerev"}}</a>
 <a class="menu-item" href="/db/{{$db}}/item/{{$id}}?dialog=caprops" data-open-dialog="dlg-{{$p}}caprops">{{template "icon" "options"}}{{T "ca.edit"}}</a>
@@ -305,8 +305,8 @@
         <label for="{{$p}}template">{{T "ca.template"}}</label>
         <select id="{{$p}}template" name="template"><option value="0">{{T "ca.notemplate"}}</option>
           {{range $d.Templates}}<option value="{{.ID}}"{{if eq .ID $a.TemplateID}} selected{{end}}>{{.Name}}</option>{{end}}</select>
-        <label for="{{$p}}ocsp">{{T "ca.ocsp.mode"}}</label>
-        <select id="{{$p}}ocsp" name="ocsp">{{range $d.OCSPModes}}<option value="{{.}}"{{if eq . $a.OCSP}} selected{{end}}>{{T (print "ca.ocsp.mode." .)}}</option>{{end}}</select>
+        {{if not desktop}}<label for="{{$p}}ocsp">{{T "ca.ocsp.mode"}}</label>
+        <select id="{{$p}}ocsp" name="ocsp">{{range $d.OCSPModes}}<option value="{{.}}"{{if eq . $a.OCSP}} selected{{end}}>{{T (print "ca.ocsp.mode." .)}}</option>{{end}}</select>{{end}}
         <div class="dialog-actions"><button type="submit" class="secondary" formmethod="dialog" formnovalidate>{{T "dialog.cancel"}}</button><button type="submit">{{T "actions.save"}}</button></div>
       </form>
 {{template "dialogfoot"}}

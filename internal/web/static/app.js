@@ -1168,9 +1168,21 @@
   document.addEventListener("click", function (ev) {
     var t = ev.target.closest ? ev.target.closest("button[data-download], button[data-print]") : null;
     if (!t) { return; }
-    if (t.hasAttribute("data-print")) { window.print(); return; }
+    // The desktop app's window can neither print nor download by itself.
+    var csrf = document.body.getAttribute("data-desktop");
+    if (t.hasAttribute("data-print")) {
+      if (!csrf) { window.print(); return; }
+      fetch("/desktop/print", { method: "POST", credentials: "same-origin", headers: { "X-CSRF-Token": csrf } }).catch(function () {});
+      return;
+    }
     var src = document.getElementById(t.getAttribute("data-download"));
     if (!src) { return; }
+    if (csrf) {
+      fetch("/desktop/save", { method: "POST", credentials: "same-origin", headers: { "X-CSRF-Token": csrf },
+        body: new URLSearchParams({ name: t.getAttribute("data-filename") || "backup-code.txt", text: src.textContent + "\n" }) })
+        .catch(function () {});
+      return;
+    }
     var url = URL.createObjectURL(new Blob([src.textContent + "\n"], { type: "text/plain" }));
     var a = document.createElement("a");
     a.href = url;
@@ -1179,6 +1191,20 @@
     a.click();
     a.remove();
     setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+  });
+})();
+
+// The desktop app's window shows nothing but OpenKCA: a file dropped next to
+// a field for files would otherwise take the page's place.
+(function () {
+  "use strict";
+  ["dragover", "drop"].forEach(function (type) {
+    window.addEventListener(type, function (ev) {
+      if (document.body.hasAttribute("data-desktop") && !ev.defaultPrevented) {
+        ev.preventDefault();
+        if (type === "dragover") { ev.dataTransfer.dropEffect = "none"; }
+      }
+    });
   });
 })();
 
